@@ -17,6 +17,7 @@ import {
     createPdfInspect,
 } from "../reader/pdf/pdfAnchors";
 import { usePdfCards } from "../reader/pdf/pdfCards";
+import { createOverlayHost } from "../reader/state/overlayHost";
 import {
     createPdfDestIndex,
     type PdfDestIndex,
@@ -592,10 +593,12 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
                 right: 800,
                 bottom: 800,
             }) as DOMRect;
+        const goToDestination = vi.fn().mockResolvedValue(undefined);
         const fakeSession = {
             viewer: { container },
             loaded: () => false,
             eventBus: { on: vi.fn(), off: vi.fn() },
+            linkService: { goToDestination },
         } as unknown as PdfSession;
 
         const destSites = new Map([
@@ -647,32 +650,55 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
         } as unknown as PdfDestIndex;
 
         await createRoot(async (dispose) => {
+            const overlay = createOverlayHost();
             const cards = usePdfCards({
+                side: "original",
+                overlay,
                 session: () => fakeSession,
                 paneEl: () => container,
                 pdfDoc: () => null,
                 destIndex,
                 pageDiv: () => undefined,
                 citeIndex: () => undefined,
-                citeMeta: () => undefined,
             });
             expect(cards.openUsagesFor("equation.2", null)).toBe(true);
             await flushMicrotasks(6);
 
-            const u = cards.ucard()!;
-            expect(u.entry.target.label).toMatch(/\(2\)$/);
-            expect(u.entry.sites).toHaveLength(3);
-            expect(cards.usageJumps()).toHaveLength(3);
-            expect(u.entry.sites.map((s) => s.order)).toEqual([0, 1, 2]);
-            expect(u.entry.sites.map((s) => s.page)).toEqual([2, 2, 6]);
-            expect(cards.usageJumps().map((j) => j.page)).toEqual([2, 2, 6]);
-            expect(cards.usageJumps()[0]!.y).toBe(300);
-            expect(cards.usageJumps()[1]!.y).toBe(500);
-            expect(cards.usageJumps()[2]!.y).toBe(200);
+            const cur = overlay.activeCard();
+            expect(cur?.kind).toBe("usages");
+            if (cur?.kind !== "usages") throw new Error("expected usages card");
+            expect(cur.entry.target.label).toMatch(/\(2\)$/);
+            expect(cur.entry.sites).toHaveLength(3);
+            expect(cur.entry.sites.map((s) => s.order)).toEqual([0, 1, 2]);
+            expect(cur.entry.sites.map((s) => s.page)).toEqual([2, 2, 6]);
             // 同句两个命中区间均被合并
-            expect(u.entry.sites[0]!.hits).toEqual([
+            expect(cur.entry.sites[0]!.hits).toEqual([
                 [5, 8],
                 [13, 16],
+            ]);
+            cur.onJump(cur.entry.sites[0]!);
+            expect(goToDestination).toHaveBeenLastCalledWith([
+                1,
+                { name: "XYZ" },
+                null,
+                300,
+                null,
+            ]);
+            cur.onJump(cur.entry.sites[1]!);
+            expect(goToDestination).toHaveBeenLastCalledWith([
+                1,
+                { name: "XYZ" },
+                null,
+                500,
+                null,
+            ]);
+            cur.onJump(cur.entry.sites[2]!);
+            expect(goToDestination).toHaveBeenLastCalledWith([
+                5,
+                { name: "XYZ" },
+                null,
+                200,
+                null,
             ]);
             dispose();
         });
@@ -689,10 +715,12 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
                 right: 800,
                 bottom: 800,
             }) as DOMRect;
+        const goToDestination = vi.fn().mockResolvedValue(undefined);
         const fakeSession = {
             viewer: { container },
             loaded: () => false,
             eventBus: { on: vi.fn(), off: vi.fn() },
+            linkService: { goToDestination },
         } as unknown as PdfSession;
 
         const resolvers: Array<() => void> = [];
@@ -716,18 +744,24 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
         } as unknown as PdfDestIndex;
 
         await createRoot(async (dispose) => {
+            const overlay = createOverlayHost();
             const cards = usePdfCards({
+                side: "original",
+                overlay,
                 session: () => fakeSession,
                 paneEl: () => container,
                 pdfDoc: () => null,
                 destIndex,
                 pageDiv: () => undefined,
                 citeIndex: () => undefined,
-                citeMeta: () => undefined,
             });
             cards.openUsagesFor("figure.caption.5", null);
             // *.caption.* 不得被误猜成 "图 5" / "Fig. 5"
-            expect(cards.ucard()!.entry.target.label).not.toContain("5");
+            const initCard = overlay.activeCard();
+            expect(initCard?.kind).toBe("usages");
+            if (initCard?.kind === "usages") {
+                expect(initCard.entry.target.label).not.toContain("5");
+            }
 
             cards.openUsagesFor("table.3", null);
             // 先完成新请求，再完成旧请求
@@ -736,13 +770,15 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
             resolvers[0]!();
             await flushMicrotasks(6);
 
-            const cur = cards.ucard()!;
+            const cur = overlay.activeCard();
+            expect(cur?.kind).toBe("usages");
+            if (cur?.kind !== "usages") throw new Error("expected usages card");
             expect(cur.entry.target.id).toBe("table.3");
             expect(cur.entry.target.label).toMatch(/3$/);
             expect(cur.entry.sites[0]!.text).toBe("New table 3 ref");
 
-            cards.closeUcard();
-            expect(cards.ucard()).toBeNull();
+            cards.closeAll();
+            expect(overlay.activeCard()).toBeNull();
             dispose();
         });
     });
@@ -758,10 +794,12 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
                 right: 800,
                 bottom: 800,
             }) as DOMRect;
+        const goToDestination = vi.fn().mockResolvedValue(undefined);
         const fakeSession = {
             viewer: { container },
             loaded: () => false,
             eventBus: { on: vi.fn(), off: vi.fn() },
+            linkService: { goToDestination },
         } as unknown as PdfSession;
 
         let releaseScan!: () => void;
@@ -807,20 +845,25 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
         } as unknown as PdfDestIndex;
 
         await createRoot(async (dispose) => {
+            const overlay = createOverlayHost();
             const cards = usePdfCards({
+                side: "original",
+                overlay,
                 session: () => fakeSession,
                 paneEl: () => container,
                 pdfDoc: () => null,
                 destIndex,
                 pageDiv: () => undefined,
                 citeIndex: () => undefined,
-                citeMeta: () => undefined,
             });
             cards.openUsagesFor("equation.2", null);
             await flushMicrotasks(6);
 
             // ensureAllPages 尚未完成，首屏已知站点已完成抽句并跳过 "here" 命中 "(2)"
-            const first = cards.ucard()!;
+            const first = overlay.activeCard();
+            expect(first?.kind).toBe("usages");
+            if (first?.kind !== "usages")
+                throw new Error("expected usages card");
             expect(first.entry.sites).toHaveLength(2);
             expect(first.entry.sites[0]!.text).toBe("See here for details.");
             expect(first.entry.target.label).toMatch(/\(2\)$/);
@@ -831,8 +874,11 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
                 .push({ page: 9, y: 400, frac: 0.5, fx: 0.2 });
             releaseScan();
             await flushMicrotasks(6);
-            expect(cards.ucard()!.entry.sites).toHaveLength(3);
-            expect(cards.usageJumps()).toHaveLength(3);
+            const updated = overlay.activeCard();
+            expect(updated?.kind).toBe("usages");
+            if (updated?.kind === "usages") {
+                expect(updated.entry.sites).toHaveLength(3);
+            }
             dispose();
         });
     });

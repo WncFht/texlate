@@ -27,13 +27,15 @@ const normSide = (v: string | null | undefined): DocId | null =>
     v === "original" || v === "translated" ? v : null;
 
 export interface InspectHandle {
-    el: HTMLElement;
-    bodyEl?(): HTMLElement | undefined;
+    readonly el: HTMLElement | null;
+    readonly bodyEl?: HTMLElement | null;
     usageIndex?():
         | {
               forEl(
                   el: Element | null,
-              ): { target: { el?: HTMLElement; kind: string } } | undefined;
+              ):
+                  | { target: { el?: HTMLElement | null; kind: string } }
+                  | undefined;
           }
         | undefined;
     destAtPoint?(x: number, y: number, tol?: number): string | null;
@@ -103,7 +105,7 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
         );
         const h = side ? deps.handleOf(side) : undefined;
         if (h && side && !deps.pdfjsArmed?.(side)) {
-            const body = h.bodyEl?.();
+            const body = h.bodyEl ?? null;
             if (body) {
                 if (el && body.contains(el)) {
                     const a = el.closest(ANCHOR_SEL);
@@ -222,10 +224,10 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
         };
         const onMath = target.closest(MATH_SEL) != null;
         const inSurface = () => {
-            const body = h.bodyEl?.();
+            const body = h.bodyEl ?? null;
             if (body) return body.contains(target);
             return (
-                h.el.contains(target) &&
+                !!h.el?.contains(target) &&
                 target.closest("[data-page-number]") != null
             );
         };

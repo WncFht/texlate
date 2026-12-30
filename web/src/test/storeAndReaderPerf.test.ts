@@ -20,9 +20,9 @@ import {
 import { createHomeHealth, fetchHealthShared } from "../home/health";
 import { buildCiteUsageMap } from "../reader/cite/usages";
 import { PH_TOKEN_RX } from "../reader/logic/markdown";
-import { createReaderStore, mergeRichTask } from "../reader/state/readerStore";
+import { createReaderStore } from "../reader/state/readerStore";
 import { settingsStore } from "../stores/settings";
-import { mergeTaskError, POLL_INTERVAL_MS, taskStore } from "../stores/tasks";
+import { POLL_INTERVAL_MS, taskStore } from "../stores/tasks";
 import { snap } from "./fakes";
 
 const localHealth = {
@@ -164,7 +164,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         expect(readerSpy).toHaveBeenCalledTimes(1);
 
         // 模拟 App.tsx 的 /api/tasks 先行返回终态快照
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("t_dedup_boot", { status: "done", published_rev: 1 }),
         );
         await Promise.resolve();
@@ -257,7 +257,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
     });
 
     it("boot() 命中已缓存终态任务时直接并行拉 reader/snapshot，不打冗余 api.files", async () => {
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("t_cached_done", { status: "done", published_rev: 3 }),
         );
         const snapDef = deferred<TaskSnapshot>();
@@ -334,7 +334,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
     });
 
     it("streamA 404 但 freshSnap 显示重跑非终态时：不误判 readerGone、不落过期 manifest 并恢复 watch", async () => {
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("t_rerun_404", { status: "done", published_rev: 1 }),
         );
         vi.spyOn(api, "reader").mockRejectedValue(
@@ -401,7 +401,8 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         };
         vi.spyOn(api, "tasks").mockResolvedValueOnce([sparseRow]);
         await taskStore.refresh();
-        expect(taskStore.isRich("t_new_rev")).toBe(false);
+        expect(taskStore.summary("t_new_rev")).toBeDefined();
+        expect(taskStore.detail("t_new_rev")).toBeUndefined();
 
         const readerSpy = vi.spyOn(api, "reader").mockResolvedValue({
             view: "pdf",
@@ -631,8 +632,8 @@ describe("3. usagesIndex buildCiteUsageMap WeakMap<DualChunk> 缓存", () => {
     });
 });
 
-describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / taskByArxiv O(1)", () => {
-    it("mergeTaskError / mergeRichTask / inheritRich 在同 seq 同 code 下保留更长的 error.message", async () => {
+describe("4. taskStore 三槽物理隔离 / pollListWanted 单批归并 / taskByArxiv O(1)", () => {
+    it("refresh() 仅写入 summaries 槽，details[id].error.message 物理隔离不被截断摘要覆盖", async () => {
         const longMsg = "full compiler traceback ".repeat(30); // > 300 chars
         const shortMsg = longMsg.slice(0, 300);
         const rich = snap("t_err", {
@@ -655,46 +656,11 @@ describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / task
             },
         });
 
-        // mergeTaskError & mergeRichTask
-        expect(mergeTaskError(truncated, rich, false)?.message).toBe(longMsg);
-        expect(mergeRichTask(rich, truncated).error?.message).toBe(longMsg);
-
-        // 重跑 / 新 seq / 不同 code / error=null → 允许更新
-        expect(
-            mergeTaskError(
-                snap("t_err", { status: "queued", last_seq: 12, error: null }),
-                rich,
-                true,
-            ),
-        ).toBeNull();
-        expect(
-            mergeTaskError(
-                snap("t_err", {
-                    status: "fault",
-                    last_seq: 13,
-                    error: { code: "compile_failed", message: shortMsg },
-                }),
-                rich,
-                false,
-            )?.message,
-        ).toBe(shortMsg);
-        expect(
-            mergeTaskError(
-                snap("t_err", {
-                    status: "fault",
-                    last_seq: 12,
-                    error: { code: "timeout", message: shortMsg },
-                }),
-                rich,
-                false,
-            )?.message,
-        ).toBe(shortMsg);
-
-        // taskStore.refresh 同样保护更长 error.message
-        taskStore.upsert(rich);
+        taskStore.upsertDetail(rich);
         vi.spyOn(api, "tasks").mockResolvedValueOnce([truncated]);
         await taskStore.refresh();
-        expect(taskStore.task("t_err")?.error?.message).toBe(longMsg);
+        expect(taskStore.detail("t_err")?.error?.message).toBe(longMsg);
+        expect(taskStore.summary("t_err")?.error?.message).toBe(shortMsg);
     });
 
     it("pollListWanted 单批归并保留未变行引用、保留 pin 行并收敛完成任务", async () => {
@@ -713,7 +679,7 @@ describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / task
         });
         vi.spyOn(api, "tasks").mockResolvedValueOnce([r1, r2]);
         await taskStore.refresh();
-        const prevR1 = taskStore.task("pl_1");
+        const prevR1 = taskStore.summary("pl_1");
 
         // 下一拍 pl_1 关键字段完全未变（新对象实例），pl_2 终态完成
         vi.spyOn(api, "tasks").mockResolvedValueOnce([
@@ -727,30 +693,30 @@ describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / task
         ]);
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
 
-        expect(taskStore.task("pl_1")).toBe(prevR1);
-        expect(taskStore.task("pl_2")?.status).toBe("done");
+        expect(taskStore.summary("pl_1")).toBe(prevR1);
+        expect(taskStore.summary("pl_2")?.status).toBe("done");
 
         // 下一拍仅 title 与 stage 变化（同 last_seq/updated_at/status）→ 必须更新而非误判未变
         vi.spyOn(api, "tasks").mockResolvedValueOnce([
             { ...r1, title: "Updated Title", stage: "compiling" },
         ]);
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-        expect(taskStore.task("pl_1")?.title).toBe("Updated Title");
-        expect(taskStore.task("pl_1")?.stage).toBe("compiling");
+        expect(taskStore.summary("pl_1")?.title).toBe("Updated Title");
+        expect(taskStore.summary("pl_1")?.stage).toBe("compiling");
 
         taskStore.unwatch("pl_1");
         taskStore.unwatch("pl_2");
     });
 
     it("taskByArxiv 通过 memo Map 索引按优先级选行并随状态变化更新", () => {
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("ax_fail", {
                 status: "fault",
                 arxiv_id: "2401.12345",
                 updated_at: 300,
             }),
         );
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("ax_act", {
                 status: "translating",
                 arxiv_id: "arXiv:2401.12345v2",
@@ -759,7 +725,7 @@ describe("4. taskStore error.message 保护 / pollListWanted 单批归并 / task
         );
         expect(taskStore.taskByArxiv("2401.12345")?.task_id).toBe("ax_act");
 
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("ax_done", {
                 status: "done",
                 arxiv_id: "2401.12345",

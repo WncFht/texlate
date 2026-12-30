@@ -6,6 +6,7 @@ import asyncio
 import json
 import threading
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import httpx
@@ -21,8 +22,6 @@ from texlate.server.routers import reader as reader_mod
 from texlate.server.store import new_task_id
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
 
 
@@ -141,8 +140,8 @@ def test_reader_and_sentmap_immutable_409_and_lazy_compute(
             r_ok.headers.get("cache-control") == "private, max-age=31536000, immutable"
         )
         data = r_ok.json()
-        assert data["v"] == 1
-        assert len(data["beads"]) >= 1
+        assert data["v"] == 2  # noqa: PLR2004
+        assert len(data["sents"]) >= 1
 
         # 4) 版本不符 → 409 version_mismatch
         r_bad = client.get(f"/api/task/{tid}/sentmap?version=deadbeef")
@@ -155,7 +154,7 @@ def test_reader_and_sentmap_immutable_409_and_lazy_compute(
         r_lazy = client.get(f"/api/task/{tid}/sentmap")
         assert r_lazy.status_code == 200  # noqa: PLR2004
         assert sm_path.is_file()
-        assert r_lazy.json()["v"] == 1
+        assert r_lazy.json()["v"] == 2  # noqa: PLR2004
 
         # 6) sentmap.json 不入 /api/files 下载清单
         files_resp = client.get(f"/api/files/{tid}").json()["artifacts"]
@@ -204,17 +203,21 @@ def test_sentmap_toctou_oserror_returns_404(
     clean_env: pytest.MonkeyPatch,  # noqa: ARG001
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """并发删除导致 ``sha256_file`` 抛 ``OSError`` 时返回 404 而非 500。"""
+    """并发删除导致 ``read_sentmap_state`` 读盘抛 ``OSError`` 时返回 404 而非 500。"""
     app = make_app(tmp_path)
     with TestClient(app) as client:
         tid, _tdir, build_dir, _dual = _setup_published_task(client, tmp_path)
         sm_path = build_dir / "sentmap.json"
         sm_path.write_text('{"v":1,"beads":[]}', encoding="utf-8")
 
-        def _boom(_path: Path) -> str:
-            raise OSError
+        orig_read_bytes = Path.read_bytes
 
-        monkeypatch.setattr(reader_mod, "sha256_file", _boom)
+        def _boom(self: Path) -> bytes:
+            if self == sm_path:
+                raise OSError
+            return orig_read_bytes(self)
+
+        monkeypatch.setattr(Path, "read_bytes", _boom)
         monkeypatch.setattr(reader_mod, "_run_align_for_build", lambda *_a, **_kw: None)
         r = client.get(f"/api/task/{tid}/sentmap")
         assert r.status_code == 404  # noqa: PLR2004
@@ -300,15 +303,15 @@ def test_reader_cold_open_skips_align_and_warm_open_skips_sentmap_sha(
         assert "align_pending" not in warm_body
         assert warm_body["seqpos"] == r_align.json()["seqpos"]
 
-        # GET /sentmap 仍执行完整 sha256_file 校验
+        # GET /sentmap 仍执行完整单次读字节 sha256 + v2 校验
         seen_paths: list[Path] = []
-        orig_reader_sha = reader_mod.sha256_file
+        orig_read_state = reader_mod.read_sentmap_state
 
-        def _spy_reader_sha(path: Path) -> str:
+        def _spy_read_state(path: Path) -> tuple[str | None, bool]:
             seen_paths.append(path)
-            return orig_reader_sha(path)
+            return orig_read_state(path)
 
-        monkeypatch.setattr(reader_mod, "sha256_file", _spy_reader_sha)
+        monkeypatch.setattr(reader_mod, "read_sentmap_state", _spy_read_state)
         assert client.get(sm_url).status_code == 200  # noqa: PLR2004
         assert sm_path in seen_paths
 
@@ -405,3 +408,61 @@ def test_sentmap_404_fast_path_skips_recompute_when_fresh_cache_has_no_sentmap(
         r = client.get(f"/api/task/{tid}/sentmap")
         assert r.status_code == 404  # noqa: PLR2004
         assert r.json().get("code") == "not_found"
+
+
+def test_sentmap_v1_lazy_upgrade_to_v2_and_openapi_models(
+    tmp_path: Path,
+    clean_env: pytest.MonkeyPatch,  # noqa: ARG001
+) -> None:
+    """旧盘 v1 ``sentmap.json`` 在双 PDF 与 ``dual.json`` 齐全时透明懒升版至 v2；缺失 PDF 时返回 404；OpenAPI 暴露 ``SentMapV2``。"""
+    from texlate.server.schemas import SentMapV2  # noqa: PLC0415
+
+    app = make_app(tmp_path)
+    openapi = app.openapi()
+    schemas = openapi["components"]["schemas"]
+    assert {"SentMapV2", "GeomapSent", "GeomapMath"} <= set(schemas)
+    sentmap_200 = openapi["paths"]["/api/task/{task_id}/sentmap"]["get"]["responses"][
+        "200"
+    ]
+    assert (
+        sentmap_200["content"]["application/json"]["schema"]["$ref"]
+        == "#/components/schemas/SentMapV2"
+    )
+
+    with TestClient(app) as client:
+        tid, _tdir, build_dir, _dual = _setup_published_task(client, tmp_path)
+        sm_path = build_dir / "sentmap.json"
+        sm_path.write_text(
+            '{"v":1,"beads":[{"s":0,"e":[[1,10,10,20,20]],"z":[]}]}', encoding="utf-8"
+        )
+
+        r = client.get(f"/api/task/{tid}/sentmap")
+        assert r.status_code == 200  # noqa: PLR2004
+        upgraded = r.json()
+        assert upgraded["v"] == 2  # noqa: PLR2004
+        SentMapV2.model_validate(upgraded)
+        assert json.loads(sm_path.read_text(encoding="utf-8"))["v"] == 2  # noqa: PLR2004
+
+        # 若旧盘 v1 且双 PDF 缺失导致不可重算，返回 404
+        sm_path.write_text('{"v":1,"beads":[]}', encoding="utf-8")
+        (build_dir / "en.pdf").unlink()
+        r_miss = client.get(f"/api/task/{tid}/sentmap")
+        assert r_miss.status_code == 404  # noqa: PLR2004
+        assert r_miss.json().get("code") == "not_found"
+
+
+def test_write_align_cache_unlinks_stale_v1_sentmap_on_native_skip(
+    tmp_path: Path,
+) -> None:
+    """``sentmap is None``（如 ``native_skipped=True``）时须清理旧盘残留 v1 ``sentmap.json``。"""
+    sm_path = tmp_path / "sentmap.json"
+    sm_path.write_text('{"v":1,"beads":[]}', encoding="utf-8")
+    align_assemble._write_align_cache(  # noqa: SLF001
+        tmp_path / "seqpos.json",
+        sm_path,
+        {"v": 9},
+        {"0": {}},
+        None,
+        native_skipped=True,
+    )
+    assert not sm_path.exists()

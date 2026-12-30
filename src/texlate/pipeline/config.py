@@ -64,6 +64,19 @@ _FRONT_MATTER_DEFAULT: Final[dict[str, bool]] = {
 
 SENTINELS: Final[frozenset[str]] = frozenset({".fetch-done", ".base-done"})
 
+#: 构建目录内非 ``files`` 表登记但终态瘦身须保留的伴随文件与目录（单源事实）。
+BUILD_SIDECAR_FILES: Final[tuple[str, ...]] = (
+    "revision.json",
+    "seqpos.json",
+    "sentmap.json",
+    "en.refs.json",
+    "zh.refs.json",
+    "en.pos",
+    "zh.pos",
+    "geomap.meta.json",
+)
+BUILD_SIDECAR_DIRS: Final[tuple[str, ...]] = ("fix-overlay",)
+
 FIX_OVERLAY_EXTS: Final[frozenset[str]] = frozenset(
     {
         ".tex",
@@ -217,6 +230,19 @@ class _NullSink:
 NULL_SINK: Final[ReportSink] = _NullSink()
 
 
+_ARTIFACT_FILE_FIELDS: Final[tuple[str, ...]] = (
+    "en_pdf",
+    "zh_pdf",
+    "dual_pdf",
+    "zh_src_zip",
+    "dual_json",
+    "compile_log",
+    "md_zip",
+    "en_html",
+    "zh_html",
+)
+
+
 @dataclass(slots=True)
 class BuildArtifacts:
     """落盘在 ``builds/rev-<N>-<engine>-<token>/`` 内的可交付构建产物集合。"""
@@ -226,14 +252,25 @@ class BuildArtifacts:
     build_dir: Path
     en_pdf: Path | None = None
     zh_pdf: Path | None = None
+    dual_pdf: Path | None = None
     zh_src_zip: Path | None = None
     dual_json: Path | None = None
     seqpos_json: Path | None = None
     compile_log: Path | None = None
     md_zip: Path | None = None
+    en_html: Path | None = None
+    zh_html: Path | None = None
     fix_overlay_dir: Path | None = None
-    #: 数据库产物类型（``en_pdf``、``zh_pdf``、``dual_json`` 等）到绝对路径的映射。
-    files: dict[str, Path] = field(default_factory=dict)
+
+    @property
+    def files(self) -> dict[str, Path]:
+        """由具名产物字段派生的 ``{db_kind: Path}`` 只读视图。"""
+        out: dict[str, Path] = {}
+        for name in _ARTIFACT_FILE_FIELDS:
+            val = getattr(self, name)
+            if val is not None:
+                out[name] = val
+        return out
 
 
 @dataclass(slots=True)
@@ -345,6 +382,8 @@ class RunResult:
 
 
 __all__ = [
+    "BUILD_SIDECAR_DIRS",
+    "BUILD_SIDECAR_FILES",
     "ENV_FRONT_MATTER",
     "FIX_OVERLAY_EXTS",
     "FRONT_MATTER_NAMES",

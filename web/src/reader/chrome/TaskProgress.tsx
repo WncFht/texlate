@@ -11,7 +11,7 @@ import {
     onCleanup,
     Show,
 } from "solid-js";
-import { STAGES, type TaskSnapshot, type TaskStage } from "../../api/client";
+import { STAGES, type TaskRow, type TaskStage } from "../../api/client";
 import type { TaskLive } from "../../stores/tasks";
 import { ConfirmDialog } from "../../components/Dialog";
 import ProgressGrid from "../../components/ProgressGrid";
@@ -36,8 +36,8 @@ interface TranslationSample {
 }
 
 interface Props {
-    /** 任务快照（store 补丁/SSE 帧实时刷新） */
-    task: TaskSnapshot | null;
+    /** 任务核心行（detail 优先，缺省回退 summary） */
+    task: TaskRow | null;
     /** SSE 增量面（transport/chunk/stages/logs/warnings/error/done） */
     live: TaskLive | undefined;
     title: string;
@@ -55,7 +55,8 @@ export default function TaskProgress(props: Props) {
     const progStats = createMemo(() => {
         const c = props.live?.chunk;
         const k = props.task?.counters;
-        const u = props.task?.usage;
+        const u =
+            props.task && "usage" in props.task ? props.task.usage : undefined;
         const polling = props.live?.transport === "polling";
         const primary = polling ? k : c;
         const fallback = polling ? c : k;
@@ -249,12 +250,16 @@ export default function TaskProgress(props: Props) {
             <Show
                 when={
                     props.task?.status === "queued" &&
+                    "queue_position" in props.task &&
                     props.task.queue_position != null
                 }
             >
                 <p class="queue-badge" role="status">
                     {fmt(t.progress.queuePos, {
-                        n: props.task!.queue_position!,
+                        n:
+                            props.task && "queue_position" in props.task
+                                ? props.task.queue_position!
+                                : 0,
                     })}
                 </p>
             </Show>

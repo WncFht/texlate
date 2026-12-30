@@ -123,6 +123,7 @@ import {
 } from "../reader/state/readerStore";
 import { createNavController } from "../reader/state/navController";
 import { createCommandBus } from "../reader/state/commandBus";
+import { createOverlayHost } from "../reader/state/overlayHost";
 import { snapshotHit } from "../reader/cmd/hitContext";
 import { HOVER_OPEN_DELAY } from "../reader/cards/PopoverCard";
 import { settingsStore } from "../stores/settings";
@@ -392,7 +393,7 @@ describe("Wave 2 Part 2: derived active / readingCache / align_pending", () => {
                     scrollTopFor: () => 0,
                 } as never,
             });
-            const nav = createNavController(store);
+            const nav = createNavController(store, createOverlayHost());
             nav.recordJump(
                 "translated",
                 { page: 1, fraction: 0 },
@@ -411,7 +412,7 @@ describe("Wave 2 Part 2: derived active / readingCache / align_pending", () => {
                 revKey: "rev:1:done",
                 skipSnapshot: true,
             });
-            const nav = createNavController(store);
+            const nav = createNavController(store, createOverlayHost());
             expect(store.info()?.reading?.positions?.translated).toMatchObject({
                 page: 5,
                 fraction: 0.4,
@@ -564,15 +565,16 @@ describe("Wave 2 Part 3: arXiv 选区动作、onNeedAuth toast 与外部链接�
         let dispose!: () => void;
         let cmd!: ReturnType<typeof createCommandBus>;
         let store!: ReturnType<typeof createReaderStore>;
+        let overlay!: ReturnType<typeof createOverlayHost>;
         createRoot((d) => {
             dispose = d;
             store = createReaderStore({ taskId: () => "t_cmd_ax" });
             store.setMode("translated");
-            const nav = createNavController(store);
-            cmd = createCommandBus(store, nav, {
+            overlay = createOverlayHost();
+            const nav = createNavController(store, overlay);
+            cmd = createCommandBus(store, nav, overlay, {
                 panesEl,
                 liveEl: () => undefined,
-                shareBtnEl: () => undefined,
             });
         });
 
@@ -582,7 +584,7 @@ describe("Wave 2 Part 3: arXiv 选区动作、onNeedAuth toast 与外部链接�
         expect(barIdle[0]?.label).toBe(`${t.cite.translate} 2401.12345v2`);
 
         // 标记任务 done → 动态文案切换为 "打开译文 2401.12345v2"
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("t_ax_done", {
                 status: "done",
                 arxiv_id: "2401.12345",
@@ -594,26 +596,29 @@ describe("Wave 2 Part 3: arXiv 选区动作、onNeedAuth toast 与外部链接�
 
         // 非 RefsPanel 提交遇 401 → 弹带 #/settings 链接的 toast，而不强开 RefsPanel
         await cmd.ct.submit("2409.99999");
-        expect(cmd.refsOpen()).toBe(false);
+        expect(overlay.refsOpen()).toBe(false);
         expect(toast.toasts().at(-1)?.action?.href).toBe("#/settings");
 
         // 悬停自引用 arXiv 链接 → 不开卡（设定当前任务 arxiv_id）
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("t_cmd_ax", { status: "done", arxiv_id: "2401.12345v1" }),
         );
         vi.useFakeTimers();
         store.setMode("translated");
         selfLink.dispatchEvent(new Event("pointerover", { bubbles: true }));
         await vi.advanceTimersByTimeAsync(HOVER_OPEN_DELAY + 10);
-        expect(cmd.arxivCard()).toBeNull();
+        expect(overlay.activeCard()).toBeNull();
 
-        // 悬停外部 arXiv 链接 → 打开 arxivCard，EscStack cite 层可关
+        // 悬停外部 arXiv 链接 → 打开 arxivCard，EscStack card 层可关
         link.dispatchEvent(new Event("pointerover", { bubbles: true }));
         await vi.advanceTimersByTimeAsync(HOVER_OPEN_DELAY + 10);
-        expect(cmd.arxivCard()?.id).toBe("2402.00001");
-        expect(cmd.escStack.isOpen("cite")).toBe(true);
-        cmd.escStack.collapseTop();
-        expect(cmd.arxivCard()).toBeNull();
+        const axCard = overlay.activeCard();
+        expect(axCard?.kind === "arxiv" ? axCard.id : undefined).toBe(
+            "2402.00001",
+        );
+        expect(overlay.escStack.isOpen("card")).toBe(true);
+        overlay.escStack.collapseTop();
+        expect(overlay.activeCard()).toBeNull();
 
         setPanesEl(undefined);
         dispose();

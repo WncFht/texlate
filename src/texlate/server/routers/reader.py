@@ -14,9 +14,10 @@ from pydantic import ValidationError
 from texlate.compile.align import (
     align_for_build,
     read_align_cache_fast,
+    read_sentmap_state,
     sentmap_absent_in_fresh_cache,
 )
-from texlate.core.fs import atomic_json, sha256_file
+from texlate.core.fs import atomic_json
 from texlate.server.common import confine_task_path
 from texlate.server.http import ApiError
 from texlate.server.schemas.common import URL_KIND, OkResponse
@@ -24,6 +25,7 @@ from texlate.server.schemas.reader import (
     AlignResponse,
     ReaderInfoResponse,
     ReadingState,
+    SentMapV2,
 )
 
 if TYPE_CHECKING:
@@ -158,14 +160,6 @@ def _load_dual_and_reading(
         log.warning("reading.json 无效或损坏，已回落空状态: %s (%s)", rpath, e)
         reading_data = {}
     return cast("dict[str, Any]", data), reading_data
-
-
-def _read_sentmap_sha(path: Path) -> str | None:
-    """读取 ``sentmap.json`` 摘要；文件缺失或并发删除等 ``OSError`` 返回 ``None``。"""
-    try:
-        return sha256_file(path)
-    except OSError:
-        return None
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂载 reader 端点与路径校验
@@ -332,11 +326,49 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             )
         return payload
 
-    @app.get("/api/task/{task_id}/sentmap")
+    async def _ensure_sentmap_v2(  # noqa: PLR0913, PLR0917 -- 与 _resolve_align_paths 解包面一致
+        task_id: str,
+        en_pdf: Path | None,
+        zh_pdf: Path | None,
+        dual_path: Path,
+        sentmap_path: Path,
+        task_root: Path,
+        known_shas: tuple[str | None, str | None, str | None],
+    ) -> str:
+        cur_sha, is_v2 = await asyncio.to_thread(read_sentmap_state, sentmap_path)
+        if cur_sha is not None and is_v2:
+            return cur_sha
+        if en_pdf is None or zh_pdf is None:
+            raise ApiError(404, "sentmap.json 未产出", "not_found")
+        if cur_sha is None and await asyncio.to_thread(
+            sentmap_absent_in_fresh_cache,
+            en_pdf,
+            zh_pdf,
+            dual_path,
+            dual_path.with_name("seqpos.json"),
+            known_shas=known_shas,
+        ):
+            raise ApiError(404, "sentmap.json 未产出", "not_found")
+        align_res = await _coalesced_align(
+            _align_key(task_id, known_shas),
+            en_pdf,
+            zh_pdf,
+            dual_path,
+            task_root,
+            known_shas=known_shas,
+        )
+        if align_res is None or not align_res.sentmap_sha256:
+            raise ApiError(404, "sentmap.json 未产出", "not_found")
+        return align_res.sentmap_sha256
+
+    @app.get(
+        "/api/task/{task_id}/sentmap",
+        responses={200: {"model": SentMapV2}},
+    )
     async def sentmap_get(
         request: Request, task_id: str, version: str = ""
     ) -> Response:
-        """返回不可变句级几何缓存 ``sentmap.json``（缺失时懒算，版本不符 409）。"""
+        """返回不可变句级几何缓存 ``sentmap.json`` ``v=2``（缺失或旧版 v1 时懒升版，版本不符 409）。"""
         deps.get_task(request, task_id)
         files = deps.store.files.list_files(task_id)
         task_root = deps.task_dir(task_id)
@@ -346,38 +378,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
         en_pdf, zh_pdf, sentmap_path, known_shas = _resolve_align_paths(
             task_root, files, dual_path
         )
-
-        cur_sha = await asyncio.to_thread(_read_sentmap_sha, sentmap_path)
-        if cur_sha is None:
-            if (
-                en_pdf is None
-                or zh_pdf is None
-                or await asyncio.to_thread(
-                    sentmap_absent_in_fresh_cache,
-                    en_pdf,
-                    zh_pdf,
-                    dual_path,
-                    dual_path.with_name("seqpos.json"),
-                    known_shas=known_shas,
-                )
-            ):
-                raise ApiError(404, "sentmap.json 未产出", "not_found")
-            align_res = await _coalesced_align(
-                _align_key(task_id, known_shas),
-                en_pdf,
-                zh_pdf,
-                dual_path,
-                task_root,
-                known_shas=known_shas,
-            )
-            cur_sha = (
-                await asyncio.to_thread(_read_sentmap_sha, sentmap_path)
-                if align_res is not None
-                else None
-            )
-            if cur_sha is None:
-                raise ApiError(404, "sentmap.json 未产出", "not_found")
-
+        cur_sha = await _ensure_sentmap_v2(
+            task_id, en_pdf, zh_pdf, dual_path, sentmap_path, task_root, known_shas
+        )
         if version and version != cur_sha:
             raise ApiError(
                 409,

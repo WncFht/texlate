@@ -3,19 +3,8 @@
    变量组）；定位骨架尺寸由 LatexCard.tsx 内联写入（left/top/width）。 */
 
 .latex-card {
-    position: fixed;
-    z-index: var(--z-card);
-    background: var(--panel);
-    color: var(--ink);
-    border: 1px solid var(--line-strong);
-    border-radius: 10px;
-    box-shadow: var(--shadow-pop);
-    font-size: 13px;
-    line-height: 1.55;
-    max-height: min(420px, 60vh);
     display: flex;
     flex-direction: column;
-    animation: cite-card-in 0.12s ease-out;
 }
 
 .latex-card-inner {

@@ -83,8 +83,10 @@ describe("Reader「分享本译文」渲染门", () => {
         expect(q(".share-pop")).toBeNull();
     });
 
-    it("done + reader 404（doc 类任务）→ 产物面板内出现分享钮", async () => {
-        mocks.snapshot.mockResolvedValue(snap({ kind: "docx" }));
+    it("done + reader 404（doc 类任务且后端标 shareable=true）→ 产物面板内出现分享钮", async () => {
+        mocks.snapshot.mockResolvedValue(
+            snap({ kind: "docx", shareable: true }),
+        );
         mocks.reader.mockRejectedValue(new ApiError(404, "dual.json 未产出"));
         mount();
         await settle();

@@ -1,7 +1,7 @@
 /* 引用悬浮卡 + 跳回栈 chip + dom 锚闪记
    （同锚双语义 hover=卡/click=跳+压栈 的样式面——见 reader/CiteCard.tsx） */
 
-.cite-card {
+.reader-pop {
     position: fixed;
     z-index: var(--z-card);
     background: var(--panel);
@@ -12,8 +12,11 @@
     font-size: 13px;
     line-height: 1.55;
     max-height: min(420px, 60vh);
-    overflow-y: auto;
     animation: cite-card-in 0.12s ease-out;
+}
+
+.cite-card {
+    overflow-y: auto;
 }
 
 @keyframes cite-card-in {

@@ -36,8 +36,8 @@ from texlate.pipeline.config import PipelineCallbacks, RunConfig, RunResult, chu
 from texlate.pipeline.share import PIPELINE_SCHEMA, PIPELINE_VERSION, share_manifest
 from texlate.pipeline.tex import run_tex_pipeline
 from texlate.pipeline.tex.artifacts import compile_en_pdf, zip_zh_sources
+from texlate.pipeline.tex.base import judge_unknown_envs
 from texlate.pipeline.tex.llmfix import LlmFixer
-from texlate.pipeline.tex.logfix import judge_unknown_envs
 from texlate.server.events import EventBus
 from texlate.server.runner import (
     FallbackTranslator,
@@ -804,11 +804,9 @@ class TestAnchorsAndCliUsageReport:
         self, tmp_path: Path
     ) -> None:
         """R1-M3/M4 回归：主文件剥锚后仍注入导言区供子文件使用，且 ``prepare_build`` 后失效主文件旧区间。"""
-        from texlate.llm.engine.runner import XlatPipeline  # noqa: PLC0415
-        from texlate.llm.mock import MockTranslator  # noqa: PLC0415
+        from texlate.pipeline.config import chunk_db_id  # noqa: PLC0415
         from texlate.pipeline.tex.logfix import (  # noqa: PLC0415
             LogAttr,
-            TreeRun,
             resplice_files,
         )
 
@@ -822,28 +820,35 @@ class TestAnchorsAndCliUsageReport:
         main_p = tmp_path / "main.tex"
         main_p.write_text(main_src, encoding="utf-8")
         res = parse_tex(main_src)
+        cid0 = chunk_db_id("main.tex", res.chunks[0].span.start, res.chunks[0].span.end)
+        cid1 = chunk_db_id("main.tex", res.chunks[1].span.start, res.chunks[1].span.end)
+        scans = {"main.tex": res}
+        trans = {cid0: "译文一 \\TLXCE{} 坏锚。", cid1: "第二段正常中文译文。"}
+        spans_by_file: dict[str, dict[str, tuple[int, int]]] = {}
         # 故意在块 0 塞入孤立 \TLXCE{} 触发 main.tex 剥锚降级
-        trun = TreeRun(
-            scans=[(main_p, res)],
-            trans={0: {0: "译文一 \\TLXCE{} 坏锚。", 1: "第二段正常中文译文。"}},
-            chunk_ins={},
-            pipe=XlatPipeline(MockTranslator()),
+        resplice_files(
+            scans,
+            trans,
+            tmp_path,
+            "main.tex",
+            {"main.tex"},
+            spans_by_file=spans_by_file,
             engine_name="hjfy-pdflatex",
+            seq_marks=True,
         )
-        resplice_files(trun, tmp_path, "main.tex", {0}, seq_marks=True)
         disk = main_p.read_text(encoding="utf-8")
         # R1-M3: 即使 main.tex 剥锚，prepare_build 仍须收到 seq_marks=True 并注入导言区
         assert "\\DeclareRobustCommand{\\TLXCB}" in disk
         # R1-M4: main.tex 的旧拼接区间必须已被失效，LogAttr 重新对齐后准确归因到块 1
-        assert 0 not in trun.spans
-        attr = LogAttr(trun, tmp_path)
-        attr.file_state(0)
+        assert "main.tex" not in spans_by_file
+        attr = LogAttr(scans, trans, tmp_path, spans_by_file=spans_by_file)
+        attr.file_state("main.tex")
         line_c1 = next(
             i + 1
             for i, ln in enumerate(disk.splitlines())
             if "第二段正常中文译文" in ln
         )
-        assert attr.attribute(0, line_c1) == 1
+        assert attr.attribute("main.tex", line_c1) == cid1
 
     def test_run_tex_pipeline_attaches_usage_report_for_gateway_translator(
         self, tmp_path: Path

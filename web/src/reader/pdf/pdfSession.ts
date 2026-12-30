@@ -11,6 +11,7 @@ import {
     normalizeUnicode,
     PDFDateString,
     PDFWorker,
+    type PageViewport,
     type PDFDocumentLoadingTask,
     type PDFDocumentProxy,
 } from "pdfjs-dist";
@@ -28,9 +29,9 @@ import {
     patchPdfDocument,
     patchPdfPage,
     type PdfDocPatchLike,
-    type PdfPageRenderLike,
     type PdfThemeTarget,
 } from "./pdfTheme";
+import type { PdfPageViewInternal } from "./pdfjsInternals";
 import type { PageSizeInfo } from "../logic/paneUtils";
 
 // 模块顶层一次性配置 workerSrc
@@ -62,12 +63,7 @@ export interface PdfDocMeta {
     pageSize?: PageSizeInfo | null;
 }
 
-export interface PdfPageViewLike {
-    div?: HTMLElement;
-    pdfPage?: PdfPageRenderLike;
-    canvas?: HTMLCanvasElement | null;
-    reset?(opts?: Record<string, boolean>): void;
-}
+export type PdfPageViewLike = PdfPageViewInternal;
 
 export interface PdfSession {
     readonly eventBus: EventBus;
@@ -192,16 +188,13 @@ export function createPdfSession(opts: {
     let loadingTask: PDFDocumentLoadingTask | null = null;
     let downloadInfoPromise: Promise<number | undefined> | null = null;
 
-    const pageViews = (): PdfPageViewLike[] =>
-        ((viewer as unknown as { _pages?: PdfPageViewLike[] })._pages ??
-            []) as PdfPageViewLike[];
+    const pageViews = (): PdfPageViewLike[] => viewer._pages ?? [];
 
     const pageDiv = (page: number): HTMLElement | undefined =>
         pageViews()[page - 1]?.div;
 
     const whenFirstPageRendered = (): Promise<unknown> =>
-        (viewer as unknown as { onePageRendered?: Promise<unknown> | null })
-            .onePageRendered ?? Promise.resolve();
+        viewer.onePageRendered ?? Promise.resolve();
 
     // setDocument 返回时页面节点可能还未创建，等 PDF.js 建好页面后再通知窗格接管布局与位置恢复。
     const onPagesInit = () => {
@@ -239,7 +232,7 @@ export function createPdfSession(opts: {
                 void loadingTask?.destroy().catch(() => undefined);
                 return;
             }
-            patchPdfDocument(pdfDocument as unknown as PdfDocPatchLike);
+            patchPdfDocument(pdfDocument);
             setDocSig(pdfDocument);
             setNumPages(pdfDocument.numPages);
             viewer.setDocument(pdfDocument);
@@ -259,7 +252,7 @@ export function createPdfSession(opts: {
                 ]).then(([olRes, metaRes, p1Res]) => {
                     if (disposed) return;
                     if (olRes.status === "fulfilled" && olRes.value) {
-                        setOutline(olRes.value as unknown as PdfOutlineNode[]);
+                        setOutline(olRes.value as PdfOutlineNode[]);
                     }
                     const nextMeta: PdfDocMeta = {
                         filename: filenameFromUrl(opts.url),
@@ -311,12 +304,12 @@ export function createPdfSession(opts: {
         })
         .catch(onLoadError);
 
-    const themeTarget: PdfThemeTarget = {
-        get document() {
-            return docSig() as unknown as PdfDocPatchLike | null;
+    const themeTarget: PdfThemeTarget<PageViewport> = {
+        get document(): PdfDocPatchLike<PageViewport> | null {
+            return docSig();
         },
-        get viewer() {
-            return viewer as unknown as PdfThemeTarget["viewer"];
+        get viewer(): PdfThemeTarget<PageViewport>["viewer"] {
+            return viewer;
         },
         onThemeChanged() {
             setThemeEpoch((n) => n + 1);
@@ -401,7 +394,7 @@ export function createPdfSession(opts: {
             eventBus.off("pagesinit", onPagesInit);
             eventBus.off("pagechanging", onPageChanging);
             try {
-                viewer.setDocument(null as unknown as PDFDocumentProxy);
+                viewer.setDocument(null);
             } catch {
                 /* ignore */
             }
@@ -411,7 +404,7 @@ export function createPdfSession(opts: {
                 /* ignore */
             }
             try {
-                findController.setDocument(null as unknown as PDFDocumentProxy);
+                findController.setDocument(null);
             } catch {
                 /* ignore */
             }

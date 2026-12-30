@@ -14,6 +14,7 @@ import { render } from "solid-js/web";
 import { createReaderStore } from "../reader/state/readerStore";
 import { createNavController } from "../reader/state/navController";
 import { createCommandBus } from "../reader/state/commandBus";
+import { createOverlayHost } from "../reader/state/overlayHost";
 import {
     createCopyLatexHost,
     type LatexCardState,
@@ -112,21 +113,21 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
         pane.append(link, blank);
         document.body.appendChild(pane);
 
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("t_ax_b", { status: "done", arxiv_id: "2301.00001" }),
         );
 
         const [panesEl] = createSignal<HTMLDivElement | undefined>(pane);
-        let cmd!: ReturnType<typeof createCommandBus>;
+        let overlay!: ReturnType<typeof createOverlayHost>;
         createRoot((dispose) => {
             cleanup = dispose;
             const store = createReaderStore({ taskId: () => "t_ax_b" });
             store.setMode("translated");
-            const nav = createNavController(store);
-            cmd = createCommandBus(store, nav, {
+            overlay = createOverlayHost();
+            const nav = createNavController(store, overlay);
+            createCommandBus(store, nav, overlay, {
                 panesEl,
                 liveEl: () => undefined,
-                shareBtnEl: () => undefined,
             });
         });
 
@@ -138,7 +139,10 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
         });
         link.dispatchEvent(leftClick);
         expect(leftClick.defaultPrevented).toBe(true);
-        expect(cmd.arxivCard()?.id).toBe("2402.12345");
+        const axCard = overlay.activeCard();
+        expect(axCard?.kind === "arxiv" ? axCard.id : undefined).toBe(
+            "2402.12345",
+        );
 
         // 点击空白处 → 关闭 arxivCard
         const blankClick = new MouseEvent("click", {
@@ -148,7 +152,7 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
         });
         blank.dispatchEvent(blankClick);
         expect(blankClick.defaultPrevented).toBe(false);
-        expect(cmd.arxivCard()).toBeNull();
+        expect(overlay.activeCard()).toBeNull();
 
         // ⌘/Ctrl+Click → 不阻止默认行为（放行原生 <a> 新标签）
         const modClick = new MouseEvent("click", {
@@ -159,7 +163,7 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
         });
         link.dispatchEvent(modClick);
         expect(modClick.defaultPrevented).toBe(false);
-        expect(cmd.arxivCard()).toBeNull();
+        expect(overlay.activeCard()).toBeNull();
 
         // 中键点击 → 放行原生新标签
         const midClick = new MouseEvent("click", {
@@ -169,7 +173,7 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
         });
         link.dispatchEvent(midClick);
         expect(midClick.defaultPrevented).toBe(false);
-        expect(cmd.arxivCard()).toBeNull();
+        expect(overlay.activeCard()).toBeNull();
 
         // 非折叠选区 → 不弹卡
         const sel = window.getSelection()!;
@@ -185,10 +189,10 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
         });
         link.dispatchEvent(selClick);
         expect(selClick.defaultPrevented).toBe(false);
-        expect(cmd.arxivCard()).toBeNull();
+        expect(overlay.activeCard()).toBeNull();
     });
 
-    it("arxivCard 与 latexCard / menuCard 互斥，悬停在他卡打开时跳过", async () => {
+    it("arxivCard 与 latexCard / share 互斥，悬停在他卡打开时跳过", async () => {
         vi.useFakeTimers();
         const pane = document.createElement("div");
         pane.className = "pane pane-html";
@@ -200,21 +204,21 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
         pane.append(link);
         document.body.appendChild(pane);
 
-        taskStore.upsert(
+        taskStore.upsertDetail(
             snap("t_ax_mutex", { status: "done", arxiv_id: "2301.00001" }),
         );
 
         const [panesEl] = createSignal<HTMLDivElement | undefined>(pane);
-        let cmd!: ReturnType<typeof createCommandBus>;
+        let overlay!: ReturnType<typeof createOverlayHost>;
         createRoot((dispose) => {
             cleanup = dispose;
             const store = createReaderStore({ taskId: () => "t_ax_mutex" });
             store.setMode("translated");
-            const nav = createNavController(store);
-            cmd = createCommandBus(store, nav, {
+            overlay = createOverlayHost();
+            const nav = createNavController(store, overlay);
+            createCommandBus(store, nav, overlay, {
                 panesEl,
                 liveEl: () => undefined,
-                shareBtnEl: () => undefined,
             });
         });
 
@@ -226,27 +230,25 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
                 button: 0,
             }),
         );
-        expect(cmd.arxivCard()?.id).toBe("2402.12345");
-        cmd.setLatexCard({
+        expect(overlay.activeCard()?.kind).toBe("arxiv");
+        overlay.setCard({
+            kind: "latex",
             rect: new DOMRect(0, 0, 10, 10),
             tex: { tex: "x", approx: false },
             inline: false,
         });
-        expect(cmd.arxivCard()).toBeNull();
-        expect(cmd.latexCard()).not.toBeNull();
+        expect(overlay.activeCard()?.kind).toBe("latex");
 
         // latexCard 打开期间悬停 arXiv 链接不触发互斥顶替
         link.dispatchEvent(new Event("pointerover", { bubbles: true }));
         await vi.advanceTimersByTimeAsync(HOVER_OPEN_DELAY + 20);
-        expect(cmd.arxivCard()).toBeNull();
-        expect(cmd.latexCard()).not.toBeNull();
+        expect(overlay.activeCard()?.kind).toBe("latex");
 
-        // 打开 menuCard → latexCard 被收起
-        cmd.setMenuCard({ rect: new DOMRect(0, 0, 10, 10), hit: {} as never });
-        expect(cmd.latexCard()).toBeNull();
-        expect(cmd.menuCard()).not.toBeNull();
+        // 打开 share 卡片 → latexCard 被收起
+        overlay.toggleShare();
+        expect(overlay.activeCard()?.kind).toBe("share");
 
-        // 左键显式点 arXiv 链接 → menuCard 被收起、打开 arxivCard
+        // 左键显式点 arXiv 链接 → share 被收起、打开 arxivCard
         link.dispatchEvent(
             new MouseEvent("click", {
                 bubbles: true,
@@ -254,8 +256,8 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
                 button: 0,
             }),
         );
-        expect(cmd.menuCard()).toBeNull();
-        expect(cmd.arxivCard()?.id).toBe("2402.12345");
+        const cur = overlay.activeCard();
+        expect(cur?.kind === "arxiv" ? cur.id : undefined).toBe("2402.12345");
     });
 
     it("PopoverCard ignoreCloseSel 排除触发链接，外侧 pointerdown 触发 onClose", () => {
@@ -310,9 +312,10 @@ describe("Track B: FloatBar 顺序、chunk.retx 与 sel.arxiv 互斥", () => {
         createRoot((dispose) => {
             cleanup = dispose;
             const handle = {
+                kind: "html" as const,
                 side: "translated" as const,
                 el: pane,
-                bodyEl: () => body,
+                bodyEl: body,
                 pages: () => [],
                 gotoPage: vi.fn(),
                 capture: () => ({ page: 1, fraction: 0 }),
@@ -327,7 +330,9 @@ describe("Track B: FloatBar 顺序、chunk.retx 与 sel.arxiv 互斥", () => {
             };
             const store = {
                 taskId: () => "t_fb",
+                core: () => null,
                 task: () => null,
+                summary: () => null,
                 info: () => ({
                     view: "html",
                     alignment: { kind: "pages" },
@@ -364,11 +369,11 @@ describe("Track B: FloatBar 顺序、chunk.retx 与 sel.arxiv 互斥", () => {
                 setSyncing: vi.fn(),
                 setZoom: vi.fn(),
             } as unknown as ReturnType<typeof createReaderStore>;
-            const nav = createNavController(store);
-            cmd = createCommandBus(store, nav, {
+            const overlay = createOverlayHost();
+            const nav = createNavController(store, overlay);
+            cmd = createCommandBus(store, nav, overlay, {
                 panesEl: () => pane,
                 liveEl: () => undefined,
-                shareBtnEl: () => undefined,
             });
         });
 
@@ -437,9 +442,10 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
             const store = createReaderStore({ taskId: () => "t_math" });
             store.setHandles({
                 original: {
+                    kind: "html",
                     side: "original",
                     el: pane,
-                    bodyEl: () => body,
+                    bodyEl: body,
                     pages: () => [],
                     gotoPage: vi.fn(),
                     capture: () => ({ page: 1, fraction: 0 }),
@@ -721,6 +727,7 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
         });
 
         const pdfHandle = {
+            kind: "pdf" as const,
             side: "original" as const,
             el: pane,
             sentOverlay: ov,
@@ -941,7 +948,7 @@ describe("Track B: LatexCard 自动聚焦、CiteCardBody 复制、inspect openMa
             rootEl: () => root,
             handleOf: () => ({
                 el: pane,
-                bodyEl: () => body,
+                bodyEl: body,
                 inspectAt: () => false,
             }),
             mirror: vi.fn(),

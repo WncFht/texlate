@@ -14,6 +14,7 @@ import { SentAlignSession } from "../reader/align/sentAlign";
 import { EscStack } from "../reader/cmd/keymap";
 import type { DocId, Pos } from "../reader/logic/alignment";
 import { SyncEngine, type PageGeom, type PaneLike } from "../reader/logic/sync";
+import { createOverlayHost } from "../reader/state/overlayHost";
 import { createNavController } from "../reader/state/navController";
 import type { ReaderStore } from "../reader/state/readerStore";
 import type { Mode } from "../reader/chrome/Toolbar";
@@ -239,7 +240,7 @@ describe("单栏自动分栏与 navController planModeChange 防竞态", () => {
                     },
                 } as unknown as ReaderStore;
 
-                const nav = createNavController(fakeStore);
+                const nav = createNavController(fakeStore, createOverlayHost());
                 return { nav, mode, setMode, origH, jumpTranslated };
             });
 
@@ -384,12 +385,12 @@ describe("持久化 .sa-active 生命周期、拖拽/修饰键守卫与暗色纸
         await s.mountSide("zh", zh);
 
         const stack = new EscStack();
-        let citeOpen = true;
+        let cardOpen = true;
         let selOpen = true;
-        stack.bind("cite", {
-            isOpen: () => citeOpen,
+        stack.bind("card", {
+            isOpen: () => cardOpen,
             close: () => {
-                citeOpen = false;
+                cardOpen = false;
             },
         });
         stack.bind("sel", {
@@ -414,8 +415,8 @@ describe("持久化 .sa-active 生命周期、拖拽/修饰键守卫与暗色纸
         );
         expect(s.hasActive()).toBe(true);
 
-        // EscStack 按 cite > sel > sent 逐层塌陷，sent 优先级最低
-        expect(stack.collapseTop()?.layer).toBe("cite");
+        // EscStack 按 card > sel > sent 逐层塌陷，sent 优先级最低
+        expect(stack.collapseTop()?.layer).toBe("card");
         expect(s.hasActive()).toBe(true);
         expect(stack.collapseTop()?.layer).toBe("sel");
         expect(s.hasActive()).toBe(true);

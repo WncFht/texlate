@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -23,7 +22,8 @@ from texlate.llm.protocol.retry import RetryPolicy, call_with_backoff, no_contra
 from texlate.llm.translator import GatewayTranslator, call_translator
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.pipeline.config import materialize_prompt_prefix
-from texlate.pipeline.tex.logfix import judge_unknown_envs, retranslate_hits
+from texlate.pipeline.tex.base import judge_unknown_envs
+from texlate.pipeline.tex.logfix import retranslate_hits
 from texlate.server.runner.state import Secrets, make_resid_segment_cache
 from texlate.server.store import Store
 
@@ -642,6 +642,13 @@ class TestPromptPrefixResidAndLogfix:
         active = 0
         peak = 0
 
+        chunk_ins = {f"c{i}": ChunkIn(f"c{i}", f"src {i}", "para") for i in range(6)}
+        hits = {
+            f"c{i}": {"file": "main.tex", "line": i + 1, "head": "err"}
+            for i in range(6)
+        }
+        trans = {"c3": "old"}
+
         class _FakePipe:
             async def retranslate_chunk(
                 self, c: ChunkIn, _fb: str
@@ -651,7 +658,7 @@ class TestPromptPrefixResidAndLogfix:
                 peak = max(peak, active)
                 try:
                     # 反向延迟验证并发执行且最终按 hits 原序回填
-                    idx = int(c.chunk_id.split(":")[1])
+                    idx = int(c.chunk_id[1:])
                     await asyncio.sleep(0.01 * (6 - idx))
                     if idx == 2:  # noqa: PLR2004
                         return None
@@ -665,51 +672,54 @@ class TestPromptPrefixResidAndLogfix:
                 finally:
                     active -= 1
 
-        chunk_ins = {f"0:{i}": ChunkIn(f"0:{i}", f"src {i}", "para") for i in range(6)}
-        hits = {
-            f"0:{i}": {"file": "main.tex", "line": i + 1, "head": "err"}
-            for i in range(6)
-        }
-        run = SimpleNamespace(
-            pipe=_FakePipe(),
-            chunk_ins=chunk_ins,
-            trans={0: {3: "old"}},
-            sent_groups={},
+        rep = asyncio.run(
+            retranslate_hits(
+                hits,
+                translations=trans,
+                chunk_ins=chunk_ins,
+                pipe=_FakePipe(),  # type: ignore[arg-type]
+                cap=5,
+            )
         )
-        rep = asyncio.run(retranslate_hits(run, hits, cap=5))  # type: ignore[arg-type]
         assert peak > 1
         assert peak <= 4  # noqa: PLR2004
-        assert rep["retranslated"] == ["0:0", "0:1", "0:4"]
-        assert rep["kept_transport_err"] == ["0:2"]
-        assert rep["reverted_rules"] == ["0:3"]
-        assert rep["over_cap"] == ["0:5"]
-        assert run.trans[0][0] == "译文0"
-        assert run.trans[0][4] == "译文4"
-        assert 3 not in run.trans[0]  # noqa: PLR2004
+        assert rep["retranslated"] == ["c0", "c1", "c4"]
+        assert rep["kept_transport_err"] == ["c2"]
+        assert rep["reverted_rules"] == ["c3"]
+        assert rep["over_cap"] == ["c5"]
+        assert trans["c0"] == "译文0"
+        assert trans["c4"] == "译文4"
+        assert "c3" not in trans
 
     def test_logfix_retranslate_hits_isolates_unexpected_exception(self) -> None:
         class _FlakyPipe:
             async def retranslate_chunk(
                 self, c: ChunkIn, _fb: str
             ) -> ChunkResult | None:
-                if c.chunk_id == "0:1":
+                if c.chunk_id == "c1":
                     msg = "boom"
                     raise RuntimeError(msg)
                 return ChunkResult(
                     c.chunk_id, c.content, f"ok-{c.chunk_id}", c.kind, status="ok"
                 )
 
-        chunk_ins = {f"0:{i}": ChunkIn(f"0:{i}", f"src {i}", "para") for i in range(3)}
+        chunk_ins = {f"c{i}": ChunkIn(f"c{i}", f"src {i}", "para") for i in range(3)}
         hits = {
-            f"0:{i}": {"file": "main.tex", "line": i + 1, "head": "err"}
+            f"c{i}": {"file": "main.tex", "line": i + 1, "head": "err"}
             for i in range(3)
         }
-        run = SimpleNamespace(
-            pipe=_FlakyPipe(), chunk_ins=chunk_ins, trans={}, sent_groups={}
+        trans: dict[str, str] = {}
+        rep = asyncio.run(
+            retranslate_hits(
+                hits,
+                translations=trans,
+                chunk_ins=chunk_ins,
+                pipe=_FlakyPipe(),  # type: ignore[arg-type]
+                cap=5,
+            )
         )
-        rep = asyncio.run(retranslate_hits(run, hits, cap=5))  # type: ignore[arg-type]
-        assert rep["retranslated"] == ["0:0", "0:2"]
-        assert rep["kept_transport_err"] == ["0:1"]
+        assert rep["retranslated"] == ["c0", "c2"]
+        assert rep["kept_transport_err"] == ["c1"]
 
     def test_judge_unknown_envs_passes_none_effort_and_8192_tokens(self) -> None:
         seen: dict[str, Any] = {}

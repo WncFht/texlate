@@ -145,10 +145,10 @@ export interface PdfPageLike {
     getViewport(o: { scale: number }): {
         height: number;
         width: number;
-        convertToViewportPoint?: (x: number, y: number) => [number, number];
+        convertToViewportPoint?: (x: number, y: number) => number[];
     };
     getTextContent(): Promise<{
-        items: { str: string; transform: number[] }[];
+        items: readonly unknown[];
     }>;
 }
 
@@ -226,7 +226,7 @@ export async function extractBibAtDest(
     }
     // pane 拆解（keyed 重挂）会 destroy loadingTask——在途 worker 调用
     // reject/orphan，调用方无 catch 时既是 unhandled rejection 又让卡永转
-    let tc: { items: { str: string; transform: number[] }[] };
+    let tc: { items: readonly unknown[] };
     try {
         tc = await page.getTextContent();
     } catch {
@@ -236,8 +236,14 @@ export async function extractBibAtDest(
     // item.transform = [a,b,c,d,e,f]——pdf.js getTextContent 直接给出
     // PDF 原生底向上用户空间坐标：x_pdf = e, y_pdf = f（与 destPointOf 同轴）
     const lines: TextLine[] = [];
-    for (const it of tc.items) {
-        if (!it.str.trim()) continue;
+    for (const rawItem of tc.items) {
+        const it = rawItem as { str?: unknown; transform?: number[] };
+        if (
+            typeof it?.str !== "string" ||
+            !Array.isArray(it.transform) ||
+            !it.str.trim()
+        )
+            continue;
         const y = it.transform[5]!;
         const x = it.transform[4]!;
         const last = lines[lines.length - 1];

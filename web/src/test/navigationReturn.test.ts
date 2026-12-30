@@ -16,9 +16,7 @@ import { NavStack } from "../reader/logic/sync";
 import type { DocId, Pos } from "../reader/logic/alignment";
 import { createNavController } from "../reader/state/navController";
 import { createAlignController } from "../reader/state/alignController";
-import type { CommandBus } from "../reader/state/commandBus";
-import { Registry } from "../reader/cmd/commands";
-import { EscStack } from "../reader/cmd/keymap";
+import { createOverlayHost } from "../reader/state/overlayHost";
 import {
     createHtmlFallback,
     createTaskRetry,
@@ -72,6 +70,7 @@ function makeMockHandle(
         configurable: true,
     });
     return {
+        kind: "pdf" as const,
         side,
         el,
         pages: () =>
@@ -220,7 +219,7 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
                 taskId: () => "C",
                 handles: () => ({}),
             });
-            const nav = createNavController(store);
+            const nav = createNavController(store, createOverlayHost());
             expect(nav.fromTask()).toBe("B");
             dispose();
         });
@@ -241,7 +240,7 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
                 taskId: () => "B",
                 handles: () => ({ original: orig }),
             });
-            const nav = createNavController(store);
+            const nav = createNavController(store, createOverlayHost());
             expect(nav.fromTask()).toBe("A");
             expect(nav.navStack.canBack()).toBe(false);
 
@@ -392,7 +391,7 @@ describe("统一配对 NavStack（不可变 pre/post + 单栈 + clear）", () =>
                 taskId,
                 handles: () => ({ original: orig, translated: trans }),
             });
-            nav = createNavController(store);
+            nav = createNavController(store, createOverlayHost());
         });
 
         // 1) 第一次跳转：peer 返回 null → 挂 1200ms 重试定时器
@@ -451,7 +450,7 @@ describe("统一配对 NavStack（不可变 pre/post + 单栈 + clear）", () =>
             const store = makeFakeStore({
                 handles: () => ({ original: orig }),
             });
-            const nav = createNavController(store);
+            const nav = createNavController(store, createOverlayHost());
             nav.setPageNums({ original: 12, translated: 12 });
             nav.recordJump(
                 "original",
@@ -492,7 +491,7 @@ describe("统一配对 NavStack（不可变 pre/post + 单栈 + clear）", () =>
             const store = makeFakeStore({
                 handles: () => ({ original: orig, translated: trans }),
             });
-            nav = createNavController(store);
+            nav = createNavController(store, createOverlayHost());
         });
 
         nav.onDestJump(
@@ -534,7 +533,7 @@ describe("统一配对 NavStack（不可变 pre/post + 单栈 + clear）", () =>
             const store = makeFakeStore({
                 handles: () => ({ original: orig, translated: trans }),
             });
-            nav = createNavController(store);
+            nav = createNavController(store, createOverlayHost());
         });
 
         nav.mirrorTo("translated", "cite.first", 2);
@@ -565,7 +564,7 @@ describe("统一配对 NavStack（不可变 pre/post + 单栈 + clear）", () =>
                 mapper: (p, from) =>
                     from === "original" ? { ...p, page: p.page + 3 } : p,
             });
-            const nav = createNavController(store);
+            const nav = createNavController(store, createOverlayHost());
             // 在 original 单栏中记录跳转
             nav.recordJump(
                 "original",
@@ -834,7 +833,7 @@ describe("mirrorDest() 跨 PDF 坐标与间接引用映射", () => {
                 // 模拟中英页码偏移：translated = original + 2
                 mapper: (p) => ({ ...p, page: p.page + 2 }),
             });
-            nav = createNavController(store);
+            nav = createNavController(store, createOverlayHost());
         });
 
         // 1) Outline / 显式间接引用数组：绝不传给 peer.mirrorDest
@@ -927,12 +926,9 @@ describe("单返回胶囊（不随双栏重复渲染）", () => {
                 }),
                 sentmapIndex: () => null,
             } as unknown as ReaderStore;
-            const nav = createNavController(store);
-            const cmd = {
-                escStack: new EscStack(),
-                reg: new Registry(),
-            } as unknown as CommandBus;
-            createAlignController(store, nav, cmd);
+            const overlay = createOverlayHost();
+            const nav = createNavController(store, overlay);
+            createAlignController(store, nav, overlay);
 
             // 直接经 nav.recordJump 验证只写入 translated 单侧且 source 为 sentence
             nav.recordJump(

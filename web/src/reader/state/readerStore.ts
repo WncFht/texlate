@@ -25,11 +25,12 @@ import {
     type FileManifest,
     type ReaderInfo,
     type ReadingState,
-    type TaskSnapshot,
+    type TaskDetail,
+    type TaskRow,
 } from "../../api/client";
 import { keptRefs } from "../../stores/keptRefs";
 import { consumePreloadedReader } from "../../prefetch";
-import { mergeTaskError, taskStore } from "../../stores/tasks";
+import { taskStore } from "../../stores/tasks";
 import { toast } from "../../stores/toastStore";
 import { downloadItems } from "../../taskFiles";
 import { mergeResultStats } from "../../taskStats";
@@ -51,9 +52,7 @@ import {
     type SentMap,
     type SentMapIndex,
 } from "../pdf/pdfSentOverlay";
-import type { PaneHandle } from "../pdf/pdfAnchors";
-import type { HtmlPaneHandle } from "../panes/HtmlPane";
-import type { DomPaneHandle } from "../panes/DomPane";
+import type { AnyHandle } from "../panes/handles";
 import type { DownloadItem, Mode } from "../chrome/Toolbar";
 import type { HitCtx } from "../cmd/hitContext";
 import {
@@ -72,53 +71,12 @@ export {
     type RetryError,
     type ShareError,
 };
-
-/** 三种窗格上报的 handle 联合 */
-export type AnyHandle = PaneHandle | HtmlPaneHandle | DomPaneHandle;
+export type { AnyHandle };
 
 /** 计算终态任务的版本指纹，用于原子重载 reader 视图。 */
-export function revKeyOf(snap: TaskSnapshot | null | undefined): string | null {
+export function revKeyOf(snap: TaskRow | null | undefined): string | null {
     if (!snap || !isTerminal(snap.status)) return null;
     return `rev:${snap.published_rev}:${snap.status}`;
-}
-
-/**
- * 合并 taskStore.task(id) → 本地 task：保护富 TaskSnapshot 字段
- * （usage / warnings / artifacts / options / glossary），避免稀疏
- * /api/tasks 列表刷新（缺席这些键）抹掉已有字段；显式传键的完整快照
- * 可正常更新/清空；终态→非终态重跑时绝不继承旧轮次的 usage / warnings / artifacts。
- */
-export function mergeRichTask(
-    cur: TaskSnapshot | null,
-    incoming: TaskSnapshot,
-): TaskSnapshot {
-    if (!cur || cur.task_id !== incoming.task_id) return incoming;
-    const isRerun = isTerminal(cur.status) && !isTerminal(incoming.status);
-    return {
-        ...incoming,
-        error: mergeTaskError(incoming, cur, isRerun),
-        usage: isRerun
-            ? incoming.usage
-            : Object.hasOwn(incoming, "usage")
-              ? incoming.usage
-              : cur.usage,
-        warnings: isRerun
-            ? incoming.warnings
-            : Object.hasOwn(incoming, "warnings")
-              ? incoming.warnings
-              : cur.warnings,
-        artifacts: isRerun
-            ? incoming.artifacts
-            : Object.hasOwn(incoming, "artifacts")
-              ? incoming.artifacts
-              : cur.artifacts,
-        options: Object.hasOwn(incoming, "options")
-            ? incoming.options
-            : cur.options,
-        glossary: Object.hasOwn(incoming, "glossary")
-            ? incoming.glossary
-            : cur.glossary,
-    };
 }
 
 const docSides = ["original", "translated"] as const;
@@ -198,8 +156,13 @@ export interface ReaderStoreDeps {
 export function createReaderStore(deps: ReaderStoreDeps) {
     const taskId = () => deps.taskId();
 
-    // ---------- 核心数据与阅读态信号 ----------
-    const [task, setTask] = createSignal<TaskSnapshot | null>(null);
+    // ---------- 核心数据与阅读态信号（detail / summary / 唯一核心视图 core） ----------
+    const detail = createMemo<TaskDetail | null>(
+        () => taskStore.detail(taskId()) ?? null,
+    );
+    const summary = createMemo(() => taskStore.summary(taskId()) ?? null);
+    const core = createMemo<TaskRow | null>(() => detail() ?? summary());
+    const task = detail;
     const [info, setInfo] = createSignal<ReaderInfo | null>(null);
     const [seqpos, setSeqpos] =
         createSignal<NonNullable<ReaderInfo["seqpos"]>>(EMPTY_SEQPOS);
@@ -267,9 +230,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
     const bodyOf = (side: DocId): HTMLElement | null => {
         const h = handles()[side];
-        return h && "bodyEl" in h && typeof h.bodyEl === "function"
-            ? h.bodyEl()
-            : null;
+        return h && h.kind !== "pdf" ? h.bodyEl : null;
     };
 
     const paneVisible = (side: DocId) => mode() === "split" || mode() === side;
@@ -338,11 +299,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         preserveReading?: boolean;
         revKey?: string | null;
         skipSnapshot?: boolean;
-        snapPromise?: Promise<TaskSnapshot | null>;
+        snapPromise?: Promise<TaskDetail | null>;
     }) => {
         if (!alive) return;
         const preserveReading = opts?.preserveReading ?? false;
-        const rk = opts?.revKey ?? revKeyOf(task());
+        const rk = opts?.revKey ?? revKeyOf(core());
         if (
             rk &&
             (rk === loadedRevKey || rk === inFlightRevKey) &&
@@ -385,15 +346,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             if (preserveReading) {
                 for (const side of docSides) {
                     const h = handles()[side];
-                    if (!h) continue;
+                    if (!h?.el) continue;
                     const prevVer = prev?.documents[side]?.version;
                     const nextVer = r.documents[side]?.version;
                     if (prevVer !== nextVer) {
-                        try {
-                            setPendingPos(side, capturePos(h));
-                        } catch {
-                            /* 拆解期跳过 */
-                        }
+                        setPendingPos(side, capturePos(h));
                     }
                 }
             }
@@ -422,7 +379,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 setReaderGone(false);
                 if (!preserveReading) {
                     if (r.documents.translated)
-                        taskStore.patch(id, {
+                        taskStore.patchCore(id, {
                             last_read_at: Date.now() / 1000,
                         });
                     const rd = effectiveReading;
@@ -443,7 +400,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     }
                 }
                 if (!awaitSnap) {
-                    loadedRevKey = rk ?? revKeyOf(task()) ?? "loaded";
+                    loadedRevKey = rk ?? revKeyOf(core()) ?? "loaded";
                     inFlightEpoch = 0;
                     inFlightRevKey = null;
                 }
@@ -453,30 +410,19 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             const freshSnap = await snapPromise;
             if (!current()) return;
             const freshRk = revKeyOf(freshSnap);
-            // 先落 loadedRevKey 与 inFlightRevKey，再写 taskStore/task：
-            // 若 freshSnap 携带更新的终态 rev，按本次实际加载的 rk 标记，
-            // 让响应式 effect 正常触发新一轮重载而非误盖成新 rev。
             if (freshSnap && !isTerminal(freshSnap.status)) {
                 inFlightEpoch = 0;
                 inFlightRevKey = null;
-                taskStore.upsert(freshSnap);
-                setTask((cur) =>
-                    cur ? mergeRichTask(cur, freshSnap) : freshSnap,
-                );
+                taskStore.upsertDetail(freshSnap);
                 taskStore.watch(id);
                 return;
             }
             const claimedRk = inFlightEpoch === epoch ? inFlightRevKey : null;
             loadedRevKey =
-                rk ?? claimedRk ?? freshRk ?? revKeyOf(task()) ?? "loaded";
+                rk ?? claimedRk ?? freshRk ?? revKeyOf(core()) ?? "loaded";
             inFlightEpoch = 0;
             inFlightRevKey = null;
-            if (freshSnap) {
-                taskStore.upsert(freshSnap);
-                setTask((cur) =>
-                    cur ? mergeRichTask(cur, freshSnap) : freshSnap,
-                );
-            }
+            if (freshSnap) taskStore.upsertDetail(freshSnap);
         } catch (e) {
             if (!alive || epoch !== loadEpoch) return;
             inFlightEpoch = 0;
@@ -488,17 +434,14 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     ? await api.snapshot(id).catch(() => null)
                     : await snapPromise;
                 if (!alive || epoch !== loadEpoch) return;
-                const s = freshSnap?.status ?? task()?.status;
+                const s = freshSnap?.status ?? core()?.status;
                 const isTerminalGone = !!s && isTerminal(s);
                 if (isTerminalGone) {
                     loadedRevKey = rk ?? revKeyOf(freshSnap) ?? "gone";
                     setReaderGone(true);
                 }
                 if (freshSnap) {
-                    taskStore.upsert(freshSnap);
-                    setTask((cur) =>
-                        cur ? mergeRichTask(cur, freshSnap) : freshSnap,
-                    );
+                    taskStore.upsertDetail(freshSnap);
                     if (!isTerminal(freshSnap.status)) {
                         taskStore.watch(id);
                     }
@@ -516,11 +459,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
     const boot = async () => {
         const id = taskId();
-        const cached = taskStore.task(id);
+        const cachedDetail = taskStore.detail(id);
+        const cached = cachedDetail ?? taskStore.summary(id);
         if (cached && isTerminal(cached.status)) {
-            setTask((cur) => (cur ? mergeRichTask(cur, cached) : cached));
-            // 富快照已在内存则跳过 snapshot；/api/tasks 列表稀疏行延后至次级资源门控补拉
-            deferredSnapshot = !taskStore.isRich(id);
+            // 富详情已在内存则跳过 snapshot；仅有列表摘要时延后至次级资源门控补拉
+            deferredSnapshot = !cachedDetail;
             await loadReader({
                 preserveReading: false,
                 revKey: revKeyOf(cached),
@@ -530,14 +473,12 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         }
         if (cached) {
             // 已知未终态任务不推测拉取 reader，避免触发 404 或提前刷入旧版 published_rev
-            setTask((cur) => (cur ? mergeRichTask(cur, cached) : cached));
             taskStore.watch(id);
             const bootEpoch = loadEpoch;
             try {
                 const snap = await api.snapshot(id);
                 if (!alive || loadEpoch !== bootEpoch) return;
-                taskStore.upsert(snap);
-                setTask((cur) => (cur ? mergeRichTask(cur, snap) : snap));
+                taskStore.upsertDetail(snap);
                 if (isTerminal(snap.status)) {
                     deferredSnapshot = false;
                     await loadReader({
@@ -564,12 +505,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             if (!alive) return;
             if (isTerminal(snap.status)) {
                 const snapRev = revKeyOf(snap);
-                // 在 upsert 触发响应式 effect 前认领仍在途的并行 loadReader 版本键，防同版本重发
+                // 在 upsertDetail 触发响应式 effect 前认领仍在途的并行 loadReader 版本键，防同版本重发
                 if (inFlightEpoch === readerEpoch && inFlightRevKey === null) {
                     inFlightRevKey = snapRev;
                 }
-                taskStore.upsert(snap);
-                setTask((cur) => (cur ? mergeRichTask(cur, snap) : snap));
+                taskStore.upsertDetail(snap);
                 await readerTask;
                 return;
             }
@@ -586,8 +526,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 resetManifest();
                 setReaderGone(false);
             }
-            taskStore.upsert(snap);
-            setTask((cur) => (cur ? mergeRichTask(cur, snap) : snap));
+            taskStore.upsertDetail(snap);
             taskStore.watch(id);
         } catch (e) {
             if (
@@ -637,25 +576,24 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             resetManifest();
             setReaderGone(false);
             setBannerFold(false);
-            setTask((cur) =>
-                cur
-                    ? {
-                          ...cur,
-                          status,
-                          stage: undefined,
-                          message: "",
-                          error: null,
-                          progress: 0,
-                          warnings: [],
-                          usage: undefined,
-                          artifacts: {},
-                      }
-                    : cur,
-            );
+            const cur = taskStore.detail(taskId());
+            if (cur) {
+                taskStore.upsertDetail({
+                    ...cur,
+                    status,
+                    stage: undefined,
+                    message: "",
+                    error: null,
+                    progress: 0,
+                    warnings: [],
+                    usage: undefined,
+                    artifacts: {},
+                });
+            }
             share.reset();
         },
     });
-    const html = createHtmlFallback({ task });
+    const html = createHtmlFallback({ task: core });
 
     const cancelCurrent = () => {
         void api.cancel(taskId()).catch((e) => toast.err(apiErrText(e)));
@@ -804,17 +742,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                     if (!isTerminal(freshSnap.status)) {
                         inFlightEpoch = 0;
                         inFlightRevKey = null;
-                        taskStore.upsert(freshSnap);
-                        setTask((cur) =>
-                            cur ? mergeRichTask(cur, freshSnap) : freshSnap,
-                        );
+                        taskStore.upsertDetail(freshSnap);
                         taskStore.watch(id);
                         return;
                     }
-                    taskStore.upsert(freshSnap);
-                    setTask((cur) =>
-                        cur ? mergeRichTask(cur, freshSnap) : freshSnap,
-                    );
+                    taskStore.upsertDetail(freshSnap);
                 })
                 .catch(() => {
                     snapInFlight = false;
@@ -905,10 +837,10 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     createEffect(() => {
         const id = taskId();
         const done = taskStore.live(id)?.done;
-        const snap = taskStore.task(id);
-        if (snap) setTask((cur) => mergeRichTask(cur, snap));
-        const cur = snap ?? task();
+        const d = detail();
+        const cur = core();
         const rk = revKeyOf(cur);
+        const needTerminalDetail = !!done && (!d || !isTerminal(d.status));
         if (rk && rk !== loadedRevKey && rk !== inFlightRevKey) {
             if (
                 loadedRevKey === null &&
@@ -922,25 +854,33 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 void loadReader({
                     preserveReading: loadedRevKey !== null,
                     revKey: rk,
-                    skipSnapshot: true,
+                    skipSnapshot: !needTerminalDetail,
                 });
             }
         } else if (done && !info() && !inFlightRevKey && !readerGone()) {
             void loadReader({ preserveReading: false });
+        } else if (needTerminalDetail && !inFlightRevKey && !deferredSnapshot) {
+            // SSE done 帧不含 shareable / published_rev / usage / warnings：立即补拉终态 TaskDetail
+            deferredSnapshot = true;
+            setWantSecondary(true);
         }
     });
 
-    // ---------- 派生 memos（单一事实源） ----------
-    const pdfTitle = () => docTitles().original || docTitles().translated || "";
-    const title = () =>
-        task()?.title || pdfTitle() || task()?.arxiv_id || taskId();
-    const view = (): ReaderViewState =>
-        resolveReaderView(info(), dual(), readerGone());
-    const live = () => taskStore.live(taskId());
-    const activeTask = () => {
-        const s = task();
+    // ---------- 派生 memos（单一事实源：核心标量统一读 core()，富字段读 detail()） ----------
+    const pdfTitle = createMemo(
+        () => docTitles().original || docTitles().translated || "",
+    );
+    const title = createMemo(
+        () => core()?.title || pdfTitle() || core()?.arxiv_id || taskId(),
+    );
+    const view = createMemo<ReaderViewState>(() =>
+        resolveReaderView(info(), dual(), readerGone()),
+    );
+    const live = createMemo(() => taskStore.live(taskId()));
+    const activeTask = createMemo(() => {
+        const s = core();
         return !!s && !isTerminal(s.status);
-    };
+    });
 
     const seqposMap = () => seqpos();
     const seqIndexEn = createMemo<SeqIndex>(() =>
@@ -1017,34 +957,31 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         return items;
     });
 
-    const resultStatus = () => {
-        const s = task()?.status;
+    const resultStatus = createMemo(() => {
+        const s = core()?.status;
         return s && isTerminal(s) && s !== "done" ? s : null;
-    };
+    });
 
-    const doneWarnings = () => {
-        const s = task();
-        return s?.status === "done" && (s.warnings?.length ?? 0) > 0;
-    };
+    const doneWarnings = createMemo(() => {
+        const s = detail();
+        return core()?.status === "done" && (s?.warnings?.length ?? 0) > 0;
+    });
 
-    const resultStats = () =>
-        mergeResultStats(live()?.done?.stats, task()?.counters, task()?.usage);
+    const resultStats = createMemo(() =>
+        mergeResultStats(
+            live()?.done?.stats,
+            core()?.counters,
+            detail()?.usage,
+        ),
+    );
 
-    const canShare = () => {
-        const s = task();
-        return (
-            !!s &&
-            (s.status === "done" || s.status === "partial") &&
-            s.kind !== "share" &&
-            s.kind !== "arxiv_html" &&
-            !!s.arxiv_id
-        );
-    };
+    // 后端单源能力位：直接读 core().shareable（detail 优先，缺省回退 summary）
+    const canShare = createMemo(() => core()?.shareable ?? false);
 
-    const canRetranslate = () => {
-        const st = task()?.status;
+    const canRetranslate = createMemo(() => {
+        const st = core()?.status;
         return st === "done" || st === "partial";
-    };
+    });
 
     const docUrl = (side: DocId) => {
         const i = info();
@@ -1061,7 +998,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         return doc.url || api.fileUrl(taskId(), kind, { version: doc.version });
     };
 
-    const isPdf = () => view() !== "html" && view() !== "dom";
+    const isPdf = createMemo(() => view() !== "html" && view() !== "dom");
 
     // ---------- 远端引用元数据批拉 ----------
     const [refMeta, setRefMeta] = createSignal<Record<string, RefMeta>>({});
@@ -1126,7 +1063,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         }
     };
     const computeTitle = () => {
-        const s = task();
+        const s = core();
         if (!s) return baseTitle;
         return activeTask()
             ? `${Math.round(s.progress)}% · ${title()}`
@@ -1152,12 +1089,8 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             wasActive = true;
             return;
         }
-        if (
-            wasActive &&
-            task() &&
-            isTerminal(task()!.status) &&
-            document.hidden
-        ) {
+        const s = core();
+        if (wasActive && s && isTerminal(s.status) && document.hidden) {
             startFlash();
         }
         wasActive = false;
@@ -1181,7 +1114,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
     return {
         taskId,
+        core,
         task,
+        summary,
         info,
         dual,
         manifest,

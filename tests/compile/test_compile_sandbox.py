@@ -56,8 +56,9 @@ def _fake_run(calls: list[dict[str, Any]]) -> FakeRun:
         timeout: float,
         out_cap: int = 8 * 1024 * 1024,
         should_cancel: Callable[[], bool] | None = None,
+        merge_stderr: bool = True,
     ) -> tuple[int | None, str, float, bool]:
-        del cwd, timeout, out_cap, should_cancel
+        del cwd, timeout, out_cap, should_cancel, merge_stderr
         calls.append({"cmd": list(cmd), "env": dict(env)})
         return 0, "", 0.1, False
 
@@ -102,6 +103,8 @@ def _clear_probe_caches() -> Iterator[None]:
     yield
     sb._bwrap_capable.cache_clear()  # noqa: SLF001
     sb._kpathsea_dirs.cache_clear()  # noqa: SLF001
+    sb._texmfdist.cache_clear()  # noqa: SLF001
+    sb._KPSE_VAR_CACHE.clear()  # noqa: SLF001
 
 
 # ---------------------------------------------------------------- env 白名单

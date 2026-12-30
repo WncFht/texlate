@@ -53,7 +53,7 @@ export function menuTriggerKey(
  */
 export function bindMenuDismiss(opts: {
     open(): boolean;
-    close(): void;
+    close(ev?: Event): void;
     wrap(): HTMLElement | undefined;
     trigger(): HTMLElement | undefined;
     handleEscape?: boolean;
@@ -62,7 +62,7 @@ export function bindMenuDismiss(opts: {
         if (!opts.open()) return;
         const onDown = (e: PointerEvent) => {
             const w = opts.wrap();
-            if (w && !w.contains(e.target as Node)) opts.close();
+            if (w && !w.contains(e.target as Node)) opts.close(e);
         };
         const handleEsc = opts.handleEscape !== false;
         const onKey = (e: KeyboardEvent) => {

@@ -1421,6 +1421,200 @@
         "title": "FrontMatterOptions",
         "type": "object"
       },
+      "GeomapMath": {
+        "additionalProperties": false,
+        "description": "``sentmap.json`` v2 中的单条公式矩形框与预展开源码记录。",
+        "properties": {
+          "d": {
+            "enum": [
+              0,
+              1
+            ],
+            "title": "D",
+            "type": "integer"
+          },
+          "e": {
+            "items": {
+              "maxItems": 5,
+              "minItems": 5,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "E",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "s": {
+            "title": "S",
+            "type": "integer"
+          },
+          "t": {
+            "title": "T",
+            "type": "string"
+          },
+          "tok": {
+            "title": "Tok",
+            "type": "string"
+          },
+          "z": {
+            "items": {
+              "maxItems": 5,
+              "minItems": 5,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Z",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "s",
+          "tok",
+          "d",
+          "t",
+          "e",
+          "z"
+        ],
+        "title": "GeomapMath",
+        "type": "object"
+      },
+      "GeomapSent": {
+        "additionalProperties": false,
+        "description": "``sentmap.json`` v2 中的单条句级双语矩形框记录。",
+        "properties": {
+          "e": {
+            "items": {
+              "maxItems": 5,
+              "minItems": 5,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "E",
+            "type": "array"
+          },
+          "eo": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Eo",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "s": {
+            "title": "S",
+            "type": "integer"
+          },
+          "z": {
+            "items": {
+              "maxItems": 5,
+              "minItems": 5,
+              "prefixItems": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Z",
+            "type": "array"
+          },
+          "zo": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Zo",
+            "type": "array"
+          }
+        },
+        "required": [
+          "s",
+          "e",
+          "z"
+        ],
+        "title": "GeomapSent",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -2474,6 +2668,54 @@
           }
         },
         "title": "RouteUpdateRequest",
+        "type": "object"
+      },
+      "SentMapV2": {
+        "additionalProperties": false,
+        "description": "发布的 ``sentmap.json`` v2 句/公式几何契约模型。",
+        "properties": {
+          "dual_sha": {
+            "title": "Dual Sha",
+            "type": "string"
+          },
+          "maths": {
+            "items": {
+              "$ref": "#/components/schemas/GeomapMath"
+            },
+            "title": "Maths",
+            "type": "array"
+          },
+          "pdf_sha": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "en",
+                "zh"
+              ]
+            },
+            "title": "Pdf Sha",
+            "type": "object"
+          },
+          "sents": {
+            "items": {
+              "$ref": "#/components/schemas/GeomapSent"
+            },
+            "title": "Sents",
+            "type": "array"
+          },
+          "v": {
+            "const": 2,
+            "default": 2,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sents"
+        ],
+        "title": "SentMapV2",
         "type": "object"
       },
       "SeqPosEntry": {
@@ -5307,7 +5549,7 @@
     },
     "/api/task/{task_id}/sentmap": {
       "get": {
-        "description": "返回不可变句级几何缓存 ``sentmap.json``（缺失时懒算，版本不符 409）。",
+        "description": "返回不可变句级几何缓存 ``sentmap.json`` ``v=2``（缺失或旧版 v1 时懒升版，版本不符 409）。",
         "operationId": "sentmap_get_api_task__task_id__sentmap_get",
         "parameters": [
           {
@@ -5334,7 +5576,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SentMapV2"
+                }
               }
             },
             "description": "Successful Response"

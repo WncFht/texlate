@@ -32,11 +32,32 @@ export type StageUsage = S["StageUsage"];
 export type TaskUsage = S["TaskUsage"];
 export type TaskOptions = S["TaskOptions"];
 export type FrontMatterOptions = S["FrontMatterOptions"];
-export type TaskSnapshot = S["TaskSnapshot"] &
-    Pick<TaskListItem, "readable" | "last_read_at">;
-export type TaskListItem = S["TaskListItem"];
+export type TaskSummary = S["TaskListItem"];
+export type TaskDetail = S["TaskSnapshot"];
+export type TaskCore = Pick<
+    TaskSummary,
+    | "task_id"
+    | "kind"
+    | "status"
+    | "progress"
+    | "message"
+    | "created_at"
+    | "updated_at"
+    | "counters"
+    | "published_rev"
+    | "last_seq"
+    | "readable"
+    | "shareable"
+    | "last_read_at"
+    | "error"
+    | "published_engine"
+    | "stage"
+    | "arxiv_id"
+>;
+export type TaskSnapshot = TaskDetail;
+export type TaskListItem = TaskSummary;
 export type TaskListResponse = S["TaskListResponse"];
-export type TaskRow = TaskListItem | TaskSnapshot;
+export type TaskRow = TaskSummary | TaskDetail;
 
 // ---------- 10-event SSE 帧 ----------
 export type TaskEventFrame = S["TaskEventFrame"];
@@ -104,15 +125,7 @@ export type ChannelProbeReq =
     S["ChannelProbeByIdRequest"] | S["ChannelProbeBareRequest"];
 
 // ---------- Health ----------
-type LocalHealthResponse = S["LocalHealthResponse"];
-type ServerHealthResponse = S["ServerHealthResponse"];
-export type Health = LocalHealthResponse | ServerHealthResponse;
-
-export function isLocalHealth(
-    h: Health | null | undefined,
-): h is LocalHealthResponse {
-    return h != null && h.mode === "local";
-}
+export type Health = S["LocalHealthResponse"] | S["ServerHealthResponse"];
 
 // ---------- Discover & Refs ----------
 export type DiscoverPaper = S["DiscoverPaper"];

@@ -60,7 +60,7 @@ function mkHandle(el: HTMLElement, body: HTMLElement): Fake {
         inspectDestAt,
         handle: {
             el,
-            bodyEl: () => body,
+            bodyEl: body,
             inspectAt: (x, y) => inspectAt(x, y),
             inspectDestAt: (x, y) => inspectDestAt(x, y),
         },

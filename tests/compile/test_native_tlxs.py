@@ -33,10 +33,10 @@ from texlate.llm.protocol.sent_groups import (
 )
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import pair_feedback
-from texlate.pipeline.config import PipelineCallbacks, RunConfig
+from texlate.pipeline.config import PipelineCallbacks, RunConfig, chunk_db_id
 from texlate.pipeline.tex.artifacts import _scrub_imbalanced_marks
-from texlate.pipeline.tex.compile import _build_single_engine
-from texlate.pipeline.tex.logfix import TreeRun, alogfix_round, retranslate_hits
+from texlate.pipeline.tex.compile import build_candidate_once
+from texlate.pipeline.tex.logfix import alogfix_round, retranslate_hits
 from texlate.pipeline.tex.retranslate import retranslate_chunk
 from texlate.pipeline.tex.revise import compile_and_align_revision
 from texlate.pipeline.tex.revision import (
@@ -747,42 +747,44 @@ class TestServerStoreAndInvalidation:
         p = tmp_path / "main.tex"
         p.write_text(tex, encoding="utf-8")
         res = parse_tex(tex)
+        cid0 = chunk_db_id("main.tex", res.chunks[0].span.start, res.chunks[0].span.end)
 
         class _Pipe:
             async def retranslate_chunk(self, ci: ChunkIn, _fb: str) -> ChunkResult:
                 return ChunkResult(ci.chunk_id, ci.content, "新译文。", "para", "ok")
 
-        run = TreeRun(
-            scans=[(p, res)],
-            trans={0: {0: "第一句。第二句。"}},
-            chunk_ins={"0:0": ChunkIn("0:0", res.chunks[0].content, "para")},
-            pipe=_Pipe(),  # type: ignore[arg-type]
-            sent_groups={0: {0: [[0, 15, 0, 4], [16, 32, 4, 8]]}},
-        )
+        trans = {cid0: "第一句。第二句。"}
+        chunk_ins = {cid0: ChunkIn(cid0, res.chunks[0].content, "para")}
+        sg = {cid0: [[0, 15, 0, 4], [16, 32, 4, 8]]}
         asyncio.run(
             retranslate_hits(
-                run, {"0:0": {"file": "main.tex", "line": 3, "head": "x"}}, 5
+                {cid0: {"file": "main.tex", "line": 3, "head": "x"}},
+                translations=trans,
+                chunk_ins=chunk_ins,
+                pipe=_Pipe(),  # type: ignore[arg-type]
+                cap=5,
+                sent_groups=sg,
             )
         )
-        assert 0 not in run.sent_groups.get(0, {})
+        assert cid0 not in sg
 
         # alogfix_round 顽固块回退也清 sent_groups
-        run.sent_groups = {0: {0: [[0, 15, 0, 4], [16, 32, 4, 8]]}}
+        sg = {cid0: [[0, 15, 0, 4], [16, 32, 4, 8]]}
         calls = 0
 
         def _fake_loc(
             *_a: object, **_k: object
         ) -> tuple[dict[str, dict[str, object]], int]:
-            return {"0:0": {"file": "main.tex", "line": 3, "head": "x"}}, 1
+            return {cid0: {"file": "main.tex", "line": 3, "head": "x"}}, 1
 
         async def _fake_retr(*_a: object, **_k: object) -> dict[str, object]:
             return {
-                "retranslated": ["0:0"],
+                "retranslated": [cid0],
                 "reverted_rules": [],
                 "kept_transport_err": [],
                 "over_cap": [],
-                "_changed": {"0:0"},
-                "_adopted": {"0:0"},
+                "_changed": {cid0},
+                "_adopted": {cid0},
             }
 
         monkeypatch.setattr(logfix, "attr_localize", _fake_loc)
@@ -799,18 +801,22 @@ class TestServerStoreAndInvalidation:
 
         asyncio.run(
             alogfix_round(
-                run,
-                tmp_path,
-                "main.tex",
-                CompRes(engine="hjfy-pdflatex", workdir=tmp_path, rc=1),
-                5,
+                scans={"main.tex": res},
+                translations=trans,
+                chunk_ins=chunk_ins,
+                pipe=_Pipe(),  # type: ignore[arg-type]
+                work=tmp_path,
+                main_rel="main.tex",
+                res=CompRes(engine="hjfy-pdflatex", workdir=tmp_path, rc=1),
+                cap=5,
                 recompile=_fake_recompile,
+                sent_groups=sg,
                 seq_marks=True,
             )
         )
-        assert 0 not in run.sent_groups.get(0, {})
+        assert cid0 not in sg
 
-    def test_build_single_engine_recompiles_en_when_prefetch_lacks_tlxs(
+    def test_build_candidate_once_reuses_en_prefetch_without_recompile(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from texlate.compile.engine.base import CompRes  # noqa: PLC0415
@@ -831,8 +837,8 @@ class TestServerStoreAndInvalidation:
         sg = [[0, 20, 0, 4], [21, 45, 4, 8]]
         rows[0].update(status="ok", translation="第一句。第二句。", sent_groups=sg)
 
-        unmarked_en = tmp_path / "prefetch_en.pdf"
-        _make_pdf(unmarked_en, "First sentence here. Second sentence follows.")
+        pref_en = tmp_path / "prefetch_en.pdf"
+        _make_pdf(pref_en, "First sentence here. Second sentence follows.")
 
         class _FakeEng:
             name = "hjfy-pdflatex"
@@ -850,25 +856,18 @@ class TestServerStoreAndInvalidation:
                     pdf_bytes=pdf.stat().st_size,
                 )
 
-        seen: dict[str, object] = {}
-
-        def _fake_compile_en(*_a: object, **kwargs: object) -> tuple[Path, set[str]]:
-            seen["translations"] = kwargs.get("translations")
-            seen["sent_groups"] = kwargs.get("sent_groups")
-            out = tmp_path / "native_en.pdf"
-            _make_pdf(
-                out, "First sentence here. Second sentence follows.", dest_name="tlxs.1"
-            )
-            return out, set()
+        def _forbid_compile_en(*_a: object, **_k: object) -> tuple[Path, set[str]]:
+            msg = "en.pdf must reuse en_prefetch_task without recompiling"
+            raise AssertionError(msg)
 
         async def _prefetch() -> tuple[Path, set[str]]:
-            return unmarked_en, set()
+            return pref_en, {"baseline_sig"}
 
-        monkeypatch.setattr(tex_compile, "compile_en_pdf", _fake_compile_en)
+        monkeypatch.setattr(tex_compile, "compile_en_pdf", _forbid_compile_en)
 
-        async def _run() -> None:
+        async def _run() -> tex_compile.CandidateBuildOutcome:
             task = asyncio.create_task(_prefetch())
-            await _build_single_engine(
+            return await build_candidate_once(
                 base_dir=base,
                 build_dir=tmp_path / "build",
                 engine_name="hjfy-pdflatex",
@@ -888,15 +887,16 @@ class TestServerStoreAndInvalidation:
                 en_prefetch_task=task,
             )
 
-        asyncio.run(_run())
-        assert seen["sent_groups"] == {cid: sg}
-        assert seen["translations"] == {cid: "第一句。第二句。"}
+        out = asyncio.run(_run())
+        assert out.en_pdf == tmp_path / "build" / "en.pdf"
+        assert out.en_pdf.is_file()
+        assert out.en_err_sigs == {"baseline_sig"}
 
-    def test_retranslate_clears_target_sent_groups_and_rebuilds_en(
+    def test_retranslate_clears_target_sent_groups_and_reuses_en_pdf(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         from texlate.compile.engine.base import CompRes  # noqa: PLC0415
-        from texlate.pipeline.tex import retranslate as retr_mod  # noqa: PLC0415
+        from texlate.pipeline.tex import compile as tex_compile  # noqa: PLC0415
 
         tex = (
             "\\documentclass{article}\n"
@@ -908,6 +908,9 @@ class TestServerStoreAndInvalidation:
         base = tmp_path / "base"
         base.mkdir()
         (base / "main.tex").write_text(tex, encoding="utf-8")
+        prior = tmp_path / "prior"
+        prior.mkdir()
+        _make_pdf(prior / "en.pdf", "en")
         scans = {"main.tex": parse_tex(tex)}
         rows = plan_rows(scans)
         sg0 = [[0, 20, 0, 4], [21, 45, 4, 8]]
@@ -915,6 +918,16 @@ class TestServerStoreAndInvalidation:
         rows[0].update(status="ok", translation="第一句。第二句。", sent_groups=sg0)
         rows[1].update(status="ok", translation="第三句。第四句。", sent_groups=sg1)
         cid0, cid1 = rows[0]["chunk_id"], rows[1]["chunk_id"]
+        save_revision(
+            prior,
+            scans,
+            rows,
+            base_dir=base,
+            main_rel="main.tex",
+            target_lang="zh-CN",
+            prefix=None,
+            parent_build_dir=None,
+        )
 
         class _FakeEng:
             name = "hjfy-pdflatex"
@@ -936,36 +949,18 @@ class TestServerStoreAndInvalidation:
             async def translate(self, **_kw: object) -> str:
                 return "重译第一句。重译第二句。"
 
-        seen_en: dict[str, object] = {}
+        def _forbid_compile_en(*_a: object, **_k: object) -> tuple[Path, set[str]]:
+            msg = "retranslate must never recompile en.pdf"
+            raise AssertionError(msg)
 
-        def _fake_compile_en(
-            _base: Path, _en_work: Path, out_en_pdf: Path, *_a: object, **kwargs: object
-        ) -> tuple[Path, set[str]]:
-            seen_en["sent_groups"] = kwargs.get("sent_groups")
-            _make_pdf(out_en_pdf, "en", dest_name="tlxs.1001")
-            return out_en_pdf, set()
+        from texlate.compile.log.judge import Verdict  # noqa: PLC0415
 
-        def _fake_compile_and_judge(
-            *_a: object, **_kw: object
-        ) -> tuple[CompRes, object]:
-            from texlate.compile.log.judge import Verdict  # noqa: PLC0415
-
-            pdf = tmp_path / "retr_zh.pdf"
-            _make_pdf(pdf, "zh", dest_name="tlxs.1001")
-            return (
-                CompRes(
-                    engine="hjfy-pdflatex",
-                    ok=True,
-                    workdir=tmp_path,
-                    rc=0,
-                    pdf=pdf,
-                    pdf_bytes=pdf.stat().st_size,
-                ),
-                Verdict(status="clean", category="ok", n_errors=0),
-            )
-
-        monkeypatch.setattr(retr_mod, "compile_en_pdf", _fake_compile_en)
-        monkeypatch.setattr(retr_mod, "_compile_and_judge", _fake_compile_and_judge)
+        monkeypatch.setattr(tex_compile, "compile_en_pdf", _forbid_compile_en)
+        monkeypatch.setattr(
+            tex_compile,
+            "judge",
+            lambda *_a, **_k: Verdict(status="clean", category="ok", n_errors=0),
+        )
         res = asyncio.run(
             retranslate_chunk(
                 work_dir=tmp_path,
@@ -982,13 +977,16 @@ class TestServerStoreAndInvalidation:
                     seq_marks=True,
                     engine_factory=lambda _n: _FakeEng(),  # type: ignore[arg-type]
                 ),
+                prior_build_dir=prior,
                 scans=scans,
             )
         )
         assert res.ok is True
         assert "sent_groups" not in res.effective_rows[0]
         assert res.effective_rows[1]["sent_groups"] == sg1
-        assert seen_en["sent_groups"] == {cid1: sg1}
+        assert res.artifacts is not None
+        assert res.artifacts.en_pdf is not None
+        assert res.artifacts.en_pdf.is_file()
 
 
 # ---------------------------------------------------------------- assemble.py 跳过 sentmap

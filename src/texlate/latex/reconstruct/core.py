@@ -44,7 +44,12 @@ from texlate.latex.reconstruct.math_mark import (
     has_begin_document,
     inject_display_inner_mark,
 )
-from texlate.latex.reconstruct.sent_mark import apply_tlxs_marks, compute_tlxs_groups
+from texlate.latex.reconstruct.sent_mark import (
+    TLXS_NON_PROSE_CTX,
+    apply_tlxs_marks,
+    compute_en_atomic_groups,
+    compute_tlxs_groups,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -52,8 +57,6 @@ if TYPE_CHECKING:
     from texlate.latex.model import ScanResult
 
 log = logging.getLogger(__name__)
-
-_MARK_NON_TLXS_CTX = _MARK_MOVING_CTX | _MARK_SKIP_CTX | frozenset({"table_text"})
 
 _DMATH_SKIP_TAIL_RX = re.compile(
     r"(?:[ \t]+"
@@ -115,6 +118,7 @@ class _Expander:
         raw_zh_map: Mapping[int, str] | None = None,
         tlxs_is_zh: bool = False,
         sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
+        en_atomic_tlxs: bool = False,
         math_id_start: int | None = None,
     ) -> None:
         self.res = res
@@ -131,6 +135,12 @@ class _Expander:
         self.record_spans = record_spans
         self._tlxs_zh = raw_zh_map if mark_seq0 is not None else None
         self._tlxs_is_zh = tlxs_is_zh
+        self._tlxs_en_atomic = (
+            en_atomic_tlxs
+            and mark_seq0 is not None
+            and not tlxs_is_zh
+            and raw_zh_map is None
+        )
         self._tlxs_sg: Mapping[int, Sequence[Sequence[int]] | None] = sent_groups or {}
         if mark_seq0 is not None and math_id_start is not None:
             _entries, math_map, _next_id = collect_math_marks(
@@ -180,38 +190,35 @@ class _Expander:
         self, chunk_idx: int | None, prev_out: str, *, arg_zone: bool, in_align: bool
     ) -> bool:
         if (
-            self._tlxs_zh is None
-            or chunk_idx is None
+            chunk_idx is None
             or in_align
             or arg_zone
             or _pending_arg(prev_out) is not None
             or not (0 <= chunk_idx < len(self.res.chunks))
-            or chunk_idx not in self._tlxs_zh
+        ):
+            return False
+        if not self._tlxs_en_atomic and (
+            self._tlxs_zh is None or chunk_idx not in self._tlxs_zh
         ):
             return False
         chunk = self.res.chunks[chunk_idx]
-        if (chunk.context or "").lower() in _MARK_NON_TLXS_CTX:
+        if (chunk.context or "").lower() in TLXS_NON_PROSE_CTX:
             return False
+        lead_zh = (
+            self._tlxs_zh[chunk_idx].lstrip().startswith("[")
+            if self._tlxs_zh is not None and chunk_idx in self._tlxs_zh
+            else False
+        )
         return not (
-            (
-                chunk.content.lstrip().startswith("[")
-                or self._tlxs_zh[chunk_idx].lstrip().startswith("[")
-            )
+            (chunk.content.lstrip().startswith("[") or lead_zh)
             and _pending_opt_arg(prev_out)
         )
 
-    def _maybe_apply_tlxs(
-        self, chunk_idx: int | None, body: str, tlxs_seq: int | None
-    ) -> str:
-        if tlxs_seq is None or self._tlxs_zh is None or chunk_idx is None:
-            return body
-        raw_zh = self._tlxs_zh.get(chunk_idx)
-        if not (0 <= chunk_idx < len(self.res.chunks)) or raw_zh is None:
-            return body
+    def _apply_grouped_tlxs(self, chunk_idx: int, body: str, tlxs_seq: int) -> str:
         chunk = self.res.chunks[chunk_idx]
+        raw_zh = self._tlxs_zh.get(chunk_idx) if self._tlxs_zh is not None else None
         sg = self._tlxs_sg.get(chunk_idx)
-        # 缺 sent_groups 时仅放行单句块，避免多句段退化为整段 tlxs
-        if (
+        if raw_zh is None or (
             not sg
             and len(split_en_source(chunk.content, normalize_kind(chunk.context))) > 1
         ):
@@ -233,6 +240,32 @@ class _Expander:
                 apply_tlxs_marks(raw_zh, groups, side="zh"),
             )
         return apply_tlxs_marks(chunk.content, groups, side="en")
+
+    def _maybe_apply_tlxs(
+        self, chunk_idx: int | None, body: str, tlxs_seq: int | None
+    ) -> str:
+        if (
+            tlxs_seq is None
+            or chunk_idx is None
+            or not (0 <= chunk_idx < len(self.res.chunks))
+        ):
+            return body
+        if self._tlxs_en_atomic:
+            chunk = self.res.chunks[chunk_idx]
+            atoms = compute_en_atomic_groups(
+                chunk.content,
+                normalize_kind(chunk.context),
+                tlxs_seq,
+                self._get_plain_en().expand_body,
+            )
+            if not atoms:
+                return body
+            return apply_tlxs_marks(
+                chunk.content,
+                [(gid, lo, hi, lo, hi) for gid, lo, hi in atoms],
+                side="en",
+            )
+        return self._apply_grouped_tlxs(chunk_idx, body, tlxs_seq)
 
     def expand(self, token: str) -> str:
         """展开单个占位符 token。"""
@@ -623,6 +656,7 @@ def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
     record_spans: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
+    en_atomic_tlxs: bool = False,
     math_id_start: int | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
     r"""``reconstruct`` 与 ``reconstruct_with_spans`` 共享的单源重建实现。"""
@@ -644,6 +678,7 @@ def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
         raw_zh_map=raw_zh_map,
         tlxs_is_zh=tlxs_is_zh,
         sent_groups=sent_groups,
+        en_atomic_tlxs=en_atomic_tlxs,
         math_id_start=math_id_start,
     )
     out: list[str] = []
@@ -688,6 +723,7 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors _reconstruct_impl option
     mark_moving: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
+    en_atomic_tlxs: bool = False,
     math_id_start: int | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
     """重建文本并返回 ``{chunk_id: (char_start, char_end)}``。"""
@@ -699,6 +735,7 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors _reconstruct_impl option
         record_spans=True,
         sent_groups=sent_groups,
         tlxs_translations=tlxs_translations,
+        en_atomic_tlxs=en_atomic_tlxs,
         math_id_start=math_id_start,
     )
 
@@ -711,6 +748,7 @@ def reconstruct(  # noqa: PLR0913 -- mirrors _reconstruct_impl options
     mark_moving: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
+    en_atomic_tlxs: bool = False,
     math_id_start: int | None = None,
 ) -> str:
     """按 pieces 拼接并展开占位符 DAG。"""
@@ -722,6 +760,7 @@ def reconstruct(  # noqa: PLR0913 -- mirrors _reconstruct_impl options
         record_spans=False,
         sent_groups=sent_groups,
         tlxs_translations=tlxs_translations,
+        en_atomic_tlxs=en_atomic_tlxs,
         math_id_start=math_id_start,
     )
     return result

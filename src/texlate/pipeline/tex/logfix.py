@@ -3,7 +3,6 @@ r"""L2 编译错误归因、分块反馈重译与修复循环辅助（``pipeline
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -26,25 +25,24 @@ from texlate.core.config import (
 )
 from texlate.latex.reconstruct import (
     SEQ_MARK_RX,
-    collect_math_marks,
     reconstruct_with_spans,
     seq_mark_issues,
     strip_seq_marks,
 )
 from texlate.llm.gateway.client import usage_stage
-from texlate.llm.translator import call_translator
+from texlate.pipeline.config import chunk_db_id
+from texlate.pipeline.tex.base import build_math_cache, collect_chunk_trans_and_sg
 from texlate.pipeline.tex.candidate import candidate_write
 from texlate.pipeline.tex.llmfix import LlmFixer, Patch, make_llm_hook
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 
     from texlate.compile.engine import CompRes
     from texlate.compile.log.judge import Verdict
     from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
     from texlate.llm.engine.runner import XlatPipeline
-    from texlate.llm.translator import Translator
     from texlate.llm.types import ChunkResult
 
 log = logging.getLogger(__name__)
@@ -67,29 +65,6 @@ _UNDEF_CS_CULPRIT_RXS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"<\s*recently read\s*>\s*(\\[A-Za-z@]+|\\[^\sA-Za-z])"),
     re.compile(r"(?m)^\s*l\.\d+\s*(\\[A-Za-z@]+|\\[^\sA-Za-z])"),
 )
-
-# ---------------------------------------------------------------- 运行态
-
-
-def split_cid(cid: str) -> tuple[int, int]:
-    """将 ``"fidx:chunk_id"`` 拆分为 ``(fidx, chunk_id)``。"""
-    a, b = cid.split(":", 1)
-    return int(a), int(b)
-
-
-@dataclass
-class TreeRun:
-    """供 logfix 轮次使用的内存扫描、译文与区间状态。"""
-
-    scans: list[tuple[Path, ScanResult]]
-    trans: dict[int, dict[int, str]]
-    chunk_ins: dict[str, ChunkIn]
-    pipe: XlatPipeline
-    engine_name: str = "hjfy-pdflatex"
-    expect_cjk: bool = True
-    spans: dict[int, dict[int, tuple[int, int]]] = field(default_factory=dict)
-    sent_groups: dict[int, dict[int, list[list[int]]]] = field(default_factory=dict)
-
 
 # ---------------------------------------------------------------- 签名与归因
 
@@ -186,69 +161,75 @@ def chunk_spans(
     return out
 
 
-def _resolve_fidx(token: str, run: TreeRun, work: Path) -> int | None:
+def _resolve_rel(token: str, scans: Mapping[str, ScanResult], work: Path) -> str | None:
     t = token.strip()
     while t.startswith("./"):
         t = t[2:]
-    for i, (f, _res) in enumerate(run.scans):
-        rel = f.relative_to(work).as_posix()
+    for rel in scans:
         if t == rel or t.endswith("/" + rel) or rel.endswith("/" + t):
-            return i
+            return rel
     try:
         rel2 = Path(t).resolve().relative_to(work.resolve()).as_posix()
     except (OSError, ValueError):
         return None
-    for i, (f, _res) in enumerate(run.scans):
-        if f.relative_to(work).as_posix() == rel2:
-            return i
-    return None
+    return rel2 if rel2 in scans else None
+
+
+def _cid_map_for_scan(rel: str, res: ScanResult) -> dict[int, str]:
+    return {c.id: chunk_db_id(rel, c.span.start, c.span.end) for c in res.chunks}
 
 
 @dataclass
 class LogAttr:
-    """按需缓存文件文本、行偏移与分块区间的错误归因器。"""
+    """按需缓存文件文本、行偏移与 ``chunk_db_id`` 区间的错误归因器。"""
 
-    run: TreeRun
+    scans: Mapping[str, ScanResult]
+    translations: Mapping[str, str]
     work: Path
-    texts: dict[int, str] = field(default_factory=dict)
-    line_off: dict[int, list[int]] = field(default_factory=dict)
-    spans: dict[int, dict[int, tuple[int, int] | None]] = field(default_factory=dict)
+    spans_by_file: Mapping[str, Mapping[str, tuple[int, int]]] = field(
+        default_factory=dict
+    )
+    texts: dict[str, str] = field(default_factory=dict)
+    line_off: dict[str, list[int]] = field(default_factory=dict)
+    spans: dict[str, dict[str, tuple[int, int] | None]] = field(default_factory=dict)
 
-    def file_state(self, fidx: int) -> None:
-        """懒加载文件 ``fidx`` 的正文、行首偏移表与分块区间。"""
-        if fidx in self.texts:
+    def file_state(self, rel: str) -> None:
+        """懒加载文件 ``rel`` 的正文、行首偏移表与 ``chunk_db_id`` 区间。"""
+        if rel in self.texts:
             return
-        f, sres = self.run.scans[fidx]
-        text = f.read_text(encoding="utf-8", errors="replace")
-        self.texts[fidx] = text
+        sres = self.scans[rel]
+        text = (self.work / rel).read_text(encoding="utf-8", errors="replace")
+        self.texts[rel] = text
         offs = [0]
         for ln in text.splitlines(keepends=True):
             offs.append(offs[-1] + len(ln))
-        self.line_off[fidx] = offs
-        cached = self.run.spans.get(fidx)
+        self.line_off[rel] = offs
+        cached = self.spans_by_file.get(rel)
         if cached is not None and all(
             0 <= s <= e <= len(text) for s, e in cached.values()
         ):
-            self.spans[fidx] = dict(cached)
+            self.spans[rel] = dict(cached)
         else:
-            self.spans[fidx] = chunk_spans(
-                text,
-                sres,
-                self.run.trans.get(fidx) or {},
-            )
+            by_int, _sg = collect_chunk_trans_and_sg(rel, sres, self.translations, None)
+            raw_spans = chunk_spans(text, sres, by_int)
+            cid_of = _cid_map_for_scan(rel, sres)
+            self.spans[rel] = {
+                cid_of[int_id]: sp
+                for int_id, sp in raw_spans.items()
+                if int_id in cid_of
+            }
 
-    def attribute(
-        self, fidx: int, tex_line: int, *, nearest: bool = True
-    ) -> int | None:
-        """将 ``fidx`` 内的 1-based TeX 行号映射到对应分块 ID。"""
-        offs = self.line_off[fidx]
+    def attribute(self, rel: str, tex_line: int, *, nearest: bool = True) -> str | None:
+        """将 ``rel`` 内的 1-based TeX 行号映射到对应 ``chunk_db_id``。"""
+        offs = self.line_off[rel]
         if not (1 <= tex_line <= len(offs) - 1):
             return None
-        text = self.texts[fidx]
+        text = self.texts[rel]
         off = offs[tex_line - 1]
         line_end = offs[tex_line]
-        best_cid, best_gap = None, _ATTR_WINDOW + 1
-        for cid, sp in self.spans[fidx].items():
+        best_cid: str | None = None
+        best_gap = _ATTR_WINDOW + 1
+        for cid, sp in self.spans[rel].items():
             if sp is None:
                 continue
             s, e = sp
@@ -263,15 +244,15 @@ class LogAttr:
                 best_cid, best_gap = cid, gap
         return best_cid if best_gap <= _ATTR_WINDOW else None
 
-    def _cs_source_carried(self, fidx: int, cs: str, sres: ScanResult) -> bool:
-        text = self.texts[fidx]
+    def _cs_source_carried(self, rel: str, cs: str, sres: ScanResult) -> bool:
+        text = self.texts[rel]
         tail = r"(?![A-Za-z@])" if cs[-1:].isalpha() else ""
         found_in_span = False
         for m in re.finditer(re.escape(cs) + tail, text):
             pos = m.start()
             inside = any(
                 sp is not None and sp[0] <= pos < sp[1]
-                for sp in self.spans[fidx].values()
+                for sp in self.spans[rel].values()
             )
             if not inside:
                 return True
@@ -285,8 +266,8 @@ class LogAttr:
             for c in sres.chunks
         )
 
-    def attr_error(self, err: LogErrorRecord) -> tuple[int, list[int]] | None:  # noqa: PLR0911 -- 按基础设施/结构/EOF/文件级依次早返归因
-        """将单条日志错误记录归因到 ``(fidx, [chunk_ids])``。"""
+    def attr_error(self, err: LogErrorRecord) -> tuple[str, list[str]] | None:  # noqa: PLR0911 -- 按基础设施/结构/EOF/文件级依次早返归因
+        """将单条日志错误记录归因到 ``(rel, [chunk_db_id, ...])``。"""
         blob = err.head + "\n" + "\n".join(err.ctx_after)
         if _bucket_rx("infra").search(blob):
             return None
@@ -297,57 +278,64 @@ class LogAttr:
             or err.tex_file
             or (err.stack_before[-1] if err.stack_before else None)
         )
-        fidx = _resolve_fidx(src_tok, self.run, self.work) if src_tok else None
-        if fidx is None:
+        rel = _resolve_rel(src_tok, self.scans, self.work) if src_tok else None
+        if rel is None:
             return None
-        self.file_state(fidx)
-        sres = self.run.scans[fidx][1]
+        self.file_state(rel)
+        sres = self.scans[rel]
         if _UNDEF_CS_HEAD_RX.search(err.head):
             cs = _undef_cs_culprit(err)
-            if cs is not None and self._cs_source_carried(fidx, cs, sres):
+            if cs is not None and self._cs_source_carried(rel, cs, sres):
                 return None
         if not eof and err.tex_line is not None:
-            cid = self.attribute(fidx, err.tex_line, nearest=not strict)
-            return (fidx, [cid] if cid is not None else [])
+            cid = self.attribute(rel, err.tex_line, nearest=not strict)
+            return (rel, [cid] if cid is not None else [])
         if strict:
-            return (fidx, [])
+            return (rel, [])
         if eof and sres.chunks:
             if len(sres.chunks) <= LOGFIX_MAX_CHUNKS:
-                return (fidx, [c.id for c in sres.chunks])
-            return (fidx, [sres.chunks[-1].id])
+                return (
+                    rel,
+                    [chunk_db_id(rel, c.span.start, c.span.end) for c in sres.chunks],
+                )
+            last = sres.chunks[-1]
+            return (rel, [chunk_db_id(rel, last.span.start, last.span.end)])
         if len(sres.chunks) <= LOGFIX_MAX_CHUNKS and _bucket_rx("filelevel").search(
             blob
         ):
-            return (fidx, [c.id for c in sres.chunks])
-        return (fidx, [])
+            return (
+                rel,
+                [chunk_db_id(rel, c.span.start, c.span.end) for c in sres.chunks],
+            )
+        return (rel, [])
 
 
-def attr_localize(
+def attr_localize(  # noqa: PLR0913 -- 显式传入扫描与译文映射
     work: Path,
-    run: TreeRun,
+    scans: Mapping[str, ScanResult],
+    translations: Mapping[str, str],
     res: CompRes,
     *,
+    spans_by_file: Mapping[str, Mapping[str, tuple[int, int]]] | None = None,
     baseline_sigs: set[str] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], int]:
-    """将 ``CompRes`` 编译错误定位到分块，返回 ``({fidx:cid: {file,line,head}}, n_errors)``。"""
+    """将 ``CompRes`` 编译错误定位到分块，返回 ``({chunk_db_id: {file,line,head}}, n_errors)``。"""
     pl = parse_comp_log(res)
     if pl.log_missing or not pl.errors:
         return {}, pl.n_errors
     errs = pl.errors
     if baseline_sigs:
         errs = [e for e in errs if err_signature(e) not in baseline_sigs]
-    st = LogAttr(run, work)
+    st = LogAttr(scans, translations, work, spans_by_file=spans_by_file or {})
     hits: dict[str, dict[str, Any]] = {}
     for err in errs[:_ATTR_MAX_ERRORS]:
         got = st.attr_error(err)
         if got is None:
             continue
-        fidx, cids = got
+        rel, cids = got
         for cid in cids:
-            key = f"{fidx}:{cid}"
-            if key not in hits:
-                rel = run.scans[fidx][0].relative_to(work).as_posix()
-                hits[key] = {"file": rel, "line": err.tex_line, "head": err.head}
+            if cid not in hits:
+                hits[cid] = {"file": rel, "line": err.tex_line, "head": err.head}
     return hits, pl.n_errors
 
 
@@ -357,29 +345,42 @@ def attr_localize(
 _LOGFIX_CONCURRENCY: Final = 4
 
 
-async def retranslate_hits(
-    run: TreeRun, hits: dict[str, dict[str, Any]], cap: int
+def _select_hit_inputs(
+    hits: Mapping[str, dict[str, Any]],
+    chunk_ins: Mapping[str, ChunkIn],
+    cap: int,
+) -> tuple[list[tuple[str, dict[str, Any], ChunkIn]], list[str]]:
+    to_run: list[tuple[str, dict[str, Any], ChunkIn]] = []
+    over_cap: list[str] = []
+    for cid, info in hits.items():
+        if len(to_run) >= cap:
+            over_cap.append(cid)
+            continue
+        ci = chunk_ins.get(cid)
+        if ci is not None:
+            to_run.append((cid, info, ci))
+    return to_run, over_cap
+
+
+async def retranslate_hits(  # noqa: PLR0913 -- 显式传入 chunk_db_id 映射与管道依赖
+    hits: Mapping[str, dict[str, Any]],
+    *,
+    translations: MutableMapping[str, str],
+    chunk_ins: Mapping[str, ChunkIn],
+    pipe: XlatPipeline,
+    cap: int,
+    sent_groups: MutableMapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """并发（上限 4）经 ``run.pipe.retranslate_chunk`` 重译已归因出错分块，按原序确定性回填。"""
+    """并发（上限 4）经 ``pipe.retranslate_chunk`` 重译已归因出错分块，按原序确定性回填。"""
+    to_run, over_cap = _select_hit_inputs(hits, chunk_ins, cap)
     rep: dict[str, Any] = {
         "retranslated": [],
         "reverted_rules": [],
         "kept_transport_err": [],
-        "over_cap": [],
+        "over_cap": over_cap,
     }
     changed: set[str] = rep.setdefault("_changed", set())
     adopted: set[str] = rep.setdefault("_adopted", set())
-
-    to_run: list[tuple[str, dict[str, Any], ChunkIn]] = []
-    for cid, info in hits.items():
-        if len(to_run) >= cap:
-            rep["over_cap"].append(cid)
-            continue
-        ci = run.chunk_ins.get(cid)
-        if ci is None:
-            continue
-        to_run.append((cid, info, ci))
-
     if not to_run:
         return rep
 
@@ -390,7 +391,7 @@ async def retranslate_hits(
         async with sem:
             with usage_stage("logfix"):
                 try:
-                    return await run.pipe.retranslate_chunk(
+                    return await pipe.retranslate_chunk(
                         ci, f"{info['head']}\n(at {loc})"
                     )
                 except Exception as exc:  # noqa: BLE001 -- 单块异常隔离，避免拖垮同批兄弟任务
@@ -403,18 +404,19 @@ async def retranslate_hits(
 
     results = await asyncio.gather(*(_one(info, ci) for _cid, info, ci in to_run))
     for (cid, _info, _ci), r in zip(to_run, results, strict=True):
-        fidx, ccid = split_cid(cid)
         if r is None:
             rep["kept_transport_err"].append(cid)
             continue
         if r.status == "ok":
-            run.trans.setdefault(fidx, {})[ccid] = r.translation
-            run.sent_groups.get(fidx, {}).pop(ccid, None)
+            translations[cid] = r.translation
+            if sent_groups is not None:
+                sent_groups.pop(cid, None)
             rep["retranslated"].append(cid)
             adopted.add(cid)
         else:
-            run.trans.get(fidx, {}).pop(ccid, None)
-            run.sent_groups.get(fidx, {}).pop(ccid, None)
+            translations.pop(cid, None)
+            if sent_groups is not None:
+                sent_groups.pop(cid, None)
             rep["reverted_rules"].append(cid)
         changed.add(cid)
     return rep
@@ -450,106 +452,114 @@ def logfix_event_summary(rep: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _seq_and_math_offsets(
-    scans: Sequence[tuple[Path, ScanResult]], max_fidx: int
-) -> tuple[dict[int, int], dict[int, int]]:
-    seq0_by_fidx: dict[int, int] = {}
-    mid_by_fidx: dict[int, int] = {}
-    seq0 = 0
-    next_mid = 1
-    for i, (_scan_f, scan_res) in enumerate(scans):
-        if i > max_fidx:
-            break
-        seq0_by_fidx[i] = seq0
-        mid_by_fidx[i] = next_mid
-        _m_entries, _m_map, next_mid = collect_math_marks(
-            scan_res, mark_seq0=seq0, start_id=next_mid
-        )
-        seq0 += len(scan_res.chunks)
-    return seq0_by_fidx, mid_by_fidx
-
-
 def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
-    run: TreeRun,
+    scans: Mapping[str, ScanResult],
+    translations: Mapping[str, str],
     work: Path,
     main_rel: str,
-    fidxs: set[int],
+    rels: set[str],
     *,
-    engine_name: str | None = None,
+    spans_by_file: dict[str, dict[str, tuple[int, int]]] | None = None,
+    sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
+    file_math_starts: Mapping[str, tuple[int, int]] | None = None,
+    engine_name: str = "hjfy-pdflatex",
+    expect_cjk: bool = True,
     diffs: bool = True,
     seq_marks: bool | None = None,
 ) -> tuple[list[str], dict[str, list[str]]]:
     """按引擎无关安全锚点重建受影响文件，并在改动主文件时刷新构建导言区。"""
-    if not fidxs:
+    if not rels:
         return [], {}
     marks_on = (
         not env_flag(ENV_NO_SEQ_MARKS, default=False)
         if seq_marks is None
         else seq_marks
     )
-    eng_name = engine_name or run.engine_name or "hjfy-pdflatex"
-    main_path = work / main_rel
-    seq0_by_fidx, mid_by_fidx = (
-        _seq_and_math_offsets(run.scans, max(fidxs)) if marks_on else ({}, {})
-    )
+    eng_name = engine_name or "hjfy-pdflatex"
+    starts = file_math_starts or (build_math_cache(scans)[0] if marks_on else {})
     rewritten: list[str] = []
     diff_map: dict[str, list[str]] = {}
     touched_main = False
-    for fidx in sorted(fidxs):
-        f, res = run.scans[fidx]
-        zh, spans = reconstruct_with_spans(
+    for rel, res in scans.items():
+        if rel not in rels:
+            continue
+        by_int, sg_by_int = collect_chunk_trans_and_sg(
+            rel, res, translations, sent_groups
+        )
+        cur_seq0, cur_mid = starts[rel] if marks_on else (None, None)
+        zh, raw_spans = reconstruct_with_spans(
             res,
-            run.trans.get(fidx) or {},
-            mark_seq0=seq0_by_fidx[fidx] if marks_on else None,
+            by_int,
+            mark_seq0=cur_seq0,
             mark_moving=False,
-            sent_groups=(run.sent_groups.get(fidx) or None) if marks_on else None,
-            math_id_start=mid_by_fidx[fidx] if marks_on else None,
+            sent_groups=(sg_by_int or None) if marks_on else None,
+            math_id_start=cur_mid,
         )
         if marks_on and (issues := seq_mark_issues(zh)):
             log.warning(
-                "seq marks imbalanced in %s (%s); stripped", f, "; ".join(issues)
+                "seq marks imbalanced in %s (%s); stripped", rel, "; ".join(issues)
             )
             zh = strip_seq_marks(zh)
-            spans = {}
-        f.write_text(zh, encoding="utf-8", newline="")
-        run.spans[fidx] = spans
-        rel = f.relative_to(work).as_posix()
+            raw_spans = {}
+        (work / rel).write_text(zh, encoding="utf-8", newline="")
+        if spans_by_file is not None:
+            cid_of = _cid_map_for_scan(rel, res)
+            spans_by_file[rel] = {
+                cid_of[int_id]: sp
+                for int_id, sp in raw_spans.items()
+                if int_id in cid_of
+            }
         rewritten.append(rel)
         if diffs and (notes := paired_slot_diff(res.vtex, zh, rel)):
             diff_map[rel] = notes
-        touched_main = touched_main or f == main_path
+        touched_main = touched_main or rel == main_rel
     if touched_main:
         try:
             prepare_build(
                 work,
                 main_rel,
                 eng_name,
-                expect_cjk=run.expect_cjk and any(run.trans.values()),
+                expect_cjk=expect_cjk and bool(translations),
                 seq_marks=marks_on,
             )
         finally:
             # 无论 prepare_build 是否拒绝注入，均失效主文件旧字节区间。
-            for fidx in fidxs:
-                if run.scans[fidx][0] == main_path:
-                    run.spans.pop(fidx, None)
+            if spans_by_file is not None:
+                spans_by_file.pop(main_rel, None)
     return rewritten, diff_map
 
 
-async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
-    run: TreeRun,
+async def alogfix_round(  # noqa: C901, PLR0912, PLR0913 -- 显式传入依赖回调与 chunk_db_id 映射
+    *,
+    scans: Mapping[str, ScanResult],
+    translations: MutableMapping[str, str],
+    chunk_ins: Mapping[str, ChunkIn],
+    pipe: XlatPipeline,
     work: Path,
     main_rel: str,
     res: CompRes,
     cap: int,
-    *,
     recompile: Callable[[], tuple[CompRes, Verdict]],
+    engine_name: str = "hjfy-pdflatex",
+    expect_cjk: bool = True,
+    spans_by_file: dict[str, dict[str, tuple[int, int]]] | None = None,
+    sent_groups: MutableMapping[str, Any] | None = None,
+    file_math_starts: Mapping[str, tuple[int, int]] | None = None,
     checkpoint: Callable[[], None] | None = None,
     baseline_sigs: set[str] | None = None,
     seq_marks: bool | None = None,
 ) -> tuple[dict[str, Any], CompRes, Verdict | None]:
     """执行一轮原生异步日志级修复：定位 → 重译 → 重拼接 → 重编译 → 顽固块回退原文。"""
+    spans_cache = spans_by_file if spans_by_file is not None else {}
     rep: dict[str, Any] = {"enabled": True, "cap": cap}
-    hits, n_err = attr_localize(work, run, res, baseline_sigs=baseline_sigs)
+    hits, n_err = attr_localize(
+        work,
+        scans,
+        translations,
+        res,
+        spans_by_file=spans_cache,
+        baseline_sigs=baseline_sigs,
+    )
     rep["errors"] = n_err
     rep["hits"] = hits
     last_res = res
@@ -558,7 +568,14 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
         return rep, last_res, None
     if checkpoint is not None:
         checkpoint()
-    retr = await retranslate_hits(run, hits, cap)
+    retr = await retranslate_hits(
+        hits,
+        translations=translations,
+        chunk_ins=chunk_ins,
+        pipe=pipe,
+        cap=cap,
+        sent_groups=sent_groups,
+    )
     if checkpoint is not None:
         checkpoint()
     changed: set[str] = retr.pop("_changed")
@@ -568,15 +585,20 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
         rep["note"] = "no chunk changed"
         return rep, last_res, None
 
-    fidxs = {split_cid(c)[0] for c in changed}
+    rels = {hits[c]["file"] for c in changed if c in hits}
     try:
         rep["rewritten"], diffs = await candidate_write(
             resplice_files,
-            run,
+            scans,
+            translations,
             work,
             main_rel,
-            fidxs,
-            engine_name=run.engine_name,
+            rels,
+            spans_by_file=spans_cache,
+            sent_groups=sent_groups,
+            file_math_starts=file_math_starts,
+            engine_name=engine_name,
+            expect_cjk=expect_cjk,
             seq_marks=seq_marks,
         )
     except InjectRejectError as exc:
@@ -592,24 +614,36 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
     if v2.status == "clean":
         return rep, last_res, v2
 
-    hits2, _ = attr_localize(work, run, res2, baseline_sigs=baseline_sigs)
+    hits2, _ = attr_localize(
+        work,
+        scans,
+        translations,
+        res2,
+        spans_by_file=spans_cache,
+        baseline_sigs=baseline_sigs,
+    )
     still_bad = sorted(set(hits2) & adopted)
     rep["fallback_src"] = still_bad
     rep["unresolved"] = sorted(set(hits2) - adopted)
     if still_bad:
         for cid in still_bad:
-            fidx, ccid = split_cid(cid)
-            run.trans.get(fidx, {}).pop(ccid, None)
-            run.sent_groups.get(fidx, {}).pop(ccid, None)
-        fb_fidxs = {split_cid(c)[0] for c in still_bad}
+            translations.pop(cid, None)
+            if sent_groups is not None:
+                sent_groups.pop(cid, None)
+        fb_rels = {hits2[c]["file"] for c in still_bad if c in hits2}
         try:
             rep["fallback_rewritten"], fb_diffs = await candidate_write(
                 resplice_files,
-                run,
+                scans,
+                translations,
                 work,
                 main_rel,
-                fb_fidxs,
-                engine_name=run.engine_name,
+                fb_rels,
+                spans_by_file=spans_cache,
+                sent_groups=sent_groups,
+                file_math_starts=file_math_starts,
+                engine_name=engine_name,
+                expect_cjk=expect_cjk,
                 seq_marks=seq_marks,
             )
         except InjectRejectError as exc:
@@ -621,58 +655,6 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
         rep["fallback_verdict"] = v3.status
         last_res, v2 = res3, v3
     return rep, last_res, v2
-
-
-# ---------------------------------------------------------------- 未知环境判定
-
-
-_ENV_JUDGE_PROMPT = """\
-You classify unknown LaTeX environments in a paper being translated to Chinese.
-For each environment name with a sample of its body, decide whether its body
-contains human prose that should be translated (true) or code/diagram/DSL/data/
-theorem-free syntax that MUST be left untouched to avoid breaking LaTeX (false).
-Reply with ONLY a JSON object mapping each environment name to a boolean."""
-
-
-def _parse_env_verdicts(raw: str, names: Iterable[str]) -> dict[str, bool]:
-    m = re.search(r"\{[^{}]*\}", raw, re.DOTALL)
-    if not m:
-        return {}
-    try:
-        data = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        return {}
-    if not isinstance(data, dict):
-        return {}
-    allowed = set(names)
-    return {k: bool(v) for k, v in data.items() if k in allowed and isinstance(v, bool)}
-
-
-async def judge_unknown_envs(
-    samples: dict[str, str], translator: Translator
-) -> dict[str, bool]:
-    """询问 LLM 未知 LaTeX 环境是否包含应翻译的自然语言正文。"""
-    if not samples:
-        return {}
-    user = "\n\n".join(
-        f"\\begin{{{name}}}\n{body[:300]}\n\\end{{{name}}}"
-        for name, body in sorted(samples.items())
-    )
-    try:
-        with usage_stage("env_judge"):
-            raw = await call_translator(
-                translator,
-                system=_ENV_JUDGE_PROMPT,
-                user=user,
-                temperature=0.1,
-                max_tokens=8192,
-                response_format={"type": "json_object"},
-                reasoning_effort="none",
-            )
-    except Exception as exc:  # noqa: BLE001 -- LLM 判定失败保守保留全部未知环境
-        log.warning("env_judge failed (%s); keeping all unknown envs", exc)
-        return {}
-    return _parse_env_verdicts(raw, samples.keys())
 
 
 # ---------------------------------------------------------------- 修复循环辅助
@@ -724,7 +706,6 @@ __all__ = [
     "LlmFixer",
     "LogAttr",
     "Patch",
-    "TreeRun",
     "alogfix_round",
     "attr_localize",
     "chunk_spans",
@@ -732,11 +713,9 @@ __all__ = [
     "err_signatures",
     "err_signatures_text",
     "fixloop_cell_parts",
-    "judge_unknown_envs",
     "logfix_event_summary",
     "make_llm_hook",
     "merge_flags",
     "resplice_files",
     "retranslate_hits",
-    "split_cid",
 ]

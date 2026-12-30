@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from texlate.compile.project.mainfile import classify_no_main, find_main_tex
@@ -14,7 +16,11 @@ from texlate.core.fs import copytree_asset_links, safe_resolve
 from texlate.core.models import ChunkIn
 from texlate.latex.api import scan_tex_tree
 from texlate.latex.literals import protect_literals
+from texlate.latex.reconstruct import collect_math_marks
+from texlate.llm.gateway.client import usage_stage
 from texlate.llm.mock import MockTranslator
+from texlate.llm.translator import call_translator
+from texlate.pipeline.chunks import chunk_to_in
 from texlate.pipeline.config import (
     PipelineCallbacks,
     RouteRejectError,
@@ -22,13 +28,11 @@ from texlate.pipeline.config import (
     chunk_db_id,
     default_front_matter,
 )
-from texlate.pipeline.tex.artifacts import ph_frag_map_for_scans
-from texlate.pipeline.tex.logfix import judge_unknown_envs
 from texlate.pipeline.tex.revision import matches_scan, plan_rows
 from texlate.pipeline.tex.supplement import supplement_tables
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from pathlib import Path
 
     from texlate.compile.engine import CompRes
@@ -42,8 +46,12 @@ __all__ = [
     "_log_probe_diff",
     "_safe_probe",
     "build_chunk_inputs",
+    "build_math_cache",
     "collect_blocked_env_cids",
+    "collect_chunk_trans_and_sg",
+    "judge_unknown_envs",
     "parse_base",
+    "ph_frag_map_for_scans",
     "prepare_base",
 ]
 
@@ -87,18 +95,72 @@ def prepare_base(
     return main_rel, stats
 
 
+def ph_frag_map_for_scans(scans: Mapping[str, ScanResult]) -> dict[str, dict[str, str]]:
+    """为已解析的 ``scans`` 构建 ``chunk_db_id -> ph_fragments`` 映射。"""
+    frag_of: dict[str, dict[str, str]] = {}
+    for rel, res in scans.items():
+        for c in res.chunks:
+            cid = chunk_db_id(rel, c.span.start, c.span.end)
+            ci = chunk_to_in(c, chunk_id=cid, ph_map=res.ph_map)
+            if ci.ph_fragments:
+                frag_of[cid] = ci.ph_fragments
+    return frag_of
+
+
+def build_math_cache(
+    scans: Mapping[str, ScanResult],
+) -> tuple[dict[str, tuple[int, int]], list[tuple[int, int, str, int, str]]]:
+    """单遍计算各文件 ``(seq0, math_id_start)`` 起点与全局数学锚点五元组表。"""
+    file_math_starts: dict[str, tuple[int, int]] = {}
+    math_entries: list[tuple[int, int, str, int, str]] = []
+    seq0 = 0
+    next_mid = 1
+    for rel, res in scans.items():
+        file_math_starts[rel] = (seq0, next_mid)
+        entries, _m_map, next_mid = collect_math_marks(
+            res, mark_seq0=seq0, start_id=next_mid
+        )
+        math_entries.extend(m.as_row() for m in entries)
+        seq0 += len(res.chunks)
+    return file_math_starts, math_entries
+
+
+def collect_chunk_trans_and_sg(
+    rel: str,
+    res: ScanResult,
+    translations: Mapping[str, str] | None,
+    sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None,
+) -> tuple[dict[int, str], dict[int, Sequence[Sequence[int]] | None]]:
+    """将 ``chunk_db_id`` 键控的译文与句组映射投影为单文件内 ``c.id`` 键控映射。"""
+    by_int: dict[int, str] = {}
+    sg_by_int: dict[int, Sequence[Sequence[int]] | None] = {}
+    if translations is None:
+        return by_int, sg_by_int
+    for c in res.chunks:
+        cid = chunk_db_id(rel, c.span.start, c.span.end)
+        zh = translations.get(cid)
+        if zh is not None:
+            by_int[c.id] = zh
+            if sent_groups is not None and cid in sent_groups:
+                sg_by_int[c.id] = sent_groups[cid]
+    return by_int, sg_by_int
+
+
 # ---------------------------------------------------------------- 阶段 2：解析 base/
 
 
 @dataclass(slots=True)
 class ParseOutcome:
-    """对不可变 ``base/`` 执行引擎无关扫描的结构化结果。"""
+    """对不可变 ``base/`` 执行引擎无关扫描的结构化结果（含一次性数学与占位符缓存）。"""
 
     scans: dict[str, ScanResult]
     chunk_rows: list[dict[str, Any]]
     support_files: list[str]
     fault_files: list[str]
     unreachable: list[str]
+    file_math_starts: dict[str, tuple[int, int]] = field(default_factory=dict)
+    math_entries: list[tuple[int, int, str, int, str]] = field(default_factory=list)
+    ph_frag_map: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def parse_base(
@@ -109,7 +171,7 @@ def parse_base(
     prior_build_dir: Path | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> ParseOutcome:
-    """解析不可变 ``base/``，产出稳定的引擎无关待翻译分块。"""
+    """解析不可变 ``base/``，产出稳定的引擎无关待翻译分块及预计算锚点缓存。"""
     cb = callbacks or PipelineCallbacks()
     fm = default_front_matter() if front_matter is None else front_matter
     tree = scan_tex_tree(
@@ -129,13 +191,67 @@ def parse_base(
     if not prior_build_dir or not matches_scan(prior_build_dir, scans):
         for scan in scans.values():
             protect_literals(scan)
+    file_math_starts, math_entries = build_math_cache(scans)
+    ph_frag_map = ph_frag_map_for_scans(scans)
     return ParseOutcome(
         scans=scans,
         chunk_rows=plan_rows(scans),
         support_files=list(tree.support),
         fault_files=fault_files,
         unreachable=list(tree.unreachable),
+        file_math_starts=file_math_starts,
+        math_entries=math_entries,
+        ph_frag_map=ph_frag_map,
     )
+
+
+_ENV_JUDGE_PROMPT = """\
+You classify unknown LaTeX environments in a paper being translated to Chinese.
+For each environment name with a sample of its body, decide whether its body
+contains human prose that should be translated (true) or code/diagram/DSL/data/
+theorem-free syntax that MUST be left untouched to avoid breaking LaTeX (false).
+Reply with ONLY a JSON object mapping each environment name to a boolean."""
+
+
+def _parse_env_verdicts(raw: str, names: Iterable[str]) -> dict[str, bool]:
+    m = re.search(r"\{[^{}]*\}", raw, re.DOTALL)
+    if not m:
+        return {}
+    try:
+        data = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    allowed = set(names)
+    return {k: bool(v) for k, v in data.items() if k in allowed and isinstance(v, bool)}
+
+
+async def judge_unknown_envs(
+    samples: dict[str, str], translator: Translator
+) -> dict[str, bool]:
+    """询问 LLM 未知 LaTeX 环境是否包含应翻译的自然语言正文。"""
+    if not samples:
+        return {}
+    user = "\n\n".join(
+        f"\\begin{{{name}}}\n{body[:300]}\n\\end{{{name}}}"
+        for name, body in sorted(samples.items())
+    )
+    try:
+        with usage_stage("env_judge"):
+            raw = await call_translator(
+                translator,
+                system=_ENV_JUDGE_PROMPT,
+                user=user,
+                temperature=0.1,
+                max_tokens=8192,
+                response_format={"type": "json_object"},
+                reasoning_effort="none",
+            )
+    except Exception as exc:  # noqa: BLE001 -- LLM 判定失败保守保留全部未知环境
+        log.warning("env_judge failed (%s); keeping all unknown envs", exc)
+        return {}
+    return _parse_env_verdicts(raw, samples.keys())
 
 
 async def collect_blocked_env_cids(
@@ -173,7 +289,7 @@ def build_chunk_inputs(
 ) -> list[ChunkIn]:
     """将分块行与占位符碎片组装为 ``XlatPipeline`` 的待翻译 ``ChunkIn`` 列表（无副作用）。"""
     frag_of = (
-        dict(extra_ph_frags)
+        extra_ph_frags
         if extra_ph_frags is not None
         else (ph_frag_map_for_scans(scans) if scans else {})
     )

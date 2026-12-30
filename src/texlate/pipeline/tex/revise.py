@@ -22,12 +22,12 @@ from texlate.pipeline.config import (
     tgt_lang_name,
 )
 from texlate.pipeline.tex.compile import (
-    _seq_marks_enabled,
     build_revision,
     drop_sent_groups_for,
     expects_cjk,
+    seq_marks_enabled,
 )
-from texlate.pipeline.tex.logfix import TreeRun, alogfix_round, logfix_event_summary
+from texlate.pipeline.tex.logfix import alogfix_round, logfix_event_summary
 
 if TYPE_CHECKING:
     import asyncio
@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 
     from texlate.compile.engine import CompRes
     from texlate.compile.log.judge import Verdict
-    from texlate.core.models import ChunkIn
     from texlate.latex.model import ScanResult
     from texlate.llm.protocol.prompts import PaperPromptPrefix
     from texlate.llm.terms.glossary import Glossary
@@ -51,7 +50,7 @@ def _resid_sweep_enabled(config: RunConfig) -> bool:
     return not env_flag(ENV_NO_RESID_SWEEP, default=False)
 
 
-async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排残英清扫、logfix 与跨引擎构建主入口
+async def compile_and_align_revision(  # noqa: PLR0913 -- 编排残英清扫、logfix 与跨引擎构建主入口
     *,
     base_dir: Path,
     work_dir: Path,
@@ -72,6 +71,9 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
     existing_en_sigs: set[str] | None = None,
     en_attempted: bool = False,
     en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
+    file_math_starts: Mapping[str, tuple[int, int]] | None = None,
+    math_entries: Sequence[tuple[int, int, str, int, str]] | None = None,
+    ph_frag_map: Mapping[str, Mapping[str, str]] | None = None,
 ) -> RunResult:
     """先冻结块内补翻结果，再用同一份译稿构建并发布。"""
     callbacks = callbacks or PipelineCallbacks()
@@ -144,28 +146,13 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
         if translator is None:
             msg = "logfix requires a translator"
             raise RuntimeError(msg)
-        scan_list = [(zh_dir / rel, sres) for rel, sres in scans.items()]
-        trans_by_fidx: dict[int, dict[int, str]] = {}
-        sg_by_fidx: dict[int, dict[int, list[list[int]]]] = {}
-        chunk_ins: dict[str, ChunkIn] = {}
-        db_of: dict[tuple[int, int], str] = {}
-        for fidx, (rel, sres) in enumerate(scans.items()):
-            fmap: dict[int, str] = {}
-            sgmap: dict[int, list[list[int]]] = {}
-            for c in sres.chunks:
-                db_cid = chunk_db_id(rel, c.span.start, c.span.end)
-                # 日志归因可能命中同一行的原文，不能借此重译已明确回退的块。
-                if db_cid not in cur_trans:
-                    continue
-                key = f"{fidx}:{c.id}"
-                db_of[fidx, c.id] = db_cid
-                chunk_ins[key] = chunk_to_in(c, chunk_id=key, ph_map=sres.ph_map)
-                fmap[c.id] = cur_trans[db_cid]
-                if db_cid in sg_by_cid:
-                    sgmap[c.id] = sg_by_cid[db_cid]
-            trans_by_fidx[fidx] = fmap
-            if sgmap:
-                sg_by_fidx[fidx] = sgmap
+        # 日志归因可能命中同一行的原文，不能借此重译已明确回退的块。
+        chunk_ins = {
+            cid: chunk_to_in(c, chunk_id=cid, ph_map=sres.ph_map)
+            for rel, sres in scans.items()
+            for c in sres.chunks
+            if (cid := chunk_db_id(rel, c.span.start, c.span.end)) in cur_trans
+        }
         lf_pipe = XlatPipeline(
             translator,
             config=PipelineConfig(
@@ -177,38 +164,28 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
             cache=cache,
             prefix=eff_prefix,
         )
-        trun = TreeRun(
-            scans=scan_list,
-            trans=trans_by_fidx,
+        logfix_rep, res, v_lf = await alogfix_round(
+            scans=scans,
+            translations=cur_trans,
             chunk_ins=chunk_ins,
             pipe=lf_pipe,
+            work=zh_dir,
+            main_rel=main_rel,
+            res=res,
+            cap=config.logfix_max_chunks,
+            recompile=_compile_once,
             engine_name=engine_name,
             expect_cjk=expects_cjk(cur_trans, eff_rows),
-            sent_groups=sg_by_fidx,
-        )
-        logfix_rep, res, v_lf = await alogfix_round(
-            trun,
-            zh_dir,
-            main_rel,
-            res,
-            config.logfix_max_chunks,
-            recompile=_compile_once,
+            sent_groups=sg_by_cid,
+            file_math_starts=file_math_starts,
             checkpoint=callbacks.check_cancelled,
             baseline_sigs=en_sigs or None,
-            seq_marks=_seq_marks_enabled(config),
+            seq_marks=seq_marks_enabled(config),
         )
         callbacks.logfix(logfix_rep)
         callbacks.sink_event(
             "logfix", {"phase": "done", **logfix_event_summary(logfix_rep)}
         )
-        # 将 logfix 重译或回退的分块同步回 cur_trans
-        for (fidx, ccid), db_cid in db_of.items():
-            new_zh = trun.trans[fidx].get(ccid)
-            if new_zh is None:
-                cur_trans.pop(db_cid, None)
-            else:
-                cur_trans[db_cid] = new_zh
-
         return logfix_rep, res, v_lf
 
     return await build_revision(
@@ -229,4 +206,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
         existing_en_sigs=existing_en_sigs,
         en_attempted=en_attempted,
         en_prefetch_task=en_prefetch_task,
+        file_math_starts=file_math_starts,
+        math_entries=math_entries,
+        ph_frag_map=ph_frag_map,
     )

@@ -1,9 +1,4 @@
-// DomPane —— arxiv_html 链阅读窗格。
-// 生命周期与去重重构：
-//   - onReady 仅在 load() 成功时触发（失败态不误报就绪）；重试成功后补报 onReady；
-//   - seqOf 响应式跟踪 props.chunks（dual.json 晚到时自动更新 chunk_id→seq 映射）；
-//   - 移除全局 paneIndexes Map，改用 per-instance 回调 onUsageIndex / pairUsageIndex；
-//   - 悬停/触屏/键盘卡委托复用统一 cards/popover.tsx attachHoverCard。
+// DomPane —— arxiv_html 链阅读窗格（复用 useChunkPaneHost，卡片统一经 overlayHost 渲染）。
 
 import {
     createEffect,
@@ -12,24 +7,14 @@ import {
     onCleanup,
     onMount,
     Show,
-    untrack,
 } from "solid-js";
 
 import type { DocId, Pos } from "../logic/alignment";
 import { sanitizeDomHtml } from "../logic/markdown";
-import { linkifyArxivText, unlinkSelfArxiv } from "../logic/arxivLinkify";
-import { externalLinksBlank, zoomToFontPx } from "../logic/paneUtils";
-import {
-    bindChunkGeom,
-    forEachSliced,
-    makeChunkPaneHandle,
-    onPaneScroll,
-    type ChunkPaneHandle,
-} from "../logic/sync";
-import CiteCard, { CiteCardBody } from "../cards/CiteCard";
-import UsagesCard from "../cards/UsagesCard";
+import { linkifyArxivText } from "../logic/arxivLinkify";
+import { externalLinksBlank } from "../logic/paneUtils";
+import { forEachSliced } from "../logic/sync";
 import { attachHoverCard, type HoverCardCtl } from "../cards/PopoverCard";
-import { extractRefIds, type RefMeta } from "../cite/citations";
 import {
     attachUsages,
     buildUsageIndex,
@@ -38,25 +23,14 @@ import {
     type UsageIndex,
     type UsageSite,
     type UsagesCtl,
-    type UsagesOpen,
 } from "../cite/usages";
-import { errText, type DualChunk, type KeptRef } from "../../api/client";
+import type { OverlayHost } from "../state/overlayHost";
+import type { DomPaneHandle } from "./handles";
+import { useChunkPaneHost } from "./useChunkPaneHost";
+import { errText, type DualChunk } from "../../api/client";
 import { colonJoin, t } from "../../i18n";
 
-export interface DomPaneHandle extends ChunkPaneHandle {
-    bodyEl(): HTMLElement;
-    jumpAnchor(id: string): { pre: Pos; post: Pos } | null;
-    escOpen?(layer: string): boolean;
-    escClose?(layer: string): void;
-    openUsagesFor?(
-        target: Element | string | null,
-        anchor?: Element | null,
-    ): boolean;
-    mirrorDest?(dest: unknown): { pre: Pos; post: Pos } | null;
-    usageIndex?(): UsageIndex | undefined;
-    inspectAt?(x: number, y: number): boolean;
-    inspectDestAt?(x: number, y: number): { dest: unknown } | null;
-}
+export type { DomPaneHandle };
 
 export interface DomPaneProps {
     side: DocId;
@@ -64,6 +38,7 @@ export interface DomPaneProps {
     zoom?: string;
     currentArxivId?: string | null;
     active?: boolean;
+    overlay?: OverlayHost;
     onReady?(h: DomPaneHandle): void;
     onDispose?(h: DomPaneHandle): void;
     onActivate?(): void;
@@ -71,10 +46,6 @@ export interface DomPaneProps {
     onNavBegin?(): void;
     onDestJump?(dest: unknown, pre: Pos, post: Pos): void;
     chunks?: DualChunk[];
-    citeMeta?(key: string): RefMeta | undefined;
-    citeKept?(key: string): boolean;
-    onToggleKeep?(key: string, payload: KeptRef): void;
-    /** per-instance 索引注册（取代全局 paneIndexes Map） */
     onUsageIndex?(idx: UsageIndex | null): void;
     pairUsageIndex?(): UsageIndex | undefined;
 }
@@ -94,37 +65,34 @@ function fixupRelativeUrls(root: HTMLElement): void {
 }
 
 export default function DomPane(props: DomPaneProps) {
-    let scrollEl!: HTMLDivElement;
-    let bodyEl!: HTMLDivElement;
     const [phase, setPhase] = createSignal<"loading" | "ready" | "error">(
         "loading",
     );
     const [errMsg, setErrMsg] = createSignal("");
-    const geom = bindChunkGeom(
-        () => scrollEl,
-        () => bodyEl,
-    );
 
-    const handle = makeChunkPaneHandle({
-        side: untrack(() => props.side),
-        scroller: () => scrollEl,
-        body: () => bodyEl,
-        geom,
-    }) as DomPaneHandle;
+    const host = useChunkPaneHost({
+        kind: "dom",
+        side: () => props.side,
+        zoom: () => props.zoom,
+        currentArxivId: () => props.currentArxivId,
+        isReady: () => phase() === "ready",
+        onScroll: () => props.onScroll?.(),
+    });
 
-    interface DomCardState {
-        rect: DOMRect;
-        id: string;
-        target: HTMLElement;
-        clone: HTMLElement;
-    }
-    const [card, setCard] = createSignal<DomCardState | null>(null);
-    const [ucard, setUcard] = createSignal<UsagesOpen | null>(null);
     let usageIndex: UsageIndex | null = null;
     let usagesCtl: UsagesCtl | null = null;
     let citeHoverCtl: HoverCardCtl | null = null;
 
-    // 响应式 seqOf：dual.json 晚到时自动重建 chunk_id→seq 映射
+    const isSideCiteOpen = () => {
+        const cur = props.overlay?.activeCard();
+        return cur?.kind === "cite" && cur.side === props.side;
+    };
+
+    const closeCard = () => {
+        citeHoverCtl?.clearTimers();
+        if (isSideCiteOpen()) props.overlay?.closeCardForSide(props.side);
+    };
+
     const seqMap = createMemo(() => {
         const m = new Map<string, number>();
         for (const c of props.chunks ?? []) {
@@ -134,27 +102,11 @@ export default function DomPane(props: DomPaneProps) {
     });
     const seqOf = (key: string): number | null => seqMap().get(key) ?? null;
 
-    const closeCard = () => {
-        citeHoverCtl?.clearTimers();
-        setCard(null);
-    };
-
-    const keepPayload = (c: DomCardState): KeptRef => {
-        const text = c.clone.textContent?.trim() || undefined;
-        return {
-            label:
-                c.clone
-                    .querySelector(".ltx_tag_bibitem")
-                    ?.textContent?.trim() || undefined,
-            text,
-            ...extractRefIds(text ?? ""),
-            meta: props.citeMeta?.(c.id),
-        };
-    };
-
     const anchorTarget = (
         a: Element,
     ): { id: string; el: HTMLElement } | null => {
+        const body = host.bodyEl;
+        if (!body) return null;
         const href = a.getAttribute("href") ?? "";
         if (!href.startsWith("#")) return null;
         let id = href.slice(1);
@@ -163,184 +115,186 @@ export default function DomPane(props: DomPaneProps) {
         } catch {
             /* keep raw */
         }
-        const el = bodyEl.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
+        const el = body.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
         return el ? { id, el } : null;
     };
     const bibOf = (el: HTMLElement): HTMLElement | null =>
         el.matches("li.ltx_bibitem, .ltx_bibitem")
             ? el
             : el.closest<HTMLElement>("li.ltx_bibitem, .ltx_bibitem");
-    const anchorOf = (t: EventTarget | null): Element | null =>
-        (t as Element | null)?.closest?.("a[href^='#']") ?? null;
-
-    let flashEl: HTMLElement | null = null;
-    let flashTimer = 0;
-    const flash = (el: HTMLElement) => {
-        if (flashEl && flashEl !== el) flashEl.classList.remove("cite-flash");
-        window.clearTimeout(flashTimer);
-        flashEl = el;
-        el.classList.add("cite-flash");
-        flashTimer = window.setTimeout(() => {
-            el.classList.remove("cite-flash");
-            if (flashEl === el) flashEl = null;
-        }, 1400);
-    };
+    const anchorOf = (target: EventTarget | null): Element | null =>
+        (target as Element | null)?.closest?.("a[href^='#']") ?? null;
 
     const jumpToEl = (
         id: string,
         el: HTMLElement,
         record: boolean,
     ): { pre: Pos; post: Pos } => {
-        const pre = handle.capture();
-        if (record) props.onNavBegin?.();
-        closeCard();
-        usagesCtl?.close();
-        const sr = scrollEl.getBoundingClientRect();
-        scrollEl.scrollTop += el.getBoundingClientRect().top - sr.top - 12;
-        flash(el);
-        const post = handle.capture();
-        if (record) props.onDestJump?.(id, pre, post);
-        return { pre, post };
-    };
-
-    // eslint-disable-next-line solid/reactivity -- 命令式 handle 槽
-    handle.gotoAnchor = (id) => {
-        const el = bodyEl.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
-        return el ? jumpToEl(id, el, false) : null;
-    };
-    handle.bodyEl = () => bodyEl;
-    // eslint-disable-next-line solid/reactivity -- 命令式 handle 槽
-    handle.jumpAnchor = (id) => {
-        const el = bodyEl.querySelector<HTMLElement>(`#${CSS.escape(id)}`);
-        return el ? jumpToEl(id, el, true) : null;
-    };
-    // eslint-disable-next-line solid/reactivity -- 命令式 handle 槽
-    handle.escOpen = (l) => l === "cite" && (card() != null || ucard() != null);
-    handle.escClose = (l) => {
-        if (l === "cite") {
+        const pair = host.capturePair(() => {
+            if (record) props.onNavBegin?.();
             closeCard();
-            usagesCtl?.close(true);
-        }
-    };
-    handle.openUsagesFor = (target, anchor) =>
-        usagesCtl?.openFor(target, anchor) ?? false;
-    handle.usageIndex = () => usageIndex ?? undefined;
-    handle.mirrorDest = (dest) => {
-        const d = dest as UsageDest | string;
-        if (typeof d === "string") return handle.gotoAnchor?.(d) ?? null;
-        if (d && d.u === 1 && typeof d.id === "string") {
-            const el = (() => {
-                const e = usageIndex?.forId(d.id!);
-                if (!e) return null;
-                const flat = e.sites
-                    .flatMap((s) => s.anchors)
-                    .filter((a) => a.el)
-                    .sort((a, b) => a.ord - b.ord);
-                return (
-                    (flat[d.ord ?? 0]?.el as HTMLElement | undefined) ?? null
-                );
-            })();
-            if (el) {
-                const pre = handle.capture();
-                const sr = scrollEl.getBoundingClientRect();
-                scrollEl.scrollTop +=
-                    el.getBoundingClientRect().top - sr.top - 12;
-                flash(el);
-                return { pre, post: handle.capture() };
-            }
-            if (typeof d.chunkOrd === "number" && d.chunkOrd >= 0) {
-                const c =
-                    bodyEl.querySelectorAll<HTMLElement>("[data-chunk]")[
-                        d.chunkOrd
-                    ];
-                if (c) {
-                    const pre = handle.capture();
-                    const sr = scrollEl.getBoundingClientRect();
-                    scrollEl.scrollTop +=
-                        c.getBoundingClientRect().top - sr.top - 12;
-                    return { pre, post: handle.capture() };
-                }
-            }
-        }
-        return null;
-    };
-
-    const sectionTitleHit = (host: Element, el: Element) => {
-        const ti = el.closest(".ltx_title, h1, h2, h3, h4, h5, h6");
-        return ti != null && host.contains(ti);
-    };
-    handle.inspectAt = (x, y) => {
-        const el = bodyEl.ownerDocument.elementFromPoint(x, y);
-        if (!el || !bodyEl.contains(el)) return false;
-        const a = anchorOf(el);
-        if (a) {
-            const hit = anchorTarget(a);
-            if (!hit) return false;
-            const bib = bibOf(hit.el);
-            if (bib) {
-                openDomCard(a, hit.id, bib);
-                return true;
-            }
-            return usagesCtl?.openFor(hit.el, a) ?? false;
-        }
-        const entry = usageIndex?.forEl(el);
-        const host = entry?.target.el ?? null;
-        if (!entry || !host) return false;
-        if (entry.target.kind === "section" && !sectionTitleHit(host, el))
-            return false;
-        return usagesCtl?.openFor(el, el) ?? false;
-    };
-    handle.inspectDestAt = (x, y) => {
-        const el = bodyEl.ownerDocument.elementFromPoint(x, y);
-        if (!el || !bodyEl.contains(el)) return null;
-        const a = anchorOf(el);
-        if (a) {
-            const hit = anchorTarget(a);
-            return hit ? { dest: hit.id } : null;
-        }
-        const entry = usageIndex?.forEl(el);
-        const host = entry?.target.el ?? null;
-        if (!entry || !host) return null;
-        if (entry.target.kind === "section" && !sectionTitleHit(host, el))
-            return null;
-        return { dest: entry.target.id };
+            usagesCtl?.close();
+            host.scrollToEl(el);
+            host.flash(el);
+        });
+        if (record) props.onDestJump?.(id, pair.pre, pair.post);
+        return pair;
     };
 
     const jumpToUsage = (site: UsageSite) => {
         const a = site.anchors[0];
         const el = a?.el as HTMLElement | undefined;
         if (!a || !el?.isConnected) return;
-        const pre = handle.capture();
-        props.onNavBegin?.();
-        closeCard();
-        usagesCtl?.close();
-        const sr = scrollEl.getBoundingClientRect();
-        scrollEl.scrollTop += el.getBoundingClientRect().top - sr.top - 12;
-        flash(el);
-        const post = handle.capture();
-        props.onDestJump?.(usageDestOf(site), pre, post);
+        const pair = host.capturePair(() => {
+            props.onNavBegin?.();
+            closeCard();
+            usagesCtl?.close();
+            host.scrollToEl(el);
+            host.flash(el);
+        });
+        props.onDestJump?.(usageDestOf(site), pair.pre, pair.post);
     };
 
     const openDomCard = (a: Element, id: string, bibEl: HTMLElement) => {
+        const ov = props.overlay;
+        if (!ov) return;
         usagesCtl?.close();
         const clone = bibEl.cloneNode(true) as HTMLElement;
         clone.removeAttribute("id");
         for (const n of clone.querySelectorAll("[id]")) n.removeAttribute("id");
         for (const n of clone.querySelectorAll("a")) n.removeAttribute("href");
         citeHoverCtl?.markOpened(a);
-        setCard({
+        const uEntry = usageIndex?.forEl(bibEl);
+        const token = ov.setCard({
+            kind: "cite",
+            side: props.side,
             rect: a.getClientRects()[0] ?? a.getBoundingClientRect(),
-            id,
-            target: bibEl,
+            dest: id,
+            keepKey: id,
             clone,
+            onCardEnter: () => citeHoverCtl?.cardEnter(),
+            onCardLeave: () => citeHoverCtl?.cardLeave(),
+            onClose: (rf) => citeHoverCtl?.close(rf),
+            onShowUsages: uEntry ? () => usagesCtl?.openFor(bibEl) : undefined,
+            usagesCount: uEntry?.sites.length,
+            onJump: () => {
+                ov.closeCardByToken(token);
+                jumpToEl(id, bibEl, true);
+            },
         });
     };
+
+    const sectionTitleHit = (hostEl: Element, el: Element) => {
+        const ti = el.closest(".ltx_title, h1, h2, h3, h4, h5, h6");
+        return ti != null && hostEl.contains(ti);
+    };
+
+    const handle: DomPaneHandle = host.extendHandle<DomPaneHandle>({
+        kind: "dom",
+        gotoAnchor: (id) => {
+            const el = host.bodyEl?.querySelector<HTMLElement>(
+                `#${CSS.escape(id)}`,
+            );
+            return el ? jumpToEl(id, el, false) : null;
+        },
+        jumpAnchor: (id) => {
+            const el = host.bodyEl?.querySelector<HTMLElement>(
+                `#${CSS.escape(id)}`,
+            );
+            return el ? jumpToEl(id, el, true) : null;
+        },
+        openUsagesFor: (target, anchor) =>
+            usagesCtl?.openFor(target, anchor) ?? false,
+        usageIndex: () => usageIndex ?? undefined,
+        mirrorDest: (dest) => {
+            const body = host.bodyEl;
+            if (!body) return null;
+            const d = dest as UsageDest | string;
+            if (typeof d === "string") return handle.gotoAnchor(d);
+            if (d && d.u === 1 && typeof d.id === "string") {
+                const el = (() => {
+                    const e = usageIndex?.forId(d.id!);
+                    if (!e) return null;
+                    const flat = e.sites
+                        .flatMap((s) => s.anchors)
+                        .filter((a) => a.el)
+                        .sort((a, b) => a.ord - b.ord);
+                    return (
+                        (flat[d.ord ?? 0]?.el as HTMLElement | undefined) ??
+                        null
+                    );
+                })();
+                if (el) {
+                    return host.capturePair(() => {
+                        host.scrollToEl(el);
+                        host.flash(el);
+                    });
+                }
+                if (typeof d.chunkOrd === "number" && d.chunkOrd >= 0) {
+                    const c =
+                        body.querySelectorAll<HTMLElement>("[data-chunk]")[
+                            d.chunkOrd
+                        ];
+                    if (c) return host.capturePair(() => host.scrollToEl(c));
+                }
+            }
+            return null;
+        },
+        inspectAt: (x, y) => {
+            const body = host.bodyEl;
+            if (!body) return false;
+            const el = body.ownerDocument.elementFromPoint(x, y);
+            if (!el || !body.contains(el)) return false;
+            const a = anchorOf(el);
+            if (a) {
+                const hit = anchorTarget(a);
+                if (!hit) return false;
+                const bib = bibOf(hit.el);
+                if (bib) {
+                    openDomCard(a, hit.id, bib);
+                    return true;
+                }
+                return usagesCtl?.openFor(hit.el, a) ?? false;
+            }
+            const entry = usageIndex?.forEl(el);
+            const targetEl = entry?.target.el ?? null;
+            if (!entry || !targetEl) return false;
+            if (
+                entry.target.kind === "section" &&
+                !sectionTitleHit(targetEl, el)
+            )
+                return false;
+            return usagesCtl?.openFor(el, el) ?? false;
+        },
+        inspectDestAt: (x, y) => {
+            const body = host.bodyEl;
+            if (!body) return null;
+            const el = body.ownerDocument.elementFromPoint(x, y);
+            if (!el || !body.contains(el)) return null;
+            const a = anchorOf(el);
+            if (a) {
+                const hit = anchorTarget(a);
+                return hit ? { dest: hit.id } : null;
+            }
+            const entry = usageIndex?.forEl(el);
+            const targetEl = entry?.target.el ?? null;
+            if (!entry || !targetEl) return null;
+            if (
+                entry.target.kind === "section" &&
+                !sectionTitleHit(targetEl, el)
+            )
+                return null;
+            return { dest: entry.target.id };
+        },
+    });
 
     let disposed = false;
     let readyReported = false;
     let ac: AbortController | null = null;
 
     const load = async (): Promise<boolean> => {
+        const body = host.bodyEl;
+        if (!body) return false;
         ac?.abort();
         const ctl = (ac = new AbortController());
         setPhase("loading");
@@ -358,20 +312,20 @@ export default function DomPane(props: DomPaneProps) {
             externalLinksBlank(tmp);
             linkifyArxivText(tmp, props.currentArxivId);
             const nodes = [...tmp.childNodes];
-            bodyEl.replaceChildren();
+            body.replaceChildren();
             await forEachSliced(
                 nodes,
                 (n) => {
-                    bodyEl.append(n);
+                    body.append(n);
                     setPhase("ready");
                 },
                 () => disposed || ctl.signal.aborted,
             );
             if (disposed || ctl.signal.aborted) return false;
-            geom.rebind();
-            usageIndex = buildUsageIndex(bodyEl, { seqOf });
+            host.geom.rebind();
+            usageIndex = buildUsageIndex(body, { seqOf });
             props.onUsageIndex?.(usageIndex);
-            usagesCtl?.armTargets(bodyEl);
+            usagesCtl?.armTargets(body);
             setPhase("ready");
             if (!readyReported) {
                 readyReported = true;
@@ -390,14 +344,6 @@ export default function DomPane(props: DomPaneProps) {
         }
     };
 
-    // currentArxivId 晚到时原地解包自引用 arXiv 链接
-    createEffect(() => {
-        const id = props.currentArxivId;
-        if (phase() !== "ready" || !id) return;
-        unlinkSelfArxiv(bodyEl, id);
-    });
-
-    // dual.chunks 晚到时刷新 usageIndex 中的 seq 映射
     createEffect(() => {
         const m = seqMap();
         if (!usageIndex || m.size === 0 || phase() !== "ready") return;
@@ -418,25 +364,49 @@ export default function DomPane(props: DomPaneProps) {
     });
 
     onMount(() => {
+        const scroller = host.scrollEl;
+        const body = host.bodyEl;
+        if (!scroller || !body) return;
+
         usagesCtl = attachUsages(
-            { el: scrollEl, bodyEl: () => bodyEl },
+            { el: scroller, bodyEl: () => body },
             {
                 source: () => usageIndex ?? undefined,
                 pairIndex: () => props.pairUsageIndex?.(),
                 onWillOpen: closeCard,
-                open: (p) => setUcard(p),
-                close: () => setUcard(null),
+                open: (p) => {
+                    props.overlay?.setCard({
+                        kind: "usages",
+                        side: props.side,
+                        rect: p.rect,
+                        entry: p.entry,
+                        onCardEnter: () => usagesCtl?.cardEnter(),
+                        onCardLeave: () => usagesCtl?.cardLeave(),
+                        onClose: (rf) => usagesCtl?.close(rf),
+                        onJump: (s) => jumpToUsage(s),
+                        onJumpTarget: () => {
+                            const tg = p.entry.target;
+                            if (tg.el?.isConnected)
+                                jumpToEl(tg.id, tg.el, true);
+                        },
+                    });
+                },
+                close: () => {
+                    if (props.overlay?.activeCard()?.kind === "usages") {
+                        props.overlay.closeCardForSide(props.side);
+                    }
+                },
             },
         );
 
         type BibHit = { a: Element; id: string; bib: HTMLElement };
         citeHoverCtl = attachHoverCard<BibHit>({
-            surfaceEl: bodyEl,
-            hostEl: scrollEl,
-            scrollEl,
+            surfaceEl: body,
+            hostEl: scroller,
+            scrollEl: scroller,
             cardSel: ".reader-pop",
             focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
-            isOpen: () => card() != null,
+            isOpen: isSideCiteOpen,
             resolve(target) {
                 const a = anchorOf(target);
                 if (!a) return null;
@@ -453,13 +423,13 @@ export default function DomPane(props: DomPaneProps) {
             onClick(e, isTouch) {
                 const a = anchorOf(e.target);
                 if (!a) {
-                    if (card()) closeCard();
+                    if (isSideCiteOpen()) closeCard();
                     return true;
                 }
                 e.preventDefault();
                 const hit = anchorTarget(a);
                 if (!hit) {
-                    if (card()) closeCard();
+                    if (isSideCiteOpen()) closeCard();
                     return true;
                 }
                 const bib = bibOf(hit.el);
@@ -483,88 +453,23 @@ export default function DomPane(props: DomPaneProps) {
         usagesCtl = null;
         citeHoverCtl?.dispose();
         citeHoverCtl = null;
+        props.overlay?.closeCardForSide(props.side);
         props.onUsageIndex?.(null);
         usageIndex = null;
-        window.clearTimeout(flashTimer);
-        flashEl?.classList.remove("cite-flash");
-        flashEl = null;
-        geom.dispose();
         if (readyReported) props.onDispose?.(handle);
-    });
-
-    createEffect(() => {
-        if (props.zoom) {
-            bodyEl.style.fontSize = `${zoomToFontPx(props.zoom)}px`;
-            geom.invalidate();
-        }
-    });
-
-    createEffect(() => {
-        onPaneScroll(scrollEl, () => props.onScroll?.());
+        host.detach();
     });
 
     return (
         <div
-            ref={(el) => (scrollEl = el)}
+            ref={host.setScrollEl}
             class="pane pane-html pane-dom"
             tabindex="0"
             classList={{ active: !!props.active }}
             data-side={props.side}
             onPointerDown={() => props.onActivate?.()}
         >
-            <div ref={(el) => (bodyEl = el)} class="pane-html-body" />
-            <Show when={card()}>
-                {(c) => (
-                    <CiteCard
-                        rect={c().rect}
-                        onCardEnter={() => citeHoverCtl?.cardEnter()}
-                        onCardLeave={() => citeHoverCtl?.cardLeave()}
-                    >
-                        <CiteCardBody
-                            meta={() => props.citeMeta?.(c().id)}
-                            kept={props.citeKept?.(c().id)}
-                            onShowUsages={
-                                usageIndex?.forEl(c().target)
-                                    ? () => usagesCtl?.openFor(c().target)
-                                    : undefined
-                            }
-                            usagesCount={
-                                usageIndex?.forEl(c().target)?.sites.length
-                            }
-                            onToggleKeep={
-                                props.onToggleKeep
-                                    ? () =>
-                                          props.onToggleKeep?.(
-                                              c().id,
-                                              keepPayload(c()),
-                                          )
-                                    : undefined
-                            }
-                            onJump={() => {
-                                jumpToEl(c().id, c().target, true);
-                            }}
-                        >
-                            {c().clone}
-                        </CiteCardBody>
-                    </CiteCard>
-                )}
-            </Show>
-            <Show when={ucard()}>
-                {(u) => (
-                    <UsagesCard
-                        rect={u().rect}
-                        entry={u().entry}
-                        onCardEnter={() => usagesCtl?.cardEnter()}
-                        onCardLeave={() => usagesCtl?.cardLeave()}
-                        onJump={(s) => jumpToUsage(s)}
-                        onJumpTarget={() => {
-                            const tg = u().entry.target;
-                            if (tg.el?.isConnected)
-                                jumpToEl(tg.id, tg.el, true);
-                        }}
-                    />
-                )}
-            </Show>
+            <div ref={host.setBodyEl} class="pane-html-body" />
             <Show when={phase() === "loading"}>
                 <div class="pane-veil">
                     <div

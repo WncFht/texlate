@@ -5,6 +5,7 @@ zero-retranslation ``hjfy-pdflatex -> xelatex`` fallback, and ``fix-overlay/`` c
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -167,7 +168,9 @@ class TestBaseAndIsolatedBuilds:
         assert (res.artifacts.build_dir / "zh.pdf").is_file()
         assert (res.artifacts.build_dir / "dual.json").is_file()
         assert (res.artifacts.build_dir / "zh-src.zip").is_file()
-        assert (res.artifacts.build_dir / "fix-overlay" / "manifest.json").is_file()
+        # 首编 clean 跳过 snapshot_sources 与 capture_fix_overlay
+        assert not (res.artifacts.build_dir / "fix-overlay").exists()
+        assert res.artifacts.fix_overlay_dir is None
         # 引擎无关安全锚点 + 导言区自适配宏（pdfTeX / XeTeX 统一输出）
         zh_tex = (res.artifacts.build_dir / "zh" / "main.tex").read_text(
             encoding="utf-8"
@@ -378,7 +381,7 @@ def test_precheck_runs_once_before_logfix_and_skips_in_fixloop(
         engine_factory=_DirtyEngine,
     )
     asyncio.run(
-        tc._build_single_engine(  # noqa: SLF001
+        tc.build_candidate_once(
             base_dir=base_dir,
             build_dir=tmp_path / "b",
             engine_name="xelatex",
@@ -393,3 +396,572 @@ def test_precheck_runs_once_before_logfix_and_skips_in_fixloop(
         )
     )
     assert order == ["precheck", "logfix", "fixloop:skip=True"]
+    # 脏编触发 repair，懒拍 pre_snapshot 后落盘 fix-overlay
+    assert (tmp_path / "b" / "fix-overlay" / "manifest.json").is_file()
+
+
+def test_phase3_parse_outcome_caches_math_once_and_build_artifacts_view(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """``ParseOutcome`` 一次性缓存数学/占位符表；``BuildArtifacts.files`` 为派生只读视图。"""
+    import pytest  # noqa: PLC0415
+
+    from texlate.pipeline.config import BuildArtifacts  # noqa: PLC0415
+    from texlate.pipeline.tex import artifacts as tex_arts  # noqa: PLC0415
+    from texlate.pipeline.tex import base as tex_base  # noqa: PLC0415
+    from texlate.pipeline.tex.candidate import seal_candidate  # noqa: PLC0415
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+
+    # 1. ParseOutcome single-pass collect_math_marks across parse -> en_pdf -> splice -> dual
+    calls = 0
+    orig_collect = tex_base.collect_math_marks
+
+    def _counting_collect(*a: object, **kw: object) -> object:
+        nonlocal calls
+        calls += 1
+        return orig_collect(*a, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(tex_base, "collect_math_marks", _counting_collect)
+    src = _write_src(tmp_path)
+    base_dir = tmp_path / "base"
+    main_rel, _ = prepare_base(src, base_dir)
+    parsed = tex_base.parse_base(base_dir, main_rel)
+    assert calls == 1
+    assert parsed.file_math_starts
+    eng = RecordingEngine("hjfy-pdflatex")
+    en_pdf, _ = tex_arts.compile_en_pdf(
+        base_dir,
+        tmp_path / "en",
+        tmp_path / "en.pdf",
+        main_rel,
+        eng,
+        parsed.scans,
+        seq_marks=True,
+        timeout=30.0,
+        fixloop_on=False,
+        callbacks=PipelineCallbacks(),
+        probe_fn=lambda *_a, **_k: None,
+        file_math_starts=parsed.file_math_starts,
+    )
+    tex_arts.splice_zh_tree(
+        base_dir,
+        tmp_path / "zh",
+        parsed.scans,
+        {},
+        file_math_starts=parsed.file_math_starts,
+    )
+    tex_arts.build_dual_and_seqpos(
+        tmp_path / "out",
+        en_pdf=en_pdf,
+        zh_pdf=None,
+        chunk_rows=parsed.chunk_rows,
+        scans=parsed.scans,
+        zh_dir=tmp_path / "zh",
+        callbacks=PipelineCallbacks(),
+        math_entries=parsed.math_entries,
+        ph_frag_map=parsed.ph_frag_map,
+    )
+    assert calls == 1
+
+    # 2. BuildArtifacts.files is a derived property and seal_candidate rewrites paths cleanly
+    staging = tmp_path / "builds" / ".candidate-abc"
+    staging.mkdir(parents=True)
+    zh_pdf = staging / "zh.pdf"
+    zh_pdf.write_bytes(b"%PDF-1.4")
+    dual = staging / "dual.json"
+    dual.write_text("{}", encoding="utf-8")
+    arts = BuildArtifacts(
+        rev=2, engine="xelatex", build_dir=staging, zh_pdf=zh_pdf, dual_json=dual
+    )
+    assert set(arts.files) == {"zh_pdf", "dual_json"}
+    seal_candidate(arts)
+    assert arts.build_dir.name == "rev-2-xelatex-abc"
+    assert arts.files["zh_pdf"] == arts.build_dir / "zh.pdf"
+    assert arts.files["dual_json"] == arts.build_dir / "dual.json"
+
+
+def test_sandbox_kpathsea_dirs_single_expand_var_call(monkeypatch: object) -> None:
+    """``_kpathsea_dirs`` 将 9 次串行 ``kpsewhich`` 合并为单次 ``--expand-var``（关 stderr），``_texmfdist`` 复用缓存。"""
+    import pytest  # noqa: PLC0415
+
+    from texlate.core import sandbox as sb  # noqa: PLC0415
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    sb_calls: list[tuple[list[str], object]] = []
+
+    def _fake_run(cmd: list[str], **kw: object) -> tuple[int, str, float, bool]:
+        sb_calls.append((cmd, kw.get("merge_stderr")))
+        return (
+            0,
+            "/h/texmf|/h/var|/h/cfg|/v/texmf|/e/texmf|/l/texmf|/d/texmf|/m/texmf|",
+            0.0,
+            False,
+        )
+
+    sb._kpathsea_dirs.cache_clear()  # noqa: SLF001
+    sb._texmfdist.cache_clear()  # noqa: SLF001
+    sb._KPSE_VAR_CACHE.clear()  # noqa: SLF001
+    try:
+        monkeypatch.setattr(sb, "find_tool", lambda _n: "/usr/bin/kpsewhich")
+        monkeypatch.setattr(sb, "run_process", _fake_run)
+        rw, ro = sb._kpathsea_dirs()  # noqa: SLF001
+        assert sb._texmfdist() == "/d/texmf"  # noqa: SLF001
+        assert len(sb_calls) == 1
+        assert sb_calls[0][0][1] == "--expand-var"
+        assert "${TEXMFDIST}" in sb_calls[0][0][2]
+        assert sb_calls[0][1] is False
+        assert rw == ["/h/texmf", "/h/var", "/h/cfg"]
+        assert "/d/texmf" in ro
+    finally:
+        sb._kpathsea_dirs.cache_clear()  # noqa: SLF001
+        sb._texmfdist.cache_clear()  # noqa: SLF001
+        sb._KPSE_VAR_CACHE.clear()  # noqa: SLF001
+
+
+def test_clean_probe_flags_and_replay_with_fixloop(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """P1-1: 首编 clean 保留 probe_flags；replay_overlay_dir 与 fixloop=True 并存不抹补丁。"""
+    import pytest  # noqa: PLC0415
+
+    from texlate.compile.fix.types import FixOutcome  # noqa: PLC0415
+    from texlate.pipeline.tex import base as tex_base  # noqa: PLC0415
+    from texlate.pipeline.tex import compile as tc  # noqa: PLC0415
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+
+    src = _write_src(tmp_path)
+    base_dir = tmp_path / "base"
+    main_rel, _ = prepare_base(src, base_dir)
+    parsed = tex_base.parse_base(base_dir, main_rel)
+    fake_probe = type(
+        "P",
+        (),
+        {
+            "flags": ["-shell-escape"],
+            "deps": [],
+            "missing": [],
+            "prefer_engine": "",
+            "inputs": set(),
+            "tl_packages": [],
+        },
+    )()
+    monkeypatch.setattr(tc, "_safe_probe", lambda *_a, **_k: fake_probe)
+    monkeypatch.setattr(tc, "_log_probe_diff", lambda *_a, **_k: None)
+    clean_out = asyncio.run(
+        tc.build_candidate_once(
+            base_dir=base_dir,
+            build_dir=tmp_path / "clean_flags",
+            engine_name="xelatex",
+            main_rel=main_rel,
+            scans=parsed.scans,
+            translations={},
+            chunk_rows=parsed.chunk_rows,
+            config=RunConfig(
+                work_dir=tmp_path,
+                engine="xelatex",
+                compile_en=False,
+                fixloop_on=False,
+                logfix_on=False,
+                engine_factory=RecordingEngine,
+            ),
+            callbacks=PipelineCallbacks(),
+            policy=tc.RepairPolicy(fixloop=False, logfix=False),
+            file_math_starts=parsed.file_math_starts,
+        )
+    )
+    assert clean_out.fix_overlay_dir is not None
+    mf = json.loads(
+        (clean_out.fix_overlay_dir / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert mf["engine_flags"] == ["-shell-escape"]
+
+    # replay_overlay_dir 与 fixloop=True 并存时在 apply_fix_overlay 前拍快照，不抹掉回放补丁
+    ov_src = tmp_path / "ov_src"
+    (ov_src / "files").mkdir(parents=True)
+    (ov_src / "files" / "patched.sty").write_text("\\ProvidesPackage{patched}\n")
+    (ov_src / "manifest.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "engine": "xelatex",
+                "engine_flags": [],
+                "added_files": ["patched.sty"],
+                "modified_files": [],
+                "deleted_files": [],
+                "actions": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(tc, "_safe_probe", lambda *_a, **_k: None)
+    monkeypatch.setattr(tc, "precheck_pass", lambda *_a, **_k: {"actions": []})
+
+    class _DirtyOnce(RecordingEngine):
+        def compile(self, wdir: Path, main: str, **_kw: object) -> CompRes:
+            r = super().compile(wdir, main)
+            r.ok = False
+            r.pdf = None
+            r.pdf_bytes = 0
+            r.log_text = "! boom\n"
+            r.parsed_log = parse_log_text(r.log_text, project_root=wdir)
+            return r
+
+    monkeypatch.setattr(
+        tc,
+        "run_fixloop",
+        lambda *_a, **_k: FixOutcome(verdict="unfixable:other", engine="xelatex"),
+    )
+    replay_out = asyncio.run(
+        tc.build_candidate_once(
+            base_dir=base_dir,
+            build_dir=tmp_path / "replay_fix",
+            engine_name="xelatex",
+            main_rel=main_rel,
+            scans=parsed.scans,
+            translations={},
+            chunk_rows=parsed.chunk_rows,
+            config=RunConfig(
+                work_dir=tmp_path,
+                engine="xelatex",
+                compile_en=False,
+                fixloop_on=True,
+                logfix_on=False,
+                engine_factory=_DirtyOnce,
+            ),
+            callbacks=PipelineCallbacks(),
+            policy=tc.RepairPolicy(fixloop=True, logfix=False),
+            replay_overlay_dir=ov_src,
+            run_probe=False,
+        )
+    )
+    assert replay_out.fix_overlay_dir is not None
+    assert (replay_out.fix_overlay_dir / "files" / "patched.sty").is_file()
+
+
+def test_candidate_write_pre_shield_cancels_safely(tmp_path: Path) -> None:
+    """P0-5: shield 前登记写线程，取消退出时仍延迟至线程结束后才 rmtree。"""
+    import threading  # noqa: PLC0415
+
+    from texlate.pipeline.tex import candidate as tex_cand  # noqa: PLC0415
+
+    gate = threading.Event()
+    alive_during_write: list[bool] = []
+
+    async def _run() -> None:
+        with tex_cand.candidate_dir(tmp_path) as d:
+
+            def _slow() -> None:
+                gate.wait(2.0)
+                alive_during_write.append(d.is_dir())
+
+            task = asyncio.create_task(tex_cand.candidate_write(_slow))
+            await asyncio.sleep(0.02)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert d.is_dir()
+        gate.set()
+        for _ in range(50):
+            if not d.exists():
+                break
+            await asyncio.sleep(0.02)
+        assert alive_during_write == [True]
+        assert not d.exists()
+
+    asyncio.run(_run())
+
+
+def test_dual_stack_xe_loss_cleans_xe_dir_only(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """P0-4: 败选 xe_attempt 在发布前清理 xe_dir，且不破坏 primary_dir 延迟清理。"""
+    import threading  # noqa: PLC0415
+
+    import pytest  # noqa: PLC0415
+
+    from texlate.compile.log.judge import Verdict  # noqa: PLC0415
+    from texlate.pipeline.tex import candidate as tex_cand  # noqa: PLC0415
+    from texlate.pipeline.tex import compile as tc  # noqa: PLC0415
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    src = _write_src(tmp_path)
+    base_dir = tmp_path / "base_p04"
+    main_rel, _ = prepare_base(src, base_dir)
+    work_dir = tmp_path / "work_p04"
+    seen_dirs: dict[str, Path] = {}
+    p_gate = threading.Event()
+    p_alive: list[bool] = []
+    xe_alive_at_publish: list[bool] = []
+
+    monkeypatch.setattr(
+        tc,
+        "route_project",
+        lambda *_a, **_k: type(
+            "R",
+            (),
+            {"engines": ("hjfy-pdflatex", "xelatex"), "reasons": (), "reject": None},
+        )(),
+    )
+    monkeypatch.setattr(tc, "_should_fallback_to_xelatex", lambda *_a, **_k: True)
+
+    async def _fake_build(**kw: object) -> tc.CandidateBuildOutcome:
+        eng = str(kw["engine_name"])
+        bdir = kw["build_dir"]
+        assert isinstance(bdir, Path)
+        seen_dirs[eng] = bdir
+        if eng == "hjfy-pdflatex":
+
+            def _hold_primary() -> None:
+                p_gate.wait(2.0)
+                p_alive.append(bdir.is_dir())
+
+            task = asyncio.create_task(tex_cand.candidate_write(_hold_primary))
+            await asyncio.sleep(0.02)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            pdf = bdir / "zh.pdf"
+            pdf.write_bytes(b"%PDF-1.4\n")
+            return tc.CandidateBuildOutcome(
+                engine=eng,
+                build_dir=bdir,
+                zh_dir=bdir / "zh",
+                res=None,
+                verdict=Verdict(status="clean"),
+                zh_pdf=pdf,
+            )
+        return tc.CandidateBuildOutcome(
+            engine=eng,
+            build_dir=bdir,
+            zh_dir=bdir / "zh",
+            res=None,
+            verdict=Verdict(status="fail"),
+        )
+
+    async def _fake_publish(**_kw: object) -> None:
+        xe_alive_at_publish.append(seen_dirs["xelatex"].exists())
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(tc, "build_candidate_once", _fake_build)
+    monkeypatch.setattr(tc, "package_and_publish", _fake_publish)
+
+    async def _run() -> None:
+        with contextlib.suppress(asyncio.CancelledError):
+            await tc.build_revision(
+                base_dir=base_dir,
+                work_dir=work_dir,
+                rev=1,
+                main_rel=main_rel,
+                scans={},
+                translations={},
+                chunk_rows=[],
+                config=RunConfig(work_dir=work_dir, engine="auto", compile_en=False),
+            )
+        assert xe_alive_at_publish == [False]
+        pdir = seen_dirs["hjfy-pdflatex"]
+        assert pdir.is_dir()
+        p_gate.set()
+        for _ in range(50):
+            if not pdir.exists():
+                break
+            await asyncio.sleep(0.02)
+        assert p_alive == [True]
+        assert not pdir.exists()
+
+    asyncio.run(_run())
+
+
+def test_empty_file_math_starts_and_tlxs_admission(tmp_path: Path) -> None:
+    """P2-2/P0-2: 空 file_math_starts 仍重算偏移；_build_tlxs_sent_groups 与 core.py 准入一致。"""
+    from texlate.latex.api import parse_tex  # noqa: PLC0415
+    from texlate.latex.reconstruct import reconstruct  # noqa: PLC0415
+    from texlate.pipeline.config import chunk_db_id  # noqa: PLC0415
+    from texlate.pipeline.tex import artifacts as tex_arts  # noqa: PLC0415
+
+    base_dir = tmp_path / "base_empty"
+    base_dir.mkdir()
+    doc0 = (
+        "\\documentclass{article}\n\\begin{document}\n"
+        "First paragraph long enough here.\n\\end{document}\n"
+    )
+    doc1 = "Second paragraph long enough here.\n"
+    (base_dir / "main.tex").write_text(doc0, encoding="utf-8")
+    (base_dir / "sec.tex").write_text(doc1, encoding="utf-8")
+    s0 = parse_tex(doc0)
+    s1 = parse_tex(doc1)
+    scans = {"main.tex": s0, "sec.tex": s1}
+    expected_starts, _ = tex_arts.build_math_cache(scans)
+    expected_sec_seq0, expected_sec_mid = expected_starts["sec.tex"]
+    assert expected_sec_seq0 > 0
+    sec_chunk = s1.chunks[0]
+    sec_cid = chunk_db_id("sec.tex", sec_chunk.span.start, sec_chunk.span.end)
+    sec_zh = "第二段足够长的译文内容。"
+    expected_zh_tex = reconstruct(
+        s1,
+        {sec_chunk.id: sec_zh},
+        mark_seq0=expected_sec_seq0,
+        mark_moving=False,
+        math_id_start=expected_sec_mid,
+    )
+    expected_en_tex = reconstruct(
+        s1,
+        None,
+        mark_seq0=expected_sec_seq0,
+        mark_moving=False,
+        math_id_start=expected_sec_mid,
+        en_atomic_tlxs=True,
+    )
+
+    zh_dir = tmp_path / "zh_empty_starts"
+    n_files, _, _ = tex_arts.splice_zh_tree(
+        base_dir,
+        zh_dir,
+        scans,
+        {sec_cid: sec_zh},
+        seq_marks=True,
+        file_math_starts={},
+    )
+    assert n_files == 1
+    assert (zh_dir / "sec.tex").read_text(encoding="utf-8") == expected_zh_tex
+
+    en_work = tmp_path / "en_empty_starts"
+    tex_arts.compile_en_pdf(
+        base_dir,
+        en_work,
+        tmp_path / "en_empty.pdf",
+        "main.tex",
+        RecordingEngine("hjfy-pdflatex"),
+        scans,
+        seq_marks=True,
+        timeout=30.0,
+        fixloop_on=False,
+        callbacks=PipelineCallbacks(),
+        probe_fn=lambda *_a, **_k: None,
+        file_math_starts={},
+    )
+    assert (en_work / "sec.tex").read_text(encoding="utf-8") == expected_en_tex
+
+    # P0-2: 同源准入（无 sent_groups 文件剔除、非散文上下文剔除、多句缺 sent_groups 剔除）
+    rows = [
+        {
+            "chunk_id": "a.tex:0:10",
+            "src_file": "a.tex",
+            "seq": 0,
+            "kind": "para",
+            "status": "ok",
+            "src_text": "One sentence.",
+            "translation": "一句。",
+            "sent_groups": [[0, 13, 0, 3]],
+        },
+        {
+            "chunk_id": "a.tex:11:40",
+            "src_file": "a.tex",
+            "seq": 1,
+            "kind": "para",
+            "status": "ok",
+            "src_text": "First sentence. Second sentence.",
+            "translation": "第一句。第二句。",
+        },
+        {
+            "chunk_id": "a.tex:41:55",
+            "src_file": "a.tex",
+            "seq": 2,
+            "kind": "table_text",
+            "status": "ok",
+            "src_text": "Cell text.",
+            "translation": "单元格。",
+            "sent_groups": [[0, 10, 0, 4]],
+        },
+        {
+            "chunk_id": "b.tex:0:10",
+            "src_file": "b.tex",
+            "seq": 3,
+            "kind": "para",
+            "status": "ok",
+            "src_text": "Other file single.",
+            "translation": "另一文件。",
+        },
+    ]
+    sg_out = tex_arts._build_tlxs_sent_groups(rows, {})  # noqa: SLF001
+    assert list(sg_out.keys()) == [0]
+    assert "\\TlxSB{1001}" in (en_work / "sec.tex").read_text(encoding="utf-8")
+
+
+def test_build_candidate_once_replays_overlay_without_compiling_en(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """``build_candidate_once`` 在重译路径下回放 ``fix-overlay`` 且不重编 ``en.pdf``。"""
+    import pytest  # noqa: PLC0415
+
+    from texlate.pipeline.tex import compile as tc  # noqa: PLC0415
+    from texlate.pipeline.tex.base import parse_base  # noqa: PLC0415
+
+    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    src = _write_src(tmp_path)
+    base_dir = tmp_path / "base"
+    main_rel, _ = prepare_base(src, base_dir)
+    parsed = parse_base(base_dir, main_rel)
+    prior = tmp_path / "prior"
+    prior.mkdir()
+    prior_en = prior / "en.pdf"
+    prior_en.write_bytes(b"%PDF-1.4\n% en")
+    ov_src = prior / "fix-overlay"
+    (ov_src / "files").mkdir(parents=True)
+    (ov_src / "files" / "extra.sty").write_text("\\ProvidesPackage{extra}\n")
+    (ov_src / "manifest.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "engine": "xelatex",
+                "engine_flags": ["-shell-escape"],
+                "added_files": ["extra.sty"],
+                "modified_files": [],
+                "deleted_files": [],
+                "actions": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    seen_flags: list[object] = []
+
+    class _FlagEngine(RecordingEngine):
+        def compile(self, wdir: Path, main: str, **kw: object) -> CompRes:
+            seen_flags.append(kw.get("flags"))
+            return super().compile(wdir, main)
+
+    def _forbid_en(*_a: object, **_k: object) -> None:
+        msg = "must reuse prior en.pdf without compiling"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(tc, "compile_en_pdf", _forbid_en)
+    out = asyncio.run(
+        tc.build_candidate_once(
+            base_dir=base_dir,
+            build_dir=tmp_path / "b",
+            engine_name="xelatex",
+            main_rel=main_rel,
+            scans=parsed.scans,
+            translations={},
+            chunk_rows=parsed.chunk_rows,
+            config=RunConfig(
+                work_dir=tmp_path,
+                engine="xelatex",
+                fixloop_on=False,
+                logfix_on=False,
+                engine_factory=_FlagEngine,
+            ),
+            callbacks=PipelineCallbacks(),
+            policy=tc.RepairPolicy(fixloop=False, logfix=False),
+            file_math_starts=parsed.file_math_starts,
+            existing_en_pdf=prior_en,
+            compile_en=False,
+            replay_overlay_dir=ov_src,
+            run_probe=False,
+        )
+    )
+    assert out.en_pdf == tmp_path / "b" / "en.pdf"
+    assert out.fix_overlay_dir == tmp_path / "b" / "fix-overlay"
+    assert (tmp_path / "b" / "zh" / "extra.sty").is_file()
+    assert seen_flags == [["-shell-escape"]]
+    assert out.overlay_replay["applied_files"] == ["extra.sty"]

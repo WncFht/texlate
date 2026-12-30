@@ -459,15 +459,13 @@ describe("PdfSidebar 统一左浮层抽屉可访问性与关闭", () => {
         expect(aside).not.toBeNull();
         expect(aside?.getAttribute("aria-label")).toBe(tabs[0]!.textContent);
 
-        // Escape 收起并把焦点还给触发钮
+        // PdfSidebar 不再自建 Escape 监听（统一交由 overlayHost.escStack 托管，避免双监听）
         document.dispatchEvent(
             new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
         );
-        expect(host.querySelector("aside.pane-side")).toBeNull();
-        expect(document.activeElement).toBe(trigger);
+        expect(host.querySelector("aside.pane-side")).not.toBeNull();
 
         // 外部点击收起
-        setOpen(true);
         expect(host.querySelector("aside.pane-side")).not.toBeNull();
         document.body.dispatchEvent(
             new PointerEvent("pointerdown", { bubbles: true }),
@@ -481,43 +479,25 @@ describe("PdfSidebar 统一左浮层抽屉可访问性与关闭", () => {
         );
         expect(host.querySelector("aside.pane-side")).not.toBeNull();
 
-        // 有顶层浮层或已先注册的 EscStack 消费 Escape 时，不得抢先关闭背后抽屉
-        const overlay = document.createElement("div");
-        overlay.className = "reader-pop cite-card";
-        document.body.appendChild(overlay);
-        overlay.dispatchEvent(
+        // dismissBlocked 返回 true 时外部点击不得关闭背后抽屉（替代 OVERLAY_SEL 13 选择器探测）
+        dispose();
+        const blockedDispose = render(
+            () =>
+                PdfSidebar({
+                    open: open(),
+                    session: () => null,
+                    triggerEl: () => trigger,
+                    dismissBlocked: () => true,
+                    onClose: () => setOpen(false),
+                }),
+            host,
+        );
+        setOpen(true);
+        document.body.dispatchEvent(
             new PointerEvent("pointerdown", { bubbles: true }),
         );
-        document.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-        );
         expect(host.querySelector("aside.pane-side")).not.toBeNull();
-        overlay.remove();
-
-        // 先挂载的冒泡 EscStack 拦截 Escape 时同样保持抽屉开启
-        const escHandler = (e: KeyboardEvent) => {
-            if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-            }
-        };
-        document.addEventListener("keydown", escHandler);
-        try {
-            setOpen(false);
-            setOpen(true);
-            document.dispatchEvent(
-                new KeyboardEvent("keydown", {
-                    key: "Escape",
-                    bubbles: true,
-                    cancelable: true,
-                }),
-            );
-            expect(host.querySelector("aside.pane-side")).not.toBeNull();
-        } finally {
-            document.removeEventListener("keydown", escHandler);
-        }
-
-        dispose();
+        blockedDispose();
     });
 
     it("侧栏宽度夹紧、拖拽缩放、键盘调整、双击复位与 localStorage 持久化", () => {

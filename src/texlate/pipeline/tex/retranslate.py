@@ -8,7 +8,6 @@ import logging
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.core.fs import copytree_asset_links
 from texlate.core.sent_split import normalize_sent_groups
 from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.gateway.client import usage_stage
@@ -18,26 +17,16 @@ from texlate.pipeline.chunks import chunk_to_in
 from texlate.pipeline.config import (
     BuildArtifacts,
     PipelineCallbacks,
+    RepairPolicy,
     RunConfig,
     resolve_prompt_prefix,
     tgt_lang_name,
     zh_slot,
 )
-from texlate.pipeline.tex.artifacts import compile_en_pdf, package_and_publish
-from texlate.pipeline.tex.base import _safe_probe, parse_base
-from texlate.pipeline.tex.candidate import candidate_dir, candidate_write
-from texlate.pipeline.tex.compile import (
-    _accepted_pdf,
-    _compile_and_judge,
-    _make_engine,
-    _prepare_candidate,
-    _sent_groups_by_cid,
-    _seq_marks_enabled,
-    need_native_en_pdf,
-)
-from texlate.pipeline.tex.logfix import merge_flags
-from texlate.pipeline.tex.overlay import apply_fix_overlay
-from texlate.pipeline.tex.pdf_refs import copy_build_pdf
+from texlate.pipeline.tex.artifacts import package_and_publish
+from texlate.pipeline.tex.base import parse_base
+from texlate.pipeline.tex.candidate import candidate_dir
+from texlate.pipeline.tex.compile import build_candidate_once
 from texlate.pipeline.tex.revision import (
     RevisionMismatchError,
     load_revision,
@@ -83,7 +72,7 @@ class RetranslateResult:
     overlay_replay: dict[str, Any] = field(default_factory=dict)
 
 
-async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- 单块校验/重译/回放/重编/发布原子流程
+async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- 单块校验/重译/构建原语/发布原子流程
     *,
     work_dir: Path,
     base_dir: Path,
@@ -103,7 +92,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
     feedback: str = DEFAULT_RETRANSLATE_FEEDBACK,
     callbacks: PipelineCallbacks | None = None,
 ) -> RetranslateResult:
-    """重译单个文本块，构建 ``builds/rev-<N+1>-<eng>-<id>/``，回放修复补丁并原子发布。"""
+    """重译单个文本块，共用 ``build_candidate_once`` 回放修复补丁、复用 ``en.pdf`` 并原子发布。"""
     cb = callbacks or PipelineCallbacks()
     hit = next(
         ((i, r) for i, r in enumerate(chunk_rows) if int(r["seq"]) == target_seq),
@@ -124,6 +113,9 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
             result, error_code="not_found", message=f"seq={target_seq} 无对应 chunk"
         )
 
+    parsed_math_starts: Mapping[str, tuple[int, int]] | None = None
+    parsed_math_entries: Sequence[tuple[int, int, str, int, str]] | None = None
+    parsed_ph_frags: Mapping[str, Mapping[str, str]] | None = None
     if scans is None:
         parsed = await asyncio.to_thread(
             parse_base,
@@ -134,6 +126,9 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
             callbacks=cb,
         )
         scans = parsed.scans
+        parsed_math_starts = parsed.file_math_starts
+        parsed_math_entries = parsed.math_entries
+        parsed_ph_frags = parsed.ph_frag_map
 
     # 服务端重译以已发布的快照为准，直接调用方可提供未经发布的完整块集。
     frozen = None
@@ -222,8 +217,6 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
     result.chunk_result = chunk_res
     result.translation = chunk_res.translation
     with candidate_dir(work_dir) as build_dir:
-        zh_dir = build_dir / "zh"
-
         updated_trans = {
             r["chunk_id"]: zh_slot(r) for r in previous if r["status"] == "ok"
         }
@@ -238,91 +231,31 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
             else None,
         )
         updated_rows[target_idx].pop("sent_groups", None)
-        sg_by_cid = _sent_groups_by_cid(updated_rows)
-        seq_marks_on = _seq_marks_enabled(config)
 
-        eng = _make_engine(config, engine_name)
-        _, rejected = await _prepare_candidate(
-            base_dir,
-            zh_dir,
-            main_rel,
-            engine_name,
-            scans=scans,
-            translations=updated_trans,
-            sent_groups=sg_by_cid,
-            seq_marks=seq_marks_on,
-            expect_cjk=bool(updated_trans),
-            callbacks=cb,
+        has_overlay = (
+            prior_build_dir is not None and (prior_build_dir / "fix-overlay").is_dir()
         )
-        if rejected is not None:
-            return replace(
-                result,
-                error_code="inject_reject",
-                message=f"重译注入被拒（{rejected}）——保留旧版 rev={published_rev}",
-            )
-
-        # 回放上一已发布版本的 fix-overlay/。
-        overlay_replay: dict[str, Any] = {
-            "applied_files": [],
-            "applied_hunks": 0,
-            "engine_flags": [],
-        }
-        overlay_dir = None
-        if prior_build_dir is not None and (prior_build_dir / "fix-overlay").is_dir():
-            overlay_replay = await candidate_write(
-                apply_fix_overlay,
-                prior_build_dir / "fix-overlay",
-                zh_dir,
-                spliced_rels=set(scans),
-            )
-            overlay_dir = build_dir / "fix-overlay"
-            copytree_asset_links(
-                prior_build_dir / "fix-overlay",
-                overlay_dir,
-                dirs_exist_ok=True,
-            )
-            cb.log(
-                f"retranslate: replayed fix-overlay files={len(overlay_replay['applied_files'])} "
-                f"hunks={overlay_replay['applied_hunks']}"
-            )
-
-        # 含原生句级锚时按更新后的 sent_groups 重编 en.pdf 保持双侧对称；否则沿用旧 en.pdf
-        en_pdf: Path | None = None
-        if need_native_en_pdf(
-            sg_by_cid, seq_marks=seq_marks_on, engine_name=engine_name
-        ):
-            en_pdf, _ = await candidate_write(
-                compile_en_pdf,
-                base_dir,
-                build_dir / "en",
-                build_dir / "en.pdf",
-                main_rel,
-                eng,
-                scans,
-                seq_marks=True,
-                timeout=config.compile_timeout,
-                fixloop_on=False,
-                callbacks=cb,
-                probe_fn=_safe_probe,
-                deps_index=config.deps_index,
-                translations=updated_trans,
-                sent_groups=sg_by_cid,
-            )
-        elif prior_build_dir is not None and (prior_build_dir / "en.pdf").is_file():
-            en_pdf = build_dir / "en.pdf"
-            copy_build_pdf(prior_build_dir / "en.pdf", en_pdf)
-
-        result.overlay_replay = overlay_replay
         try:
-            comp_res, verdict = await candidate_write(
-                _compile_and_judge,
-                eng,
-                zh_dir,
-                main_rel,
-                flags=merge_flags((), overlay_replay.get("engine_flags")),
-                expect_cjk=bool(updated_trans),
+            attempt = await build_candidate_once(
+                base_dir=base_dir,
+                build_dir=build_dir,
+                engine_name=engine_name,
+                main_rel=main_rel,
+                scans=scans,
+                translations=updated_trans,
+                chunk_rows=updated_rows,
                 config=config,
                 callbacks=cb,
+                policy=RepairPolicy(fixloop=False, logfix=False),
+                file_math_starts=parsed_math_starts,
+                existing_en_pdf=(
+                    prior_build_dir / "en.pdf" if prior_build_dir is not None else None
+                ),
+                compile_en=False,
+                replay_overlay_dir=(
+                    prior_build_dir / "fix-overlay" if has_overlay else None
+                ),
+                run_probe=not has_overlay,
             )
         except Exception as e:  # noqa: BLE001 -- 重编译失败不改动旧版 published_rev
             log.warning("retranslate recompile crashed: %s", e)
@@ -332,13 +265,24 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
                 message=f"重编译异常（{e}）——旧版 rev={published_rev} 完好保留",
             )
 
-        result.verdict = verdict
-        zh_pdf = _accepted_pdf(build_dir, comp_res, verdict)
-        if verdict.status == "fail" or (prior_had_zh_pdf and zh_pdf is None):
+        if attempt.inject_rejected is not None:
+            return replace(
+                result,
+                error_code="inject_reject",
+                message=f"重译注入被拒（{attempt.inject_rejected}）——保留旧版 rev={published_rev}",
+            )
+
+        result.overlay_replay = attempt.overlay_replay
+        result.verdict = attempt.verdict
+        if attempt.verdict is None or (
+            attempt.verdict.status == "fail"
+            or (prior_had_zh_pdf and attempt.zh_pdf is None)
+        ):
+            status = attempt.verdict.status if attempt.verdict else "fail"
             return replace(
                 result,
                 error_code="compile",
-                message=f"重译编译验收失败（{verdict.status}）——旧版 rev={published_rev} 完好保留",
+                message=f"重译编译验收失败（{status}）——旧版 rev={published_rev} 完好保留",
             )
 
         artifacts = await package_and_publish(
@@ -350,14 +294,16 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
             rev=next_rev,
             engine=engine_name,
             build_dir=build_dir,
-            zh_dir=zh_dir,
-            en_pdf=en_pdf,
-            zh_pdf=zh_pdf,
+            zh_dir=attempt.zh_dir,
+            en_pdf=attempt.en_pdf,
+            zh_pdf=attempt.zh_pdf,
             chunk_rows=updated_rows,
             scans=scans,
             callbacks=cb,
-            comp_res=comp_res,
-            fix_overlay_dir=overlay_dir,
+            comp_res=attempt.res,
+            fix_overlay_dir=attempt.fix_overlay_dir,
+            math_entries=parsed_math_entries,
+            ph_frag_map=parsed_ph_frags,
         )
 
         return replace(

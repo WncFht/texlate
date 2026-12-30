@@ -100,6 +100,8 @@ from texlate.server.schemas.reader import (
     DualDocMeta,
     DualDocuments,
     DualJson,
+    GeomapMath,
+    GeomapSent,
     Pos,
     ReaderDoc,
     ReaderDocuments,
@@ -110,6 +112,8 @@ from texlate.server.schemas.reader import (
     ReadingPositions,
     ReadingState,
     RegionCoord,
+    SentMapV2,
+    SentRect,
     SeqPosEntry,
 )
 from texlate.server.schemas.refs import (
@@ -168,7 +172,10 @@ _REF_TEMPLATE = "#/components/schemas/{model}"
 _EXTRA_OPENAPI_MODELS: tuple[type[BaseModel], ...] = (
     ApiErrorBody,
     DualJson,
+    GeomapMath,
+    GeomapSent,
     LocalHealthResponse,
+    SentMapV2,
     ServerHealthResponse,
 )
 
@@ -324,6 +331,8 @@ __all__ = [
     "FixloopEventFrame",
     "FixloopRound",
     "FrontMatterOptions",
+    "GeomapMath",
+    "GeomapSent",
     "HealthResponse",
     "KeptRef",
     "KeptRefPutRequest",
@@ -358,6 +367,8 @@ __all__ = [
     "RetranslateChunkResponse",
     "RetryRequest",
     "RetryableStatus",
+    "SentMapV2",
+    "SentRect",
     "SeqPosEntry",
     "ServerHealthResponse",
     "SettingsModel",

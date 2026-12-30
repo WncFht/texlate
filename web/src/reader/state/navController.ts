@@ -1,6 +1,6 @@
-// state/navController —— 导航与同步控制器（Strict DAG 第 2 层，仅依赖 readerStore）。
+// state/navController —— 导航与同步控制器（Strict DAG 第 3 层：readerStore → overlayHost → navController）。
 // 收拢原 host/navPosition + host/syncZoom + host/modeSwitch：
-// 单一统一配对 NavStack + 跨 PDF 目标坐标/引用安全映射。
+// 单一统一配对 NavStack + 跨 PDF 目标坐标/引用安全映射 + 判别联合 AnyHandle 穷尽分发。
 
 import {
     batch,
@@ -34,13 +34,14 @@ import {
     type AnyHandle,
     type ReaderStore,
 } from "./readerStore";
+import type { OverlayHost } from "./overlayHost";
 
 const JUMPBACK_PX = 500;
 const SAVE_DEBOUNCE_MS = 1000;
 export const SPLIT_PCT_MIN = 0.25;
 export const SPLIT_PCT_MAX = 0.75;
 
-export function createNavController(store: ReaderStore) {
+export function createNavController(store: ReaderStore, overlay: OverlayHost) {
     const [pageNums, setPageNums] = createSignal<Record<DocId, number>>({
         original: 1,
         translated: 1,
@@ -131,12 +132,8 @@ export function createNavController(store: ReaderStore) {
         const positions: Partial<Record<DocId, Pos>> = {};
         for (const side of ["original", "translated"] as const) {
             const h = store.handles()[side];
-            if (!h || !store.paneVisible(side)) continue;
-            try {
-                positions[side] = capturePos(h);
-            } catch {
-                /* 拆解期跳过 */
-            }
+            if (!h || !h.el || !store.paneVisible(side)) continue;
+            positions[side] = capturePos(h);
         }
         if (Object.keys(positions).length === 0) return;
         const docVer = store.info()?.documents.translated?.version;
@@ -191,18 +188,14 @@ export function createNavController(store: ReaderStore) {
                 const me = store.handles()[side];
                 const otherSide = other(side);
                 const src = store.handles()[otherSide];
-                if (!me || !src) continue;
-                try {
-                    const expected = scrollTopFor(
-                        me,
-                        store.mapper()(capturePos(src), otherSide),
-                    );
-                    next[side] =
-                        expected !== null &&
-                        Math.abs(me.el.scrollTop - expected) > JUMPBACK_PX;
-                } catch {
-                    /* 窗格拆解期跳过 */
-                }
+                if (!me?.el || !src?.el) continue;
+                const expected = scrollTopFor(
+                    me,
+                    store.mapper()(capturePos(src), otherSide),
+                );
+                next[side] =
+                    expected !== null &&
+                    Math.abs(me.el.scrollTop - expected) > JUMPBACK_PX;
             }
         }
         setDrift((prev) =>
@@ -217,7 +210,7 @@ export function createNavController(store: ReaderStore) {
         const me = store.handles()[side];
         const otherSide = other(side);
         const src = store.handles()[otherSide];
-        if (!me || !src) return;
+        if (!me?.el || !src?.el) return;
         jumpTo(me, store.mapper()(capturePos(src), otherSide));
         setDrift((d) => ({ ...d, [side]: false }));
         persistPosition();
@@ -233,14 +226,10 @@ export function createNavController(store: ReaderStore) {
             scrolledSides.clear();
             for (const s of sides) {
                 const h = store.handles()[s];
-                if (!h) continue;
-                try {
-                    const p = capturePos(h).page;
-                    if (p !== pageNums()[s]) {
-                        setPageNums((prev) => ({ ...prev, [s]: p }));
-                    }
-                } catch {
-                    /* ignore */
+                if (!h?.el) continue;
+                const p = capturePos(h).page;
+                if (p !== pageNums()[s]) {
+                    setPageNums((prev) => ({ ...prev, [s]: p }));
                 }
             }
             if (navHolds === 0) updateDrift();
@@ -256,7 +245,7 @@ export function createNavController(store: ReaderStore) {
         epoch: number,
     ): Promise<{ pre: Pos; post: Pos; mappedPos: Pos } | null> => {
         const sh = store.handles()[srcSide];
-        if (!sh || !("resolveDestPos" in sh) || !sh.resolveDestPos) {
+        if (!sh || sh.kind !== "pdf") {
             return null;
         }
         let srcPos: Pos | null;
@@ -326,15 +315,7 @@ export function createNavController(store: ReaderStore) {
             try {
                 // 显式 PDF 目标数组（含间接引用或源坐标系坐标）绝不直接传给对侧 PDF，须先在源 PDF 解析后走 mapper
                 if (!isExplicitArray) {
-                    if ("mirrorDest" in dh && dh.mirrorDest) {
-                        r = await dh.mirrorDest(dest);
-                    } else if (
-                        "gotoAnchor" in dh &&
-                        dh.gotoAnchor &&
-                        typeof dest === "string"
-                    ) {
-                        r = dh.gotoAnchor(dest);
-                    }
+                    r = await dh.mirrorDest(dest);
                 }
                 if (!r && (isExplicitArray || typeof dest === "string")) {
                     const mapped = await resolveMappedJump(
@@ -357,10 +338,9 @@ export function createNavController(store: ReaderStore) {
                 clearMirrorTimer(dstSide);
                 pendingMirror.delete(dstSide);
                 commitNavResult(dstSide, r.pre, r.post, source, hasBase);
-                if (mappedPos && "flashAtPos" in dh) {
-                    dh.flashAtPos?.(mappedPos);
-                } else if ("flashDest" in dh) {
-                    dh.flashDest?.(dest);
+                if (dh.kind === "pdf") {
+                    if (mappedPos) dh.flashAtPos(mappedPos);
+                    else dh.flashDest(dest);
                 }
                 bumpMute(250);
                 return;
@@ -457,13 +437,9 @@ export function createNavController(store: ReaderStore) {
             const sidePos = entry[side];
             if (!sidePos || !store.paneVisible(side)) continue;
             const h = store.handles()[side];
-            if (!h) continue;
-            try {
-                h.jump(sidePos[field]);
-                jumpedVisible = true;
-            } catch {
-                /* 窗格拆解期跳过 */
-            }
+            if (!h?.el) continue;
+            h.jump(sidePos[field]);
+            jumpedVisible = true;
         }
         // 单栏切换后当前可见窗格可能缺少记录时，将隐藏侧坐标经 mapper 映射到可见窗格
         if (!jumpedVisible) {
@@ -472,13 +448,9 @@ export function createNavController(store: ReaderStore) {
                 const th = store.handles()[dstSide];
                 const srcSide = other(dstSide);
                 const srcPos = entry[srcSide]?.[field];
-                if (!th || !srcPos) continue;
-                try {
-                    th.jump(store.mapper()(srcPos, srcSide));
-                    break;
-                } catch {
-                    /* 窗格拆解期跳过 */
-                }
+                if (!th?.el || !srcPos) continue;
+                th.jump(store.mapper()(srcPos, srcSide));
+                break;
             }
         }
         persistPosition();
@@ -570,16 +542,12 @@ export function createNavController(store: ReaderStore) {
                 const peerSide = other(srcSide);
                 const src = store.handles()[srcSide];
                 const peer = store.handles()[peerSide];
-                if (src && peer && store.paneVisible(peerSide)) {
-                    try {
-                        const mapped = store.mapper()(capturePos(src), srcSide);
-                        if ("syncLayout" in peer && peer.syncLayout) {
-                            peer.syncLayout(mapped, z);
-                        } else {
-                            peer.jump(mapped);
-                        }
-                    } catch {
-                        /* 窗格拆解期跳过 */
+                if (src?.el && peer?.el && store.paneVisible(peerSide)) {
+                    const mapped = store.mapper()(capturePos(src), srcSide);
+                    if (peer.kind === "pdf") {
+                        peer.syncLayout(mapped, z);
+                    } else {
+                        peer.jump(mapped);
                     }
                 }
             }
@@ -604,16 +572,12 @@ export function createNavController(store: ReaderStore) {
         for (const side of ["original", "translated"] as const) {
             if (!store.paneVisible(side)) continue;
             const h = store.handles()[side];
-            if (!h) continue;
+            if (!h?.el) continue;
             const pos = deepSeqTarget(side, seq);
             if (!pos) continue;
-            try {
-                h.jump(pos);
-                if ("flashAtPos" in h) h.flashAtPos?.(pos);
-                jumpedAny = true;
-            } catch {
-                /* 窗格拆解期跳过 */
-            }
+            h.jump(pos);
+            if (h.kind === "pdf") h.flashAtPos(pos);
+            jumpedAny = true;
         }
         if (!jumpedAny && page != null && page >= 1) {
             gotoPageInternal(page, true);
@@ -631,9 +595,7 @@ export function createNavController(store: ReaderStore) {
         for (const side of ["original", "translated"] as const) {
             if (!store.paneVisible(side)) continue;
             const h = store.handles()[side];
-            if (h && "syncLayout" in h && h.syncLayout) {
-                h.syncLayout();
-            }
+            if (h?.kind === "pdf") h.syncLayout();
         }
     };
 
@@ -679,29 +641,16 @@ export function createNavController(store: ReaderStore) {
         bar.addEventListener("lostpointercapture", up);
     };
 
-    // ---------- 模式切换保位置 ----------
-    const closeHiddenOverlays = (next: Mode) => {
-        for (const s of ["original", "translated"] as const) {
-            if (next === "split" || next === s) continue;
-            const h = store.handles()[s];
-            if (!h || !("escOpen" in h) || !("escClose" in h)) continue;
-            try {
-                if (h.escOpen?.("cite")) h.escClose?.("cite");
-            } catch {
-                /* 拆解期跳过 */
-            }
-        }
-    };
-
+    // ---------- 模式切换保位置（单向调用 overlayHost，无循环依赖） ----------
     const planModeChange = (next: Mode, opts?: { skipAutoJump?: boolean }) => {
         if (next === store.mode()) return;
-        closeHiddenOverlays(next);
+        overlay.closeHiddenOverlays(next);
         const curMode = store.mode();
         if (curMode === "original" || curMode === "translated") {
             store.setActive(curMode);
         }
         if (next === "guide") {
-            if (!store.task()?.arxiv_id) return;
+            if (!(store.task()?.arxiv_id ?? store.summary()?.arxiv_id)) return;
             saveNow();
             clearSaveTimer();
             store.setMode(next);
@@ -724,13 +673,7 @@ export function createNavController(store: ReaderStore) {
                     store.handles().original ??
                     store.handles().translated;
                 srcSide = src?.side;
-                if (src) {
-                    try {
-                        pos = capturePos(src);
-                    } catch {
-                        pos = null;
-                    }
-                }
+                if (src?.el) pos = capturePos(src);
             }
         }
         onNavBegin();
@@ -745,17 +688,13 @@ export function createNavController(store: ReaderStore) {
             if (dst && store.paneVisible(targetSide)) {
                 const pending = store.takePendingPos(targetSide);
                 if (pending) {
-                    if ("syncLayout" in dst && dst.syncLayout) {
+                    if (dst.kind === "pdf") {
                         if (!dst.syncLayout(pending)) {
                             store.setPendingPos(targetSide, pending);
                         }
-                    } else {
-                        try {
-                            dst.jump(pending);
-                            engine?.holdAfterJump();
-                        } catch {
-                            /* 窗格已卸载，跳过迟到跳转 */
-                        }
+                    } else if (dst.el) {
+                        dst.jump(pending);
+                        engine?.holdAfterJump();
                     }
                 }
             }
@@ -801,14 +740,10 @@ export function createNavController(store: ReaderStore) {
                 for (const side of ["original", "translated"] as const) {
                     if (!store.paneVisible(side)) continue;
                     const ph = store.handles()[side];
-                    if (!ph) continue;
+                    if (!ph?.el) continue;
                     const pos = deepSeqTarget(side, nextSeq);
                     if (!pos) continue;
-                    try {
-                        ph.jump(pos);
-                    } catch {
-                        /* 窗格拆解期忽略 */
-                    }
+                    ph.jump(pos);
                 }
             },
             { defer: true },

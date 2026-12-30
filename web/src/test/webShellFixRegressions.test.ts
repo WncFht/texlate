@@ -340,8 +340,8 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
         resolveStale([snap("keep1", "done"), snap("del1", "done")]);
         await inflight;
 
-        expect(taskStore.task("del1")).toBeUndefined();
-        expect(taskStore.task("keep1")).toBeDefined();
+        expect(taskStore.summary("del1")).toBeUndefined();
+        expect(taskStore.summary("keep1")).toBeDefined();
     });
 
     it("乱序旧 refresh #1 在新 refresh #2 清空 removedIds 后落定，仍不会复活已删任务", async () => {
@@ -367,14 +367,14 @@ describe("P1: taskStore 防复活 / 短退避 / 静音 toast", () => {
         // refresh #2 先返回并修剪 removedIds
         resolveFast2([snap("keep2", "done")]);
         await refresh2;
-        expect(taskStore.task("del2")).toBeUndefined();
+        expect(taskStore.summary("del2")).toBeUndefined();
 
         // 迟到的 refresh #1 仍携带 del2，但序号过期，须被整体丢弃
         resolveSlow1([snap("keep2", "done"), snap("del2", "done")]);
         await refresh1;
 
-        expect(taskStore.task("del2")).toBeUndefined();
-        expect(taskStore.task("keep2")).toBeDefined();
+        expect(taskStore.summary("del2")).toBeUndefined();
+        expect(taskStore.summary("keep2")).toBeDefined();
     });
 
     it("ensureFresh 失败后只退避 3s 而非锁死 30s", async () => {

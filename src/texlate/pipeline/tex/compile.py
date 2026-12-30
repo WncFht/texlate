@@ -1,4 +1,4 @@
-"""L2 TeX 管线单引擎构建、跨引擎回退与修订发布阶段（``pipeline/tex/compile.py``）。"""
+"""L2 TeX 管线单引擎构建原语、跨引擎回退与修订发布阶段（``pipeline/tex/compile.py``）。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile.align.assemble import pdf_has_native_tlxs
 from texlate.compile.engine import (
     CompRes,
     Engine,
@@ -23,6 +22,7 @@ from texlate.core.config import (
     ENV_NO_SEQ_MARKS,
     env_flag,
 )
+from texlate.core.fs import atomic_json, copytree_asset_links
 from texlate.pipeline.config import (
     PipelineCallbacks,
     RepairPolicy,
@@ -47,6 +47,7 @@ from texlate.pipeline.tex.logfix import (
     merge_flags,
 )
 from texlate.pipeline.tex.overlay import (
+    apply_fix_overlay,
     capture_fix_overlay,
     snapshot_sources,
 )
@@ -76,13 +77,13 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 __all__ = [
-    "_EngineBuildOutcome",
-    "_build_single_engine",
-    "_make_engine",
-    "_seq_marks_enabled",
-    "_should_fallback_to_xelatex",
+    "CandidateBuildOutcome",
+    "build_candidate_once",
     "build_revision",
+    "drop_sent_groups_for",
+    "expects_cjk",
     "replay_revision",
+    "seq_marks_enabled",
 ]
 
 
@@ -92,14 +93,17 @@ def _make_engine(config: RunConfig, name: str) -> Engine:
     return engine_for(name)
 
 
-def _seq_marks_enabled(config: RunConfig) -> bool:
+def seq_marks_enabled(config: RunConfig) -> bool:
+    """解析当前构建是否启用锚点标记（显式配置优先于 ``TEXLATE_NO_SEQ_MARKS``）。"""
     if config.seq_marks is not None:
         return config.seq_marks
     return not env_flag(ENV_NO_SEQ_MARKS, default=False)
 
 
 @dataclass(slots=True)
-class _EngineBuildOutcome:
+class CandidateBuildOutcome:
+    """``build_candidate_once`` 单候选目录构建的结构化结果。"""
+
     engine: str
     build_dir: Path
     zh_dir: Path
@@ -112,6 +116,7 @@ class _EngineBuildOutcome:
     logfix: dict[str, Any] | None = None
     fixloop_summary: dict[str, Any] | None = None
     fix_overlay_dir: Path | None = None
+    overlay_replay: dict[str, Any] = field(default_factory=dict)
     inject_rejected: str | None = None
     leftover_ph: int = 0
     en_attempted: bool = False
@@ -120,6 +125,7 @@ class _EngineBuildOutcome:
 
     @property
     def rank(self) -> int:
+        """按 ``VERDICT_RANK`` 返回判定等级（无判定时为 ``-1``）。"""
         return VERDICT_RANK.get(self.verdict.status, 0) if self.verdict else -1
 
 
@@ -149,7 +155,7 @@ async def _cancel_task_safely(task: asyncio.Task[Any]) -> None:
 
 
 def _should_fallback_to_xelatex(
-    attempt: _EngineBuildOutcome, candidate_engines: Sequence[str]
+    attempt: CandidateBuildOutcome, candidate_engines: Sequence[str]
 ) -> bool:
     if attempt.engine != "hjfy-pdflatex" or "xelatex" not in candidate_engines:
         return False
@@ -175,7 +181,7 @@ def _should_fallback_to_xelatex(
 def expects_cjk(
     translations: Mapping[str, str], chunk_rows: Sequence[Mapping[str, Any]]
 ) -> bool:
-    """判定当前构建是否期望输出含 CJK 字符（与 ``_build_single_engine`` 同源）。"""
+    """判定当前构建是否期望输出含 CJK 字符（与 ``build_candidate_once`` 同源）。"""
     return bool(translations) and len(chunk_rows) > 0
 
 
@@ -203,13 +209,6 @@ def drop_sent_groups_for(
     ]
 
 
-def need_native_en_pdf(
-    sg_by_cid: Mapping[str, object], *, seq_marks: bool, engine_name: str
-) -> bool:
-    """``hjfy-pdflatex`` 启用注标且存在句级区间时，``en.pdf`` 必须带同构 ``tlxs.*`` 编译。"""
-    return bool(sg_by_cid) and seq_marks and engine_name == "hjfy-pdflatex"
-
-
 async def _prepare_candidate(  # noqa: PLR0913 -- 显式传入候选构建路径与开关
     base_dir: Path,
     zh_dir: Path,
@@ -219,6 +218,7 @@ async def _prepare_candidate(  # noqa: PLR0913 -- 显式传入候选构建路径
     scans: Mapping[str, ScanResult],
     translations: Mapping[str, str],
     sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
+    file_math_starts: Mapping[str, tuple[int, int]] | None = None,
     seq_marks: bool,
     expect_cjk: bool,
     callbacks: PipelineCallbacks,
@@ -231,6 +231,7 @@ async def _prepare_candidate(  # noqa: PLR0913 -- 显式传入候选构建路径
         translations,
         seq_marks=seq_marks,
         sent_groups=sent_groups,
+        file_math_starts=file_math_starts,
         callbacks=callbacks,
     )
     callbacks.sink_event("stage", {"stage": "inject"})
@@ -286,7 +287,7 @@ def _accepted_pdf(build_dir: Path, res: CompRes, verdict: Verdict) -> Path | Non
     return None
 
 
-async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单引擎预检/编译/救援/fixloop/overlay 顺序编排
+async def build_candidate_once(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 首编与重译共用的单候选目录构建原语
     *,
     base_dir: Path,
     build_dir: Path,
@@ -298,20 +299,25 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
     config: RunConfig,
     callbacks: PipelineCallbacks,
     policy: RepairPolicy,
+    file_math_starts: Mapping[str, tuple[int, int]] | None = None,
     rescue: Rescue | None = None,
     llm_hook: LlmHook | None = None,
     existing_en_pdf: Path | None = None,
     existing_en_sigs: set[str] | None = None,
     en_attempted: bool = False,
     en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
-) -> _EngineBuildOutcome:
-    """只在本次候选目录内回填和编译。"""
+    compile_en: bool | None = None,
+    replay_overlay_dir: Path | None = None,
+    run_probe: bool = True,
+) -> CandidateBuildOutcome:
+    """在隔离候选目录内完成回填、可选 overlay 回放、``en.pdf`` 复用/编译、编译与按需修复。"""
     callbacks.check_cancelled()
     zh_dir = build_dir / "zh"
     eng = _make_engine(config, engine_name)
-    seq_marks = _seq_marks_enabled(config)
+    seq_marks = seq_marks_enabled(config)
     cur_trans = dict(translations)
     sg_by_cid = _sent_groups_by_cid(chunk_rows)
+    want_en = config.compile_en if compile_en is None else compile_en
 
     expect_cjk = expects_cjk(cur_trans, chunk_rows)
     leftover_ph, rejected = await _prepare_candidate(
@@ -322,12 +328,13 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
         scans=scans,
         translations=cur_trans,
         sent_groups=sg_by_cid,
+        file_math_starts=file_math_starts,
         seq_marks=seq_marks,
         expect_cjk=expect_cjk,
         callbacks=callbacks,
     )
     if rejected is not None:
-        return _EngineBuildOutcome(
+        return CandidateBuildOutcome(
             engine=engine_name,
             build_dir=build_dir,
             zh_dir=zh_dir,
@@ -339,35 +346,57 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
             updated_translations=cur_trans,
         )
 
-    pre_snapshot = await asyncio.to_thread(snapshot_sources, zh_dir)
+    async def _ensure_pre_snapshot() -> dict[str, bytes]:
+        nonlocal pre_snapshot
+        if pre_snapshot is None:
+            pre_snapshot = await asyncio.to_thread(snapshot_sources, zh_dir)
+        return pre_snapshot
+
+    overlay_replay: dict[str, Any] = {
+        "applied_files": [],
+        "applied_hunks": 0,
+        "engine_flags": [],
+    }
+    overlay_dir: Path | None = None
+    pre_snapshot: dict[str, bytes] | None = None
+    if replay_overlay_dir is not None and await asyncio.to_thread(
+        replay_overlay_dir.is_dir
+    ):
+        if policy.fixloop or policy.logfix:
+            await _ensure_pre_snapshot()
+        overlay_replay = await candidate_write(
+            apply_fix_overlay,
+            replay_overlay_dir,
+            zh_dir,
+            spliced_rels=set(scans),
+        )
+        overlay_dir = build_dir / "fix-overlay"
+        await candidate_write(
+            copytree_asset_links,
+            replay_overlay_dir,
+            overlay_dir,
+            dirs_exist_ok=True,
+        )
+        callbacks.log(
+            f"retranslate: replayed fix-overlay files={len(overlay_replay['applied_files'])} "
+            f"hunks={overlay_replay['applied_hunks']}"
+        )
 
     en_pdf: Path | None = None
     en_sigs: set[str] = set(existing_en_sigs or ())
     en_done = en_attempted
     pending_en_task = en_prefetch_task
-    need_native_en = (
-        need_native_en_pdf(sg_by_cid, seq_marks=seq_marks, engine_name=engine_name)
-        and config.compile_en
-    )
-    reuse_existing_en = (
-        existing_en_pdf is not None
-        and await asyncio.to_thread(existing_en_pdf.is_file)
-        and (
-            not need_native_en
-            or await asyncio.to_thread(pdf_has_native_tlxs, existing_en_pdf)
-        )
+    reuse_existing_en = existing_en_pdf is not None and await asyncio.to_thread(
+        existing_en_pdf.is_file
     )
     if reuse_existing_en and existing_en_pdf is not None:
+        if pending_en_task is not None:
+            await _cancel_task_safely(pending_en_task)
+            pending_en_task = None
         en_pdf = build_dir / "en.pdf"
         await candidate_write(copy_build_pdf, existing_en_pdf, en_pdf)
         en_done = True
-    elif not need_native_en and pending_en_task is not None:
-        pass
-    elif need_native_en or (not en_done and config.compile_en):
-        if pending_en_task is not None:
-            # 丢弃未带 tlxs.* 句标的预编译任务，改用真实 sent_groups 重编对称 en.pdf
-            await _cancel_task_safely(pending_en_task)
-            pending_en_task = None
+    elif pending_en_task is None and not en_done and want_en:
         en_done = True
         en_pdf, en_sigs = await candidate_write(
             compile_en_pdf,
@@ -383,25 +412,28 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
             callbacks=callbacks,
             probe_fn=_safe_probe,
             deps_index=config.deps_index,
-            translations=cur_trans if sg_by_cid else None,
-            sent_groups=sg_by_cid or None,
+            file_math_starts=file_math_starts,
         )
 
     callbacks.sink_event("stage", {"stage": "compile", "engine": engine_name})
-    probe_rep = await candidate_write(
-        _safe_probe,
-        zh_dir,
-        main_rel,
-        callbacks,
-        engine_name=engine_name,
-        deps_index=config.deps_index,
-    )
-    probe_flags = [str(f) for f in (probe_rep.flags if probe_rep else [])]
+    probe_rep = None
+    probe_flags: list[str] = []
+    if run_probe:
+        probe_rep = await candidate_write(
+            _safe_probe,
+            zh_dir,
+            main_rel,
+            callbacks,
+            engine_name=engine_name,
+            deps_index=config.deps_index,
+        )
+        probe_flags = [str(f) for f in (probe_rep.flags if probe_rep else [])]
+    base_flags = merge_flags(probe_flags, overlay_replay.get("engine_flags")) or []
 
     def _compile_once(
         extra_flags: Sequence[str] | None = None,
     ) -> tuple[CompRes, Verdict]:
-        flags = merge_flags(probe_flags, extra_flags)
+        flags = merge_flags(base_flags, extra_flags)
         return _compile_and_judge(
             eng,
             zh_dir,
@@ -419,9 +451,10 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
     fix_outcome: FixOutcome | None = None
     fixloop_summary: dict[str, Any] | None = None
     actions_all: list[dict[str, Any]] = []
-    final_flags: list[str] = list(probe_flags)
+    final_flags: list[str] = list(base_flags)
 
     if verdict.status != "clean" and policy.fixloop:
+        await _ensure_pre_snapshot()
         precheck_rep = await candidate_write(
             precheck_pass, zh_dir, eng, main_rel=main_rel, src_dir=base_dir
         )
@@ -435,6 +468,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
         and not config.share_sourced
         and rescue is not None
     ):
+        await _ensure_pre_snapshot()
         if pending_en_task is not None:
             en_pdf, en_sigs = await _resolve_en_prefetch(pending_en_task, build_dir)
             pending_en_task = None
@@ -451,6 +485,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
             verdict = v_lf
 
     if verdict.status != "clean" and policy.fixloop:
+        await _ensure_pre_snapshot()
         fix_outcome = await candidate_write(
             run_fixloop,
             zh_dir,
@@ -478,40 +513,58 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
             "fixloop", {"phase": "done", "cell": cell, **fixloop_summary}
         )
         actions_all.extend(fix_outcome.actions)
-        final_flags = merge_flags(probe_flags, fix_outcome.engine_flags) or []
+        final_flags = merge_flags(base_flags, fix_outcome.engine_flags) or []
         if fix_outcome.res is not None:
             res = fix_outcome.res
             verdict = judge(res, expect_cjk=expect_cjk)
 
-    overlay_dir = await candidate_write(
-        capture_fix_overlay,
-        pre_snapshot,
-        zh_dir,
-        build_dir / "fix-overlay",
-        engine=engine_name,
-        engine_flags=final_flags,
-        actions=actions_all,
-        explicit_rels=fix_outcome.overlay_files if fix_outcome is not None else (),
-    )
+    if pre_snapshot is not None:
+        overlay_dir = await candidate_write(
+            capture_fix_overlay,
+            pre_snapshot,
+            zh_dir,
+            build_dir / "fix-overlay",
+            engine=engine_name,
+            engine_flags=final_flags,
+            actions=actions_all,
+            explicit_rels=fix_outcome.overlay_files if fix_outcome is not None else (),
+        )
+    elif overlay_dir is None and final_flags:
+        overlay_dir = build_dir / "fix-overlay"
+        await candidate_write(
+            atomic_json,
+            overlay_dir / "manifest.json",
+            {
+                "version": 1,
+                "engine": engine_name,
+                "engine_flags": list(final_flags),
+                "added_files": [],
+                "modified_files": [],
+                "deleted_files": [],
+                "actions": [],
+            },
+        )
 
     if pending_en_task is not None:
         en_pdf, en_sigs = await _resolve_en_prefetch(pending_en_task, build_dir)
         pending_en_task = None
         en_done = True
 
-    return _EngineBuildOutcome(
+    zh_pdf = await candidate_write(_accepted_pdf, build_dir, res, verdict)
+    return CandidateBuildOutcome(
         engine=engine_name,
         build_dir=build_dir,
         zh_dir=zh_dir,
         res=res,
         verdict=verdict,
         en_pdf=en_pdf,
-        zh_pdf=_accepted_pdf(build_dir, res, verdict),
+        zh_pdf=zh_pdf,
         fix_outcome=fix_outcome,
         precheck=precheck_rep,
         logfix=logfix_rep,
         fixloop_summary=fixloop_summary,
         fix_overlay_dir=overlay_dir,
+        overlay_replay=overlay_replay,
         leftover_ph=leftover_ph,
         en_attempted=en_done,
         en_err_sigs=en_sigs,
@@ -542,11 +595,14 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
     existing_en_sigs: set[str] | None = None,
     en_attempted: bool = False,
     en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
+    file_math_starts: Mapping[str, tuple[int, int]] | None = None,
+    math_entries: Sequence[tuple[int, int, str, int, str]] | None = None,
+    ph_frag_map: Mapping[str, Mapping[str, str]] | None = None,
 ) -> RunResult:
     """构建隔离修订目录，主引擎不可恢复失败时基于同一份译文回退 ``xelatex``。"""
     cb = callbacks or PipelineCallbacks()
     cb.check_cancelled()
-    with ExitStack() as staging:
+    with ExitStack() as primary_stack, ExitStack() as xe_stack:
         pending_en = en_prefetch_task
         try:
             pol = policy or RepairPolicy.resolve(
@@ -575,9 +631,9 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
             candidates = list(route.engines)
             primary_engine = candidates[0]
 
-            attempt = await _build_single_engine(
+            attempt = await build_candidate_once(
                 base_dir=base_dir,
-                build_dir=staging.enter_context(candidate_dir(work_dir)),
+                build_dir=primary_stack.enter_context(candidate_dir(work_dir)),
                 engine_name=primary_engine,
                 main_rel=main_rel,
                 scans=scans,
@@ -586,6 +642,7 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
                 config=config,
                 callbacks=cb,
                 policy=pol,
+                file_math_starts=file_math_starts,
                 rescue=rescue,
                 llm_hook=llm_hook,
                 existing_en_pdf=existing_en_pdf,
@@ -610,9 +667,9 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
                     != translations.get(str(r["chunk_id"]))
                 }
                 xe_rows = drop_sent_groups_for(chunk_rows, mutated_for_xe)
-                xe_attempt = await _build_single_engine(
+                xe_attempt = await build_candidate_once(
                     base_dir=base_dir,
-                    build_dir=staging.enter_context(candidate_dir(work_dir)),
+                    build_dir=xe_stack.enter_context(candidate_dir(work_dir)),
                     engine_name="xelatex",
                     main_rel=main_rel,
                     scans=scans,
@@ -621,6 +678,7 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
                     config=config,
                     callbacks=cb,
                     policy=pol,
+                    file_math_starts=file_math_starts,
                     existing_en_pdf=existing_en_pdf or attempt.en_pdf,
                     existing_en_sigs=attempt.en_err_sigs or existing_en_sigs,
                     en_attempted=attempt.en_attempted or en_attempted,
@@ -650,6 +708,9 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
                         if xe_attempt.verdict
                         else "fail",
                     }
+                else:
+                    # 败选 xelatex 立即退栈以严格 LIFO 恢复 primary_stack 的 _pending_writes
+                    xe_stack.close()
         finally:
             if pending_en is not None:
                 await _cancel_task_safely(pending_en)
@@ -691,6 +752,8 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
             parent_build_dir=parent_build_dir,
             comp_res=winner.res,
             fix_overlay_dir=winner.fix_overlay_dir,
+            math_entries=math_entries,
+            ph_frag_map=ph_frag_map,
         )
 
     if winner.inject_rejected is not None:
@@ -825,4 +888,7 @@ async def replay_revision(  # noqa: PLR0913 -- 显式传入封存修订重放参
         callbacks=callbacks,
         prefix=prefix,
         parent_build_dir=prior_build_dir,
+        file_math_starts=parsed.file_math_starts,
+        math_entries=parsed.math_entries,
+        ph_frag_map=parsed.ph_frag_map,
     )

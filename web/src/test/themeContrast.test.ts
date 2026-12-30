@@ -433,8 +433,9 @@ describe("Wave 3A: CSS 与静态资源卫生契约", () => {
         const pdfjs = read("src/styles/pdfjs.css");
         const sa = read("src/styles/sentalign.css");
 
-        expect(usages).toMatch(
-            /\.usage-card\s*\{[^}]*background:\s*var\(--panel\)/,
+        const citeCss = read("src/styles/cite.css");
+        expect(citeCss).toMatch(
+            /\.reader-pop\s*\{[^}]*background:\s*var\(--panel\)/,
         );
         expect(usages).toMatch(
             /\.cite-ref\s*\{[^}]*color:\s*var\(--page-accent\)/,

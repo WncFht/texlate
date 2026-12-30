@@ -440,43 +440,54 @@ def test_strip_seq_marks_all() -> None:
 
 # ---------------------------------------------------------------- resplice 面
 
-from texlate.pipeline.tex.logfix import LogAttr, TreeRun  # noqa: E402
+from texlate.pipeline.config import chunk_db_id  # noqa: E402
+from texlate.pipeline.tex.logfix import LogAttr  # noqa: E402
 from texlate.pipeline.tex.logfix import resplice_files as _resplice  # noqa: E402
 
 
 def _mk_run(
     tmp_path: Path, files: dict[str, tuple[str, dict[int, str]]]
-) -> tuple[Path, TreeRun]:
-    """``{rel: (body, trans)}`` → workdir 落盘 + TreeRun（pipe 空——resplice 不触）。"""
+) -> tuple[
+    Path,
+    dict[str, object],
+    dict[str, str],
+    dict[str, dict[str, tuple[int, int]]],
+]:
+    """``{rel: (body, trans)}`` → workdir 落盘 + ``(scans, trans_by_cid, spans_by_file)``。"""
     work = tmp_path / "w"
-    scans = []
-    trans: dict[int, dict[int, str]] = {}
-    for i, (rel, (body, tr)) in enumerate(files.items()):
+    scans: dict[str, object] = {}
+    trans: dict[str, str] = {}
+    for rel, (body, tr) in files.items():
         f = work / rel
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(DOC % body, encoding="utf-8")
-        scans.append((f, scan_doc(body)))
-        if tr:
-            trans[i] = tr
-    return work, TreeRun(
-        scans=scans,
-        trans=trans,
-        chunk_ins={},
-        pipe=None,  # type: ignore[arg-type]
-        engine_name="xelatex",
-    )
+        sres = scan_doc(body)
+        scans[rel] = sres
+        for c in sres.chunks:
+            if c.id in tr:
+                trans[chunk_db_id(rel, c.span.start, c.span.end)] = tr[c.id]
+    return work, scans, trans, {}
 
 
 def test_resplice_cross_file_seq_offset(tmp_path: Path) -> None:
     """seq0 = 前序文件 chunk 累计——sub.tex 首块 MCID = 50000+2+0。"""
-    work, run = _mk_run(
+    work, scans, trans, spans = _mk_run(
         tmp_path,
         {
             "main.tex": (_BODY2, dict(_ZH2)),
             "sub.tex": (_PROSE_A + "\n", {0: "子文件译文。"}),
         },
     )
-    _resplice(run, work, "main.tex", {0, 1}, seq_marks=True)
+    _resplice(
+        scans,  # type: ignore[arg-type]
+        trans,
+        work,
+        "main.tex",
+        {"main.tex", "sub.tex"},
+        spans_by_file=spans,
+        engine_name="xelatex",
+        seq_marks=True,
+    )
     main_zh = (work / "main.tex").read_text(encoding="utf-8")
     sub_zh = (work / "sub.tex").read_text(encoding="utf-8")
     assert _mcid(0) in main_zh
@@ -487,8 +498,17 @@ def test_resplice_cross_file_seq_offset(tmp_path: Path) -> None:
 
 def test_resplice_seq_marks_off(tmp_path: Path) -> None:
     """``seq_marks=False`` → 重写零锚（显式关优先级高于 env 决议）。"""
-    work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
-    _resplice(run, work, "main.tex", {0}, seq_marks=False)
+    work, scans, trans, spans = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
+    _resplice(
+        scans,  # type: ignore[arg-type]
+        trans,
+        work,
+        "main.tex",
+        {"main.tex"},
+        spans_by_file=spans,
+        engine_name="xelatex",
+        seq_marks=False,
+    )
     zh = (work / "main.tex").read_text(encoding="utf-8")
     assert "TLXC" not in zh
     assert _ZH2[0] in zh
@@ -498,23 +518,48 @@ def test_resplice_env_flag_default(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``seq_marks=None`` → ``TEXLATE_NO_SEQ_MARKS`` env 决议（缺省开）。"""
-    work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
+    work, scans, trans, spans = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
     monkeypatch.setenv("TEXLATE_NO_SEQ_MARKS", "1")
-    _resplice(run, work, "main.tex", {0})
+    _resplice(
+        scans,  # type: ignore[arg-type]
+        trans,
+        work,
+        "main.tex",
+        {"main.tex"},
+        spans_by_file=spans,
+        engine_name="xelatex",
+    )
     assert "TLXC" not in (work / "main.tex").read_text(encoding="utf-8")
     monkeypatch.delenv("TEXLATE_NO_SEQ_MARKS")
-    _resplice(run, work, "main.tex", {0})
+    _resplice(
+        scans,  # type: ignore[arg-type]
+        trans,
+        work,
+        "main.tex",
+        {"main.tex"},
+        spans_by_file=spans,
+        engine_name="xelatex",
+    )
     assert "TLXC" in (work / "main.tex").read_text(encoding="utf-8")
 
 
 def test_resplice_moving_ctx_marked(tmp_path: Path) -> None:
     r"""vtex 含 ``\tableofcontents`` 时默认仅注正文，不污染移动参数。"""
     body = "\\tableofcontents\n\n" + _BODY2
-    work, run = _mk_run(tmp_path, {"main.tex": (body, dict(_ZH2))})
-    run.scans[0][1].chunks[
+    work, scans, trans, spans = _mk_run(tmp_path, {"main.tex": (body, dict(_ZH2))})
+    scans["main.tex"].chunks[  # type: ignore[attr-defined]
         0
     ].context = "section"  # post-parse 改面（谓词直读 Chunk.context）
-    _resplice(run, work, "main.tex", {0}, seq_marks=True)
+    _resplice(
+        scans,  # type: ignore[arg-type]
+        trans,
+        work,
+        "main.tex",
+        {"main.tex"},
+        spans_by_file=spans,
+        engine_name="xelatex",
+        seq_marks=True,
+    )
     zh = (work / "main.tex").read_text(encoding="utf-8")
     assert _mcid(0) not in zh  # section 移动参数不注锚
     assert _mcid(1) in zh  # para chunk 照注
@@ -524,12 +569,21 @@ def test_resplice_imbalance_self_heal(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """译文夹带游离 ``\\TLXCE`` → BDC≠EMC 失衡 → 剥净降级（锚全丢换编译面干净）。"""
-    work, run = _mk_run(
+    work, scans, trans, spans = _mk_run(
         tmp_path,
         {"main.tex": (_BODY2, {0: "译文 " + _MARK_CLOSE + " 尾", 1: "二段。"})},
     )
     with caplog.at_level(logging.WARNING):
-        _resplice(run, work, "main.tex", {0}, seq_marks=True)
+        _resplice(
+            scans,  # type: ignore[arg-type]
+            trans,
+            work,
+            "main.tex",
+            {"main.tex"},
+            spans_by_file=spans,
+            engine_name="xelatex",
+            seq_marks=True,
+        )
     zh = (work / "main.tex").read_text(encoding="utf-8")
     assert SEQ_MARK_RX.findall(zh) == []
     assert "\\TLXCB{" not in zh
@@ -539,23 +593,34 @@ def test_resplice_imbalance_self_heal(
 
 def test_attribute_through_bdc_line_head(tmp_path: Path) -> None:
     """行首 BDC 前缀把 span 起点推出行首 off——attribute 须视同含行首。"""
-    work, run = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
-    _resplice(run, work, "main.tex", {0}, seq_marks=True)
+    work, scans, trans, spans = _mk_run(tmp_path, {"main.tex": (_BODY2, dict(_ZH2))})
+    _resplice(
+        scans,  # type: ignore[arg-type]
+        trans,
+        work,
+        "main.tex",
+        {"main.tex"},
+        spans_by_file=spans,
+        engine_name="xelatex",
+        seq_marks=True,
+    )
+    c1 = scans["main.tex"].chunks[1]  # type: ignore[attr-defined]
+    cid1 = chunk_db_id("main.tex", c1.span.start, c1.span.end)
     lines = (work / "main.tex").read_text(encoding="utf-8").splitlines()
     line2 = next(i + 1 for i, ln in enumerate(lines) if _mcid(1) in ln)
-    attr = LogAttr(run=run, work=work)
-    attr.file_state(0)
-    assert attr.attribute(0, line2) == 1
-    # 对照：剥锚重写后同位置仍归 1——修复不破坏无锚归因
+    attr = LogAttr(scans=scans, translations=trans, work=work, spans_by_file=spans)  # type: ignore[arg-type]
+    attr.file_state("main.tex")
+    assert attr.attribute("main.tex", line2) == cid1
+    # 对照：剥锚重写后同位置仍归 cid1——修复不破坏无锚归因
     (work / "main.tex").write_text(
         SEQ_MARK_RX.sub("", (work / "main.tex").read_text(encoding="utf-8")),
         encoding="utf-8",
     )
-    attr2 = LogAttr(run=run, work=work)
-    attr2.file_state(0)
+    attr2 = LogAttr(scans=scans, translations=trans, work=work)  # type: ignore[arg-type]
+    attr2.file_state("main.tex")
     stripped = (work / "main.tex").read_text(encoding="utf-8").splitlines()
     line2s = next(i + 1 for i, ln in enumerate(stripped) if _ZH2[1] in ln)
-    assert attr2.attribute(0, line2s) == 1
+    assert attr2.attribute("main.tex", line2s) == cid1
 
 
 # ---------------------------------------------------------------- xelatex 实证

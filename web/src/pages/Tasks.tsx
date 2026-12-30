@@ -14,12 +14,11 @@ export default function Tasks() {
                 {t.home.tasks}
                 <Show
                     when={
-                        taskStore.state.loaded &&
-                        taskStore.state.tasks.length > 0
+                        taskStore.state.loaded && taskStore.tasks().length > 0
                     }
                 >
                     <span class="task-count">
-                        {groupPapers(taskStore.state.tasks).size}
+                        {groupPapers(taskStore.tasks()).size}
                     </span>
                 </Show>
             </h1>
@@ -49,7 +48,7 @@ export default function Tasks() {
                     </div>
                 }
             >
-                <TaskList tasks={taskStore.state.tasks} />
+                <TaskList tasks={taskStore.tasks()} />
             </Show>
         </main>
     );

@@ -33,6 +33,7 @@ vi.mock("../stores/tasks", () => ({
         remove: mocks.remove,
         resetLive: mocks.resetLive,
         refresh: mocks.refresh,
+        artifacts: () => undefined,
     },
 }));
 

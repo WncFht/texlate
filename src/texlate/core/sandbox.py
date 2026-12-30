@@ -504,25 +504,7 @@ _KPATHSEA_ELEM_RX: Final = re.compile(r"[\s,{}" + re.escape(os.pathsep) + r"]+")
 _SANDBOX_TMP: Final = "/tmp"  # noqa: S108 -- bwrap tmpfs 挂载点路径字面量
 
 
-@lru_cache(maxsize=1)
-def _texmfdist() -> str | None:
-    """查询 ``TEXMFDIST``（fontconfig 锚点）；不可用返回 ``None``。"""
-    try:
-        proc = subprocess.run(
-            ["kpsewhich", "-var-value", "TEXMFDIST"],  # noqa: S607 -- 查询系统 TeX 发行版路径
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if proc.returncode != 0:
-        return None
-    out = proc.stdout.strip()
-    return out or None
+_KPSE_VAR_CACHE: dict[str, str] = {}
 
 
 def _kpathsea_list(value: str) -> list[str]:
@@ -535,31 +517,58 @@ def _kpathsea_list(value: str) -> list[str]:
     return out
 
 
-def _kpse_var(tool: str, var: str) -> str:
-    """``kpsewhich -var-value <var>`` 单变量查询；任何失败返空串。"""
-    try:
-        rc, out, _, to = run_process(
-            [tool, "-var-value", var], cwd=Path.cwd(), env=child_env(), timeout=15
-        )
-    except OSError:
-        return ""
-    return out if rc == 0 and not to else ""
+def _kpse_vars(tool: str, variables: Sequence[str]) -> list[str]:
+    """单次 ``kpsewhich --expand-var`` 批量查询变量（忽略 stderr）；失败返回等长空串列表。"""
+    if not variables:
+        return []
+    expr = "|".join(f"${{{v}}}" for v in variables)
+    rc, out, _, to = run_process(
+        [tool, "--expand-var", expr],
+        cwd=Path.cwd(),
+        env=child_env(),
+        timeout=15,
+        merge_stderr=False,
+    )
+    if rc != 0 or to:
+        return [""] * len(variables)
+    parts = out.rstrip("\r\n").split("|")
+    return parts if len(parts) == len(variables) else [""] * len(variables)
 
 
 @lru_cache(maxsize=1)
 def _kpathsea_dirs() -> tuple[list[str], list[str]]:
-    """问 kpathsea 各 texmf 树落点 → ``(rw, ro)``（进程内一次性探测）。"""
+    """单次调用 kpathsea 查询全部 texmf 树落点 → ``(rw, ro)``（进程内一次性探测并缓存 ``TEXMFDIST``）。"""
     tool = find_tool("kpsewhich")
     if tool is None:
         return [], []
+    all_vars = (*_BWRAP_KPSE_RW, *_BWRAP_KPSE_RO)
+    values = _kpse_vars(tool, all_vars)
+    _KPSE_VAR_CACHE.update(zip(all_vars, values, strict=True))
+    n_rw = len(_BWRAP_KPSE_RW)
     rw: list[str] = []
     ro: list[str] = []
-    for var in _BWRAP_KPSE_RW:
-        rw += _kpathsea_list(_kpse_var(tool, var))
-    for var in _BWRAP_KPSE_RO:
-        for p in _kpathsea_list(_kpse_var(tool, var)):
+    for val in values[:n_rw]:
+        rw += _kpathsea_list(val)
+    for val in values[n_rw:]:
+        for p in _kpathsea_list(val):
             (rw if os.access(p, os.W_OK) else ro).append(p)
     return rw, ro
+
+
+@lru_cache(maxsize=1)
+def _texmfdist() -> str | None:
+    """查询 ``TEXMFDIST``（复用 ``_kpathsea_dirs`` 的单次 ``kpsewhich`` 探测结果）；不可用返回 ``None``。"""
+    if "TEXMFDIST" not in _KPSE_VAR_CACHE:
+        _kpathsea_dirs()
+    cached = _KPSE_VAR_CACHE.get("TEXMFDIST")
+    if cached is not None:
+        return cached.strip() or None
+    tool = find_tool("kpsewhich")
+    if tool is None:
+        return None
+    vals = _kpse_vars(tool, ("TEXMFDIST",))
+    val = vals[0].strip() if vals else ""
+    return val or None
 
 
 def _bwrap_env_paths(env: dict[str, str]) -> tuple[list[str], list[str]]:

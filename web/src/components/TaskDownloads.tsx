@@ -1,10 +1,11 @@
 /** 终态任务行内产物下载折叠入口。 */
 
 import { createSignal, For, Show } from "solid-js";
-import type { FileManifest, TaskSnapshot } from "../api/client";
+import type { FileManifest, TaskRow } from "../api/client";
 import { api } from "../api/client";
 import Icon from "../components/Icon";
 import { downloadItems } from "../taskFiles";
+import { taskStore } from "../stores/tasks";
 import { t } from "../i18n";
 
 /**
@@ -14,15 +15,19 @@ import { t } from "../i18n";
  * 挂载即每行一请求的 N 突发。
  * 快捷入口必须落在 .task-row <a> 之外（<a> 内嵌交互元素不合法）。
  */
-export default function TaskDownloads(props: { task: TaskSnapshot }) {
+export default function TaskDownloads(props: { task: TaskRow }) {
     const [open, setOpen] = createSignal(false);
     const [manifest, setManifest] = createSignal<FileManifest | null>(null);
     const [fetching, setFetching] = createSignal(false);
     let tried = false;
 
-    const hasSnapArtifacts = () =>
-        props.task.artifacts != null &&
-        Object.keys(props.task.artifacts).length > 0;
+    const snapArtifacts = () =>
+        ("artifacts" in props.task ? props.task.artifacts : undefined) ??
+        taskStore.artifacts(props.task.task_id);
+    const hasSnapArtifacts = () => {
+        const a = snapArtifacts();
+        return a != null && Object.keys(a).length > 0;
+    };
 
     /** 幂等懒拉：首次悬停或聚焦即预热，点开时多半已就绪；失败后可重试 */
     const ensure = () => {
@@ -39,7 +44,8 @@ export default function TaskDownloads(props: { task: TaskSnapshot }) {
     };
 
     const items = () => {
-        if (hasSnapArtifacts()) return downloadItems(props.task.artifacts);
+        const a = snapArtifacts();
+        if (a && Object.keys(a).length > 0) return downloadItems(a);
         const m = manifest();
         if (!m) return [];
         return downloadItems(

@@ -462,7 +462,7 @@ class TestFinalReviewRegressions:
     ) -> None:
         sm_path = tmp_path / "sentmap.json"
         cache_path = tmp_path / "seqpos.json"
-        sm_path.write_text('{"v":1,"beads":[]}', encoding="utf-8")
+        sm_path.write_text('{"v":2,"sents":[],"maths":[]}', encoding="utf-8")
         good_sha = sha256_file(sm_path)
         fp = {"v": 4, "en_sha256": "a", "zh_sha256": "b", "dual_sha256": "c"}
         cache_path.write_text(
@@ -470,8 +470,20 @@ class TestFinalReviewRegressions:
             encoding="utf-8",
         )
         assert _read_align_cache(cache_path, sm_path, fp) is not None
+        # 旧盘 v1 缓存必须失效以触发透明升版
+        sm_path.write_text('{"v":1,"beads":[]}', encoding="utf-8")
+        v1_sha = sha256_file(sm_path)
+        cache_path.write_text(
+            json.dumps({"fingerprint": fp, "seqpos": {}, "sentmap_sha256": v1_sha}),
+            encoding="utf-8",
+        )
+        assert _read_align_cache(cache_path, sm_path, fp) is None
         # 截断/篡改 sentmap.json 后缓存必须失效
         sm_path.write_text("{corrupt", encoding="utf-8")
+        cache_path.write_text(
+            json.dumps({"fingerprint": fp, "seqpos": {}, "sentmap_sha256": good_sha}),
+            encoding="utf-8",
+        )
         assert _read_align_cache(cache_path, sm_path, fp) is None
 
     def test_major7_and_minor10_trailing_cite_and_abbrevs(self) -> None:

@@ -1,11 +1,11 @@
 import { For } from "solid-js";
-import type { TaskSnapshot } from "../api/client";
+import type { TaskRow } from "../api/client";
 import Link from "../components/Link";
 import { t } from "../i18n";
 import { editionInfo, editionLabel, paperLabel } from "../library";
 
 export default function Versions(props: {
-    tasks: TaskSnapshot[];
+    tasks: TaskRow[];
     fresh: boolean;
     busy: boolean;
     setFresh(on: boolean): void;

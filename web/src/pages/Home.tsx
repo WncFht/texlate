@@ -101,7 +101,7 @@ export default function Home(props: {
         });
     });
     const versions = createMemo(() =>
-        editionsOf(taskStore.state.tasks, parsedId()),
+        editionsOf(taskStore.tasks(), parsedId()),
     );
     // 另译只对明确勾选的论文有效（按 baseId 追踪，同论文切换 v* 不重置）。
     let freshId: string | null = null;

@@ -1,30 +1,77 @@
 // cursor —— 键盘句游标模态、DOM 哨兵分句与 PDF 句游标宿主。
 // DOM/HTML 复用 align/sentSeg.ts（哨兵属性为 data-csid，避免与 sentAlign 的 data-sid 冲突）；
-// PDF 经 PdfSentProvider 共享叠加层几何并复用同一套键盘模态。
+// PDF 单轨直读 SentMapIndex（已退役 tlxs.* 双轨）。
 
 import type { DualChunk } from "../../api/client";
 import { splitSentences, type SaSide } from "../align/sentSeg";
 import { other, type DocId, type Pos } from "../logic/alignment";
-import { isPromise } from "../logic/paneUtils";
+import { unmaskPlainChunk } from "../logic/cleanCopyText";
 import type {
     OverlaySide,
     PdfSentOverlay,
+    SentBead,
     SentMapIndex,
+    SentRect,
 } from "../pdf/pdfSentOverlay";
-import type { PdfDestIndex } from "../pdf/pdfDestIndex";
-import {
-    beadTextOf,
-    createPdfSentProvider,
-    createSentmapCursorSource,
-    createTlxsCursorSource,
-    type PdfSentCursorSource,
-} from "../pdf/pdfSentProvider";
 import { toast } from "../../stores/toastStore";
 import { fmt, t } from "../../i18n";
 
-export { beadTextOf };
-
 export type SegSide = SaSide;
+
+export function beadTextOf(
+    bead: SentBead,
+    side: OverlaySide,
+    chunk: DualChunk | undefined,
+): string {
+    if (!chunk) return "";
+    const raw = side === "zh" ? chunk.zh : chunk.en;
+    if (!raw) return "";
+    const range = side === "zh" ? bead.zo : bead.eo;
+    if (!range) return "";
+    const lo = Math.max(0, Math.min(raw.length, range[0]));
+    const hi = Math.max(lo, Math.min(raw.length, range[1]));
+    if (hi <= lo) return "";
+    return unmaskPlainChunk(raw.slice(lo, hi), chunk.ph).trim();
+}
+
+export interface PdfSentCursorSource {
+    readonly count: number;
+    seqOf(idx: number): number;
+    ownRectsOf(idx: number): readonly SentRect[];
+    peerRectsOf(idx: number): readonly SentRect[];
+    anchorPosOf(idx: number): Pos | null;
+    textOf(idx: number): string;
+    peerTextOf(idx: number): string;
+}
+
+export function createSentmapCursorSource(
+    side: OverlaySide,
+    index: SentMapIndex,
+    dualChunkOf?: (seq: number) => DualChunk | undefined,
+): PdfSentCursorSource {
+    const peer: OverlaySide = side === "zh" ? "en" : "zh";
+    const beads = index.map.beads;
+    // 仅纳入本侧存在几何矩形的句珠，保证游标移动/页码定位不会落空
+    const ids: number[] = [];
+    for (let i = 0; i < beads.length; i++) {
+        if (index.rectsOf(side, i).length > 0) ids.push(i);
+    }
+    return {
+        count: ids.length,
+        seqOf: (idx) => beads[ids[idx]!]?.s ?? -1,
+        ownRectsOf: (idx) => index.rectsOf(side, ids[idx]!),
+        peerRectsOf: (idx) => index.rectsOf(peer, ids[idx]!),
+        anchorPosOf: (idx) => index.anchorPosOf(side, ids[idx]!),
+        textOf: (idx) => {
+            const b = beads[ids[idx]!];
+            return b ? beadTextOf(b, side, dualChunkOf?.(b.s)) : "";
+        },
+        peerTextOf: (idx) => {
+            const b = beads[ids[idx]!];
+            return b ? beadTextOf(b, peer, dualChunkOf?.(b.s)) : "";
+        },
+    };
+}
 
 const SKIP_TAGS = new Set([
     "MATH",
@@ -754,32 +801,11 @@ export function makePdfCursor(deps: PdfCursorDeps): Cursor {
     );
 }
 
-export interface PdfTlxsCursorDeps extends Omit<PdfCursorDeps, "index"> {
-    destIndex: PdfDestIndex;
-    ids: readonly number[];
-    otherDestIndex?: () => PdfDestIndex | undefined;
-}
-
-/** 基于原生 tlxs.<id> 行框创建 PDF 句游标（仅提供 chunk 级文本，不注入 DOM）。 */
-export function makePdfTlxsCursor(deps: PdfTlxsCursorDeps): Cursor {
-    return createPdfCursorFromSource(
-        deps,
-        createTlxsCursorSource(
-            overlaySideOf(deps.side),
-            deps.destIndex,
-            deps.ids,
-            deps.otherDestIndex,
-            deps.dualChunkOf,
-        ),
-    );
-}
-
 // ---------------------------------------------------------------- 句游标宿主
 
 export interface PdfCursorTarget {
     pane: HTMLElement;
     overlay: PdfSentOverlay;
-    destIndex?: PdfDestIndex;
     pageOf?(): number;
     jumpPos?(pos: Pos, viewportFrac?: number): void;
 }
@@ -833,17 +859,12 @@ const notifyToast = (kind: "info" | "ok" | "err", msg: string) =>
         ? toast.err(msg)
         : toast.ok(msg, kind === "info" ? { key: "cursor-peek" } : undefined);
 
-/** 管理双栏句游标生命周期：DOM 与 PDF（sentmap/tlxs）统一按 v 键惰性构建。 */
+/** 管理双栏句游标生命周期：DOM 与 PDF（单轨 SentMapIndex）统一按 v 键惰性构建。 */
 export function createCursorHost(deps: CursorHostDeps): CursorHost {
-    const provider = createPdfSentProvider({
-        destIndexOf: (s) =>
-            deps.pdfOf?.(s === "zh" ? "translated" : "original")?.destIndex,
-        sentmapIndex: () => deps.sentmapIndex?.() ?? null,
-    });
     const sents: Record<DocId, SentMark[]> = { original: [], translated: [] };
     const cursors: Partial<Record<DocId, Cursor>> = {};
     const pdfWired = new Set<DocId>();
-    const pdfBoundToken = new Map<DocId, object>();
+    const pdfBoundMap = new Map<DocId, SentMapIndex>();
     const pdfBoundOv = new Map<DocId, PdfSentOverlay>();
     const triggers = new Map<DocId, () => void>();
     const segMOs = new Map<DocId, MutationObserver>();
@@ -899,7 +920,7 @@ export function createCursorHost(deps: CursorHostDeps): CursorHost {
             cur.dispose();
         }
         sents[side].length = 0;
-        pdfBoundToken.delete(side);
+        pdfBoundMap.delete(side);
         pdfBoundOv.delete(side);
     };
 
@@ -965,34 +986,6 @@ export function createCursorHost(deps: CursorHostDeps): CursorHost {
 
     const ensurePdfTrigger = (side: DocId, doc: Document) => {
         if (triggers.has(side)) return;
-        let disposed = false;
-        let pendingSeq = 0;
-
-        const enterPageSource = (
-            target: PdfCursorTarget,
-            src: PdfSentCursorSource,
-        ) => {
-            const cur = createPdfCursorFromSource(
-                {
-                    ...pdfCursorDeps(side, target),
-                    hooks: {
-                        act(kind, detail) {
-                            if (
-                                kind === "mode" &&
-                                (detail as { mode?: string } | undefined)
-                                    ?.mode === "idle"
-                            ) {
-                                dropCursor(side);
-                            }
-                        },
-                    },
-                },
-                src,
-            );
-            cursors[side] = cur;
-            cur.enter();
-        };
-
         const onKeyDown = (e: KeyboardEvent) => {
             if (cursors[side]) return;
             const target = deps.pdfOf?.(side) ?? null;
@@ -1001,49 +994,24 @@ export function createCursorHost(deps: CursorHostDeps): CursorHost {
                 !isVKeyTrigger(e, target.pane, target.pane, deps.suppressed)
             )
                 return;
-            const mode = provider.cursorMode(overlaySideOf(side));
-            if (!mode) return;
-            if (mode.kind === "doc") {
-                pendingSeq++;
-                e.preventDefault();
-                const cur = createPdfCursorFromSource(
-                    pdfCursorDeps(side, target),
-                    mode.build(deps.dualChunkOf),
-                );
-                cursors[side] = cur;
-                pdfBoundToken.set(side, mode.token);
-                pdfBoundOv.set(side, target.overlay);
-                cur.enter();
-                return;
-            }
-            const curPage = target.pageOf?.() ?? 1;
-            const loaded = mode.load(curPage, deps.dualChunkOf);
-            if (!isPromise(loaded)) {
-                if (!loaded) return;
-                pendingSeq++;
-                e.preventDefault();
-                enterPageSource(target, loaded);
-                return;
-            }
-            const mySeq = ++pendingSeq;
-            void loaded.then((src) => {
-                if (
-                    disposed ||
-                    mySeq !== pendingSeq ||
-                    cursors[side] ||
-                    deps.suppressed() ||
-                    (target.pageOf?.() ?? 1) !== curPage ||
-                    !src
-                ) {
-                    return;
-                }
-                enterPageSource(target, src);
-            });
+            const index = deps.sentmapIndex?.() ?? null;
+            if (!index || !index.map.beads.length) return;
+            e.preventDefault();
+            const cur = createPdfCursorFromSource(
+                pdfCursorDeps(side, target),
+                createSentmapCursorSource(
+                    overlaySideOf(side),
+                    index,
+                    deps.dualChunkOf,
+                ),
+            );
+            cursors[side] = cur;
+            pdfBoundMap.set(side, index);
+            pdfBoundOv.set(side, target.overlay);
+            cur.enter();
         };
         doc.addEventListener("keydown", onKeyDown, true);
         triggers.set(side, () => {
-            disposed = true;
-            pendingSeq++;
             doc.removeEventListener("keydown", onKeyDown, true);
         });
     };
@@ -1052,33 +1020,24 @@ export function createCursorHost(deps: CursorHostDeps): CursorHost {
         const target = deps.pdfOf?.(side) ?? null;
         if (!target) {
             dropTrigger(side);
-            if (
-                cursors[side] ||
-                pdfBoundToken.has(side) ||
-                pdfBoundOv.has(side)
-            )
+            if (cursors[side] || pdfBoundMap.has(side) || pdfBoundOv.has(side))
                 dropCursor(side);
             return;
         }
-        const mode = provider.cursorMode(overlaySideOf(side));
-        if (!mode) {
-            if (
-                cursors[side] ||
-                pdfBoundToken.has(side) ||
-                pdfBoundOv.has(side)
-            )
+        const index = deps.sentmapIndex?.() ?? null;
+        if (!index || !index.map.beads.length) {
+            if (cursors[side] || pdfBoundMap.has(side) || pdfBoundOv.has(side))
                 dropCursor(side);
             return;
         }
         if (
             cursors[side] &&
-            mode.kind === "doc" &&
-            pdfBoundToken.get(side) === mode.token &&
+            pdfBoundMap.get(side) === index &&
             pdfBoundOv.get(side) === target.overlay
         ) {
             return;
         }
-        if (cursors[side] || pdfBoundToken.has(side) || pdfBoundOv.has(side)) {
+        if (cursors[side] || pdfBoundMap.has(side) || pdfBoundOv.has(side)) {
             dropCursor(side);
         }
         ensurePdfTrigger(side, target.pane.ownerDocument!);

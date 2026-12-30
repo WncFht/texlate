@@ -19,7 +19,7 @@ from texlate.formats.common import ExportReport
 from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.mock import MockTranslator
 from texlate.pipeline import doc as pipe_doc
-from texlate.pipeline.config import PipelineCallbacks
+from texlate.pipeline.config import PipelineCallbacks, chunk_db_id
 from texlate.pipeline.html import emit_html_artifacts, html_chunk_rows, sanitize_dom
 from texlate.pipeline.share import (
     ShareRejectError,
@@ -29,7 +29,6 @@ from texlate.pipeline.share import (
 )
 from texlate.pipeline.tex.logfix import (
     LlmFixer,
-    TreeRun,
     alogfix_round,
     chunk_spans,
     make_llm_hook,
@@ -92,17 +91,16 @@ class TestLogfix:
             rc=1,
         )
         chunk_ins = {
-            f"0:{c.id}": ChunkIn(chunk_id=f"0:{c.id}", content=c.content, kind="para")
+            (cid := chunk_db_id("main.tex", c.span.start, c.span.end)): ChunkIn(
+                chunk_id=cid, content=c.content, kind="para"
+            )
+            for c in res.chunks
+        }
+        trans = {
+            chunk_db_id("main.tex", c.span.start, c.span.end): bad_trans[c.id]
             for c in res.chunks
         }
         pipe = XlatPipeline(MockTranslator(zh="修好译文"))
-        run = TreeRun(
-            scans=[(main, res)],
-            trans={0: dict(bad_trans)},
-            chunk_ins=chunk_ins,
-            pipe=pipe,
-            engine_name="hjfy-pdflatex",
-        )
         recompiled = CompRes(
             engine="hjfy-pdflatex",
             ok=True,
@@ -116,12 +114,16 @@ class TestLogfix:
 
         rep, last_res, verdict = asyncio.run(
             alogfix_round(
-                run,
-                work,
-                "main.tex",
-                comp_bad,
+                scans={"main.tex": res},
+                translations=trans,
+                chunk_ins=chunk_ins,
+                pipe=pipe,
+                work=work,
+                main_rel="main.tex",
+                res=comp_bad,
                 cap=5,
                 recompile=lambda: (recompiled, Verdict(status="clean")),
+                engine_name="hjfy-pdflatex",
                 seq_marks=True,
             )
         )

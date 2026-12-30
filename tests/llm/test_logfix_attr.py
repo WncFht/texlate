@@ -14,8 +14,9 @@ from conftest import DOC, scan_doc
 
 from texlate.compile.engine import CompRes
 from texlate.compile.log.texlog import LogErrorRecord as LogError
-from texlate.pipeline.tex.logfix import TreeRun, err_signature, err_signatures
+from texlate.pipeline.config import chunk_db_id
 from texlate.pipeline.tex.logfix import attr_localize as _attr_localize
+from texlate.pipeline.tex.logfix import err_signature, err_signatures
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -28,8 +29,8 @@ _BODY = (
 
 def _localize(
     tmp_path: Path, log: str
-) -> tuple[dict[str, dict[str, object]], int, list[int]]:
-    """单文件工程 + 假 CompRes → （归因表，错误总数，全部 chunk.id）。"""
+) -> tuple[dict[str, dict[str, object]], int, list[str]]:
+    """单文件工程 + 假 CompRes → （归因表，错误总数，全部 chunk_db_id）。"""
     return _localize_doc(tmp_path, file_text=DOC % _BODY, scan_body=_BODY, log=log)
 
 
@@ -121,7 +122,7 @@ def test_latex209_and_pdftex_prim_exempt(tmp_path: Path) -> None:
     hits, _n, cids = _localize(
         tmp_path, "(./main.tex\n! Undefined control sequence.\nl.4 \\badcs\n"
     )
-    assert set(hits) == {f"0:{cid}" for cid in cids}
+    assert set(hits) == set(cids)
 
 
 def test_toolchain_backend_aux_exempt(tmp_path: Path) -> None:
@@ -170,17 +171,17 @@ def test_struct_signature_strict_attribution(tmp_path: Path) -> None:
         tmp_path,
         "(./main.tex\n! LaTeX Error: Environment fakeenv undefined.\nl.3 \\begin{fakeenv}\n",
     )
-    assert set(hits) == {f"0:{cid}" for cid in cids}, "块内字面 env 幻觉照常归"
+    assert set(hits) == set(cids), "块内字面 env 幻觉照常归"
     hits, _n, cids = _localize(
         tmp_path,
         "(./main.tex\n! LaTeX Error: Command \\foo already defined.\nl.4 \\newcommand{\\foo}{x}\n",
     )
-    assert set(hits) == {f"0:{cid}" for cid in cids}
+    assert set(hits) == set(cids)
     # 对照：同结构位 undefined_cs → 最近块兜底照常
     hits, _n, cids = _localize(
         tmp_path, "(./main.tex\n! Undefined control sequence.\nl.5 \\badcs\n"
     )
-    assert set(hits) == {f"0:{cid}" for cid in cids}
+    assert set(hits) == set(cids)
 
 
 def test_filelevel_fallback_whitelist(tmp_path: Path) -> None:
@@ -191,11 +192,11 @@ def test_filelevel_fallback_whitelist(tmp_path: Path) -> None:
     hits, _n, cids = _localize(
         tmp_path, "(./main.tex\n! TeX capacity exceeded, sorry [input stack].\n"
     )
-    assert set(hits) == {f"0:{cid}" for cid in cids}
+    assert set(hits) == set(cids)
     hits, _n, _c = _localize(
         tmp_path, "(./main.tex\n! Paragraph ended before \\foo was complete.\n"
     )
-    assert set(hits) == {f"0:{cid}" for cid in cids}
+    assert set(hits) == set(cids)
     hits, _n, _c = _localize(
         tmp_path,
         "(./main.tex\n! Illegal parameter number in definition of \\foo.\n",
@@ -209,7 +210,7 @@ def test_non_infra_error_still_attributed(tmp_path: Path) -> None:
         tmp_path, "(./main.tex\n! Undefined control sequence.\n"
     )
     assert n_err == 1
-    assert set(hits) == {f"0:{cid}" for cid in cids}
+    assert set(hits) == set(cids)
 
 
 def _localize_doc(  # noqa: PLR0913 -- 文件/扫描体/译文/基线四槽可分离是本助手存在意义
@@ -218,22 +219,24 @@ def _localize_doc(  # noqa: PLR0913 -- 文件/扫描体/译文/基线四槽可�
     file_text: str,
     scan_body: str,
     log: str,
-    trans: dict[int, dict[int, str]] | None = None,
+    trans: dict[int, str] | None = None,
     baseline_sigs: set[str] | None = None,
-) -> tuple[dict[str, dict[str, object]], int, list[int]]:
+) -> tuple[dict[str, dict[str, object]], int, list[str]]:
     """``_localize`` 变体：文件内容/扫描体/译文表可分离（译文引入 cs 用例要）。"""
     main = tmp_path / "main.tex"
     main.write_text(file_text, encoding="utf-8")
     scan = scan_doc(scan_body)
-    run = TreeRun(
-        scans=[(main, scan)],
-        trans=trans or {},
-        chunk_ins={},
-        pipe=None,
-    )
+    cids = [chunk_db_id("main.tex", c.span.start, c.span.end) for c in scan.chunks]
+    trans_by_cid = {
+        chunk_db_id("main.tex", c.span.start, c.span.end): trans[c.id]
+        for c in scan.chunks
+        if trans and c.id in trans
+    }
     res = CompRes(engine="fake", ok=False, workdir=tmp_path, log_text=log)
-    hits, n_err = _attr_localize(tmp_path, run, res, baseline_sigs=baseline_sigs)
-    return hits, n_err, [c.id for c in scan.chunks]
+    hits, n_err = _attr_localize(
+        tmp_path, {"main.tex": scan}, trans_by_cid, res, baseline_sigs=baseline_sigs
+    )
+    return hits, n_err, cids
 
 
 def test_undef_cs_outside_chunk_exempt(tmp_path: Path) -> None:
@@ -279,9 +282,9 @@ def test_undef_cs_translation_introduced_attributed(tmp_path: Path) -> None:
         file_text=DOC % zh,
         scan_body=_BODY,
         log="(./main.tex\n! Undefined control sequence.\nl.3 \\badcs\n",
-        trans={0: {0: zh}},
+        trans={0: zh},
     )
-    assert set(hits) == {f"0:{cid}" for cid in cids}
+    assert set(hits) == set(cids)
 
 
 def test_err_signature_keys_undef_cs_on_culprit() -> None:
@@ -313,7 +316,7 @@ def test_baseline_sigs_filter_en_carried(tmp_path: Path) -> None:
     hits0, _n, cids = _localize_doc(
         tmp_path, file_text=DOC % _BODY, scan_body=_BODY, log=log
     )
-    assert set(hits0) == {f"0:{cid}" for cid in cids}
+    assert set(hits0) == set(cids)
     # 基线只含 undefined_cs 标记 → 过滤后 infra 错本不归因 → 空归因
     sig = err_signatures(
         CompRes(

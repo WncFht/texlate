@@ -475,6 +475,7 @@ describe("Track 2A: pdfCards 使用 annotationlayerrendered 替代全局 Mutatio
         createRoot((d) => {
             dispose = d;
             usePdfCards({
+                side: "original",
                 session: () =>
                     ({
                         loaded: () => true,
@@ -494,16 +495,11 @@ describe("Track 2A: pdfCards 使用 annotationlayerrendered 替代全局 Mutatio
                     resolveDest: async () => null,
                     ensureAllPages: async () => {},
                     ensureAllDestPoints: async () => {},
-                    hitTlxsAt: () => null,
-                    tlxsRectsOf: () => [],
-                    hasTlxsOnPage: () => false,
-                    tlxsIdsOnPage: () => [],
-                    ensureTlxsPage: async () => {},
+                    extractSiteContexts: async () => [],
                     abort: () => {},
                 },
                 pageDiv: () => undefined,
                 citeIndex: () => undefined,
-                citeMeta: () => undefined,
             });
         });
 
@@ -540,8 +536,8 @@ describe("Track 2A: pdfCards 使用 annotationlayerrendered 替代全局 Mutatio
     });
 });
 
-describe("Track 2A: pdfDestIndex 无冗余 pageObjCache、skipTlxs 与 needSeq 懒扫", () => {
-    it("直接调用 doc.getPage（无冗余 pageObjCache），且 skipTlxs 跳过 tlxs.* 同时保留 cite.*", async () => {
+describe("Track 2A: pdfDestIndex 无冗余 pageObjCache 与 needSeq 懒扫（已退役 tlxs.*）", () => {
+    it("直接调用 doc.getPage（无冗余 pageObjCache），且跳过隐藏注解并保留 cite.*", async () => {
         const getPageCalls: number[] = [];
         const doc = {
             getPage: async (n: number) => {
@@ -585,12 +581,10 @@ describe("Track 2A: pdfDestIndex 无冗余 pageObjCache、skipTlxs 与 needSeq �
             pdfDoc: () => doc,
             numPages: () => 20,
             currentPage: () => 1,
-            skipTlxs: () => true,
         });
 
         await idx.scanPage(1, { needSeq: false });
         expect(getPageCalls).toEqual([1]);
-        expect(idx.hasTlxsOnPage(1)).toBe(false);
         expect(idx.destNames.has("cite.a")).toBe(true);
         await idx.scanPage(1, { needSeq: true });
         expect(getPageCalls).toEqual([1, 1]);

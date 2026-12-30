@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import bisect
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -12,12 +13,13 @@ from typing import TYPE_CHECKING, Final
 
 from texlate.compile.align.docorder import _doc_order
 from texlate.compile.align.geomap import (
-    build_geomap_v2,
+    GEOMAP_VERSION,
+    PairedPos,
+    assemble_geomap_v2,
     geomap_meta_name,
-    load_geomap_meta,
-    load_pdf_page_dims,
-    parse_pos_sidecar,
-    save_geomap_meta,
+    load_paired_pos,
+    pos_covers_chunks,
+    seqpos_from_pos,
 )
 from texlate.compile.align.match import (
     _CITE_GAP,
@@ -61,7 +63,7 @@ _DEFAULT_CHAR_STREAM = _char_stream
 
 _CACHE = "seqpos.json"
 _SENTMAP = "sentmap.json"
-SEQPOS_CACHE_VERSION: Final = 8
+SEQPOS_CACHE_VERSION: Final = 9
 
 
 @dataclass(slots=True)
@@ -657,6 +659,20 @@ def _load_dual_dict(
     return loaded if isinstance(loaded, dict) else None
 
 
+def read_sentmap_state(path: Path) -> tuple[str | None, bool]:
+    """单次读字节计算 ``sentmap.json`` 的 ``(sha256, is_v2)``，消除重复读盘与 TOCTOU。"""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None, False
+    sha = hashlib.sha256(raw).hexdigest()
+    try:
+        doc = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return sha, False
+    return sha, isinstance(doc, dict) and doc.get("v") == GEOMAP_VERSION
+
+
 def _read_align_cache(
     cache_path: Path,
     sentmap_path: Path,
@@ -677,18 +693,21 @@ def _read_align_cache(
     ):
         return None
     sm_sha = cached.get("sentmap_sha256")
-    if isinstance(sm_sha, str) and sm_sha:
-        # 校验 sentmap.json 实体文件存在；热路径跳过全量摘要重算，/sentmap 与懒算路径保持完整校验
-        if not sentmap_path.is_file() or (
-            verify_sentmap_sha and _sha256_file(sentmap_path) != sm_sha
-        ):
-            return None
-        return BuildAlignResult(
-            seqpos=cached["seqpos"],
-            sentmap_sha256=sm_sha,
-            sentmap_path=sentmap_path,
-        )
-    return BuildAlignResult(seqpos=cached["seqpos"])
+    if not (isinstance(sm_sha, str) and sm_sha):
+        return BuildAlignResult(seqpos=cached["seqpos"])
+    # 校验 sentmap.json 实体文件存在；热路径跳过全量摘要重算，/sentmap 与懒算路径保持单次读校验
+    if verify_sentmap_sha:
+        cur_sha, is_v2 = read_sentmap_state(sentmap_path)
+        valid = cur_sha == sm_sha and is_v2
+    else:
+        valid = sentmap_path.is_file()
+    if not valid:
+        return None
+    return BuildAlignResult(
+        seqpos=cached["seqpos"],
+        sentmap_sha256=sm_sha,
+        sentmap_path=sentmap_path,
+    )
 
 
 def read_align_cache_fast(  # noqa: PLR0913 -- 与 align_for_build 保持一致的显式路径与指纹参数
@@ -801,6 +820,9 @@ def _write_align_cache(  # noqa: PLR0913 -- 双产物落盘参数显式传入
                 out_sm_path = sentmap_path
         except OSError as exc:
             log.debug("sentmap: cache write failed: %s", exc)
+    else:
+        with contextlib.suppress(OSError):
+            sentmap_path.unlink(missing_ok=True)
 
     cache_payload: dict[str, Any] = {
         "v": SEQPOS_CACHE_VERSION,
@@ -822,6 +844,24 @@ def _write_align_cache(  # noqa: PLR0913 -- 双产物落盘参数显式传入
     )
 
 
+def _promote_sentmap_v2(
+    sentmap: dict[str, Any] | None, fingerprint: dict[str, Any]
+) -> dict[str, Any] | None:
+    if sentmap is None or sentmap.get("v") == GEOMAP_VERSION:
+        return sentmap
+    beads = sentmap.get("beads") if isinstance(sentmap.get("beads"), list) else []
+    return {
+        "v": GEOMAP_VERSION,
+        "pdf_sha": {
+            "en": str(fingerprint["en_sha256"]),
+            "zh": str(fingerprint["zh_sha256"]),
+        },
+        "dual_sha": str(fingerprint["dual_sha256"]),
+        "sents": beads,
+        "maths": [],
+    }
+
+
 def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显式传入
     en_pdf: Path,
     zh_pdf: Path,
@@ -833,8 +873,9 @@ def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显
     known_shas: tuple[str | None, str | None, str | None] | None = None,
     math_entries: Sequence[tuple[int, int, str, int, str]] | None = None,
     sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None = None,
+    en_atoms_override: Mapping[int, Sequence[tuple[int, int, int]]] | None = None,
 ) -> BuildAlignResult | None:
-    """懒算并缓存 ``seqpos.json`` 与可选 ``sentmap.json``（含 ``.pos`` 旁车时输出 ``v=2``）。"""
+    """懒算并缓存 ``seqpos.json`` 与 ``sentmap.json`` ``v=2``（``.pos`` 覆盖率优先门控）。"""
     loaded_dual = _load_dual_dict(dual_path, dual)
     chunks = loaded_dual.get("chunks") if loaded_dual is not None else None
     if (
@@ -855,49 +896,57 @@ def align_for_build(  # noqa: PLR0913 -- 指纹校验与双产物落盘参数显
     pairs = al.get("pairs") if isinstance(al, dict) else None
     en_pos = en_pdf.with_suffix(".pos")
     zh_pos = zh_pdf.with_suffix(".pos")
-    has_pos = en_pos.is_file() or zh_pos.is_file()
-    en_dests = _read_pdf_tlxs(en_pdf)
-    zh_dests = _read_pdf_tlxs(zh_pdf) if en_dests else {}
     native_skipped = False
     try:
-        if _native_tlxs_covered(en_dests, zh_dests, chunks):
-            seqpos = _seqpos_from_tlxs(en_dests, zh_dests, chunks)
-            sentmap: dict[str, Any] | None = None
-            native_skipped = not has_pos
-        else:
-            seqpos, sentmap = _compute_alignment(
+        paired = (
+            load_paired_pos(
                 en_pdf,
                 zh_pdf,
-                chunks,
-                source_root=source_root,
-                pairs=pairs,
-                with_sentmap=True,
+                en_pos,
+                zh_pos,
+                cache_path.with_name(geomap_meta_name()),
+                math_entries=math_entries,
+                sent_groups_by_seq=sent_groups_by_seq,
+                en_atoms_override=en_atoms_override,
             )
-        if has_pos:
-            meta_path = cache_path.with_name(geomap_meta_name())
-            eff_maths: Sequence[tuple[int, int, str, int, str]]
-            eff_sg: Mapping[int, Sequence[Sequence[int]]]
-            if math_entries is not None or sent_groups_by_seq is not None:
-                eff_maths = math_entries or ()
-                eff_sg = sent_groups_by_seq or {}
-                save_geomap_meta(meta_path, eff_maths, eff_sg)
+            if en_pos.is_file() or zh_pos.is_file()
+            else PairedPos()
+        )
+        if pos_covers_chunks(paired.en_sents, paired.zh_sents, chunks):
+            seqpos = seqpos_from_pos(paired.en_sents, paired.zh_sents, chunks)
+            sentmap: dict[str, Any] | None = assemble_geomap_v2(
+                paired,
+                en_sha=str(fingerprint["en_sha256"]),
+                zh_sha=str(fingerprint["zh_sha256"]),
+                dual_sha=str(fingerprint["dual_sha256"]),
+                chunks=chunks,
+            )
+        else:
+            en_dests = _read_pdf_tlxs(en_pdf)
+            zh_dests = _read_pdf_tlxs(zh_pdf) if en_dests else {}
+            if _native_tlxs_covered(en_dests, zh_dests, chunks):
+                seqpos = _seqpos_from_tlxs(en_dests, zh_dests, chunks)
+                sentmap = None
+                native_skipped = not paired.has_samples
             else:
-                eff_maths, eff_sg = load_geomap_meta(meta_path)
-            en_samples = parse_pos_sidecar(en_pos) if en_pos.is_file() else []
-            zh_samples = parse_pos_sidecar(zh_pos) if zh_pos.is_file() else []
-            if en_samples or zh_samples:
-                sentmap = build_geomap_v2(
-                    en_samples=en_samples,
-                    zh_samples=zh_samples,
-                    en_page_dims=load_pdf_page_dims(en_pdf) if en_samples else None,
-                    zh_page_dims=load_pdf_page_dims(zh_pdf) if zh_samples else None,
+                seqpos, sentmap = _compute_alignment(
+                    en_pdf,
+                    zh_pdf,
+                    chunks,
+                    source_root=source_root,
+                    pairs=pairs,
+                    with_sentmap=True,
+                )
+            if paired.has_samples:
+                sentmap = assemble_geomap_v2(
+                    paired,
                     en_sha=str(fingerprint["en_sha256"]),
                     zh_sha=str(fingerprint["zh_sha256"]),
                     dual_sha=str(fingerprint["dual_sha256"]),
-                    math_entries=eff_maths,
                     base_sentmap=sentmap,
-                    sent_groups_by_seq=eff_sg,
+                    chunks=chunks,
                 )
+        sentmap = _promote_sentmap_v2(sentmap, fingerprint)
     except Exception as exc:  # noqa: BLE001 -- 对位失败降级不炸 reader
         log.warning("seqpos: compute failed for %s: %s", cache_path.parent.name, exc)
         return None

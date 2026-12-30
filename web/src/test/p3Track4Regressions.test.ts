@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
 import { render } from "solid-js/web";
 import type { TaskSnapshot } from "../api/client";
-import { mergeRichTask } from "../reader/state/readerStore";
+import { createOverlayHost } from "../reader/state/overlayHost";
 import { createNavController } from "../reader/state/navController";
 import { snapshotHit } from "../reader/cmd/hitContext";
 import {
@@ -100,88 +100,8 @@ function makeSnap(over: Partial<TaskSnapshot> = {}): TaskSnapshot {
     };
 }
 
-describe("P0 #17: mergeRichTask protects rich snapshot against sparse /api/tasks", () => {
-    it("retains usage, warnings, artifacts, options, glossary when incoming row omits those keys", () => {
-        const rich = makeSnap();
-        const sparse = {
-            task_id: rich.task_id,
-            kind: rich.kind,
-            status: rich.status,
-            progress: rich.progress,
-            message: rich.message,
-            counters: rich.counters,
-            error: null,
-            published_rev: rich.published_rev,
-            published_engine: rich.published_engine,
-            last_seq: rich.last_seq,
-            created_at: rich.created_at,
-            updated_at: 1700000200,
-            model: rich.model,
-        } as TaskSnapshot;
-        const merged = mergeRichTask(rich, sparse);
-        expect(merged.usage).toEqual(rich.usage);
-        expect(merged.warnings).toEqual(rich.warnings);
-        expect(merged.artifacts).toEqual(rich.artifacts);
-        expect(merged.options).toEqual(rich.options);
-        expect(merged.glossary).toEqual(rich.glossary);
-        expect(merged.updated_at).toBe(1700000200);
-    });
-
-    it("updates/clears fields when full snapshot explicitly provides keys", () => {
-        const rich = makeSnap();
-        const fullCleared = makeSnap({
-            usage: undefined,
-            warnings: [],
-            artifacts: {},
-            options: undefined,
-            glossary: undefined,
-            updated_at: 1700000300,
-        });
-        const merged = mergeRichTask(rich, fullCleared);
-        expect(merged.usage).toBeUndefined();
-        expect(merged.warnings).toEqual([]);
-        expect(merged.artifacts).toEqual({});
-        expect(merged.options).toBeUndefined();
-        expect(merged.glossary).toBeUndefined();
-    });
-
-    it("never inherits usage, warnings, or artifacts on terminal -> active rerun", () => {
-        const rich = makeSnap({ status: "done" });
-        const rerunSparse = {
-            task_id: rich.task_id,
-            kind: rich.kind,
-            status: "queued",
-            progress: 0,
-            message: "re-queued",
-            counters: {},
-            error: null,
-            published_rev: 0,
-            last_seq: 43,
-            created_at: rich.created_at,
-            updated_at: 1700000400,
-        } as TaskSnapshot;
-        const merged = mergeRichTask(rich, rerunSparse);
-        expect(merged.status).toBe("queued");
-        expect(merged.usage).toBeUndefined();
-        expect(merged.warnings).toBeUndefined();
-        expect(merged.artifacts).toBeUndefined();
-        expect(merged.options).toEqual(rich.options);
-        expect(merged.glossary).toEqual(rich.glossary);
-    });
-
-    it("replaces snapshot cleanly when task_id differs", () => {
-        const rich = makeSnap({ task_id: "t_1" });
-        const other = makeSnap({
-            task_id: "t_2",
-            usage: undefined,
-            warnings: [],
-            artifacts: {},
-        });
-        const merged = mergeRichTask(rich, other);
-        expect(merged.task_id).toBe("t_2");
-        expect(merged.usage).toBeUndefined();
-    });
-});
+// P0 #17 (Phase 2 upgrade): replaced mergeRichTask with three-slot taskStore isolation
+// (tested directly in storeAndReaderPerf.test.ts & phase2Contracts.test.ts).
 
 describe("P0 #18: taskStats formatting, by_stage table, warnings & TaskRow engine badge", () => {
     it("formats integers, compact tokens, throughput, warning tags, and stage order", () => {
@@ -442,7 +362,7 @@ describe("P0 #19: PDF view chunk hitContext, retx capability & ?seq=N deep link"
                 setSyncing: vi.fn(),
                 setZoom: vi.fn(),
             } as unknown as Parameters<typeof createNavController>[0];
-            const nav = createNavController(fakeStore);
+            const nav = createNavController(fakeStore, createOverlayHost());
             expect(nav.deepSeqTarget("translated")).toEqual({
                 page: 4,
                 fraction: 0.45,

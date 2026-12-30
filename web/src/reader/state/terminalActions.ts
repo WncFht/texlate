@@ -8,7 +8,7 @@ import {
     errText,
     type SharePackResponse,
     type TaskChunkRow,
-    type TaskSnapshot,
+    type TaskRow,
     type TaskStatus,
 } from "../../api/client";
 import { hrefOf, navigate } from "../../router";
@@ -53,7 +53,7 @@ export function createTaskRetry(deps: {
             }
             batch(() => {
                 taskStore.resetLive(taskId, { pin: true });
-                taskStore.patch(taskId, {
+                taskStore.patchCore(taskId, {
                     status: res.status,
                     stage: undefined,
                     message: undefined,
@@ -83,7 +83,7 @@ const HTML_FALLBACK_CODES: ReadonlySet<string> = new Set([
     "no_latex_source",
 ]);
 
-export function createHtmlFallback(deps: { task(): TaskSnapshot | null }) {
+export function createHtmlFallback(deps: { task(): TaskRow | null }) {
     const [htmlBusy, setHtmlBusy] = createSignal(false);
     const [htmlErr, setHtmlErr] = createSignal("");
 
@@ -102,13 +102,15 @@ export function createHtmlFallback(deps: { task(): TaskSnapshot | null }) {
         setHtmlBusy(true);
         setHtmlErr("");
         try {
-            const options: Record<string, unknown> = { ...(s.options ?? {}) };
+            const options: Record<string, unknown> = {
+                ...("options" in s ? (s.options ?? {}) : {}),
+            };
             delete options.idempotency_key;
             options.source = "html";
             const res = await api.translate(s.arxiv_id, {
                 model: s.model,
                 target_lang: s.target_lang,
-                glossary: s.glossary,
+                glossary: "glossary" in s ? s.glossary : undefined,
                 options,
             });
             navigate(hrefOf({ page: "reader", taskId: res.task_id }), {

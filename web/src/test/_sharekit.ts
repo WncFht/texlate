@@ -64,11 +64,20 @@ export const shareReaderInfo = (tid: string): ReaderInfo => ({
     },
 });
 
-/** 分享族快照桩：fakes.snap 归一 status↔progress，补 arxiv_id（canShare 门要） */
+/** 分享族快照桩：fakes.snap 归一 status↔progress，补 arxiv_id 与后端单源 shareable 标志 */
 export const shareSnap = (
     tid: string,
     over: Partial<TaskSnapshot> = {},
-): TaskSnapshot => snap(tid, { arxiv_id: "2501.14787", ...over });
+): TaskSnapshot => {
+    const base = snap(tid, { arxiv_id: "2501.14787", ...over });
+    if (over.shareable === undefined) {
+        base.shareable =
+            (base.status === "done" || base.status === "partial") &&
+            (base.kind === "arxiv" || base.kind === "upload_tex") &&
+            Boolean(base.arxiv_id);
+    }
+    return base;
+};
 
 /** beforeEach 统一复位 + 默认回执；fetch 桩 404 → dual.json 缺席（pdf 视图不受影响） */
 export function resetShareMocks(mocks: ShareMocks, tid: string) {

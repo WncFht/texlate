@@ -2,7 +2,7 @@
 // 样式：discover.css / cite.css（零内联样式）；文案直读 t.cite.* / t.citeTran.*。
 
 import { createSignal, Show } from "solid-js";
-import { api, apiErrText, type TaskSnapshot } from "../api/client";
+import { api, apiErrText, type TaskRow } from "../api/client";
 import { taskStore } from "../stores/tasks";
 import type { TaskLive } from "../stores/liveFrames";
 import { toast } from "../stores/toastStore";
@@ -13,7 +13,7 @@ import { refViewOf, type RefView } from "../library";
 
 export interface RefTaskChipProps {
     arxivId: string;
-    task?(): TaskSnapshot | undefined;
+    task?(): TaskRow | undefined;
     live?(): TaskLive | undefined;
     onTranslate?(): void | Promise<unknown>;
     onAuth?(taskId: string): void;
@@ -24,7 +24,7 @@ export function RefTaskChip(props: RefTaskChipProps) {
     const [busy, setBusy] = createSignal(false);
 
     const row = () => props.task?.() ?? taskStore.taskByArxiv(props.arxivId);
-    const liveOf = (r: TaskSnapshot | undefined) =>
+    const liveOf = (r: TaskRow | undefined) =>
         r ? taskStore.live(r.task_id) : undefined;
     const view = (): RefView =>
         refViewOf(row(), props.live?.() ?? liveOf(row()));
@@ -33,7 +33,7 @@ export function RefTaskChip(props: RefTaskChipProps) {
         try {
             const res = await api.retry(taskId);
             taskStore.resetLive(taskId, { pin: false });
-            taskStore.patch(taskId, {
+            taskStore.patchCore(taskId, {
                 status: res.status,
                 stage: undefined,
                 message: undefined,

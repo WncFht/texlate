@@ -459,6 +459,9 @@ def test_fixloop_tail_salvage_passes_best_effort_true(tmp_path: Path) -> None:
     class _BestEffortEngine(_StubEngine):
         family = "xetex"
 
+        def env(self) -> dict[str, str]:
+            return {}
+
         def compile(self, wdir: Path, main: str, **kw: object) -> CompRes:
             be = bool(kw.get("best_effort", False))
             seen_best_effort.append(be)

@@ -30,7 +30,6 @@ from texlate.llm.types import DEFAULT_CONCURRENCY
 from texlate.pipeline.config import RunConfig, chunk_db_id
 from texlate.pipeline.tex.artifacts import _build_tlxs_sent_groups
 from texlate.pipeline.tex.logfix import (
-    TreeRun,
     alogfix_round,
     logfix_event_summary,
     resplice_files,
@@ -140,16 +139,14 @@ def test_resplice_files_continuous_math_ids_and_reject_propagates(
     f0.write_text(src0, encoding="utf-8")
     f1.write_text(src1, encoding="utf-8")
     s0, s1 = parse_tex(src0), parse_tex(src1)
-    run = TreeRun(
-        scans=[(f0, s0), (f1, s1)],
-        trans={
-            0: {s0.chunks[0].id: "甲段含公式 [[MATH_1]] 中文译文。"},
-            1: {s1.chunks[0].id: "乙段含公式 [[MATH_1]] 中文译文。"},
-        },
-        chunk_ins={},
-        pipe=None,  # type: ignore[arg-type]
-        engine_name="hjfy-pdflatex",
-    )
+    cid0 = chunk_db_id("main.tex", s0.chunks[0].span.start, s0.chunks[0].span.end)
+    cid1 = chunk_db_id("sec.tex", s1.chunks[0].span.start, s1.chunks[0].span.end)
+    scans = {"main.tex": s0, "sec.tex": s1}
+    trans = {
+        cid0: "甲段含公式 [[MATH_1]] 中文译文。",
+        cid1: "乙段含公式 [[MATH_1]] 中文译文。",
+    }
+    spans_by_file: dict[str, dict[str, tuple[int, int]]] = {}
     captured_prep: dict[str, Any] = {}
 
     def _fake_prepare(
@@ -170,7 +167,16 @@ def test_resplice_files_continuous_math_ids_and_reject_propagates(
         return {}
 
     monkeypatch.setattr("texlate.pipeline.tex.logfix.prepare_build", _fake_prepare)
-    resplice_files(run, tmp_path, "main.tex", {0, 1}, seq_marks=True)
+    resplice_files(
+        scans,
+        trans,
+        tmp_path,
+        "main.tex",
+        {"main.tex", "sec.tex"},
+        spans_by_file=spans_by_file,
+        engine_name="hjfy-pdflatex",
+        seq_marks=True,
+    )
     assert captured_prep["expect_cjk"] is True
     assert "\\TlxMB{1}" in f0.read_text(encoding="utf-8")
     assert "\\TlxMB{2}" in f1.read_text(encoding="utf-8")
@@ -181,18 +187,45 @@ def test_resplice_files_continuous_math_ids_and_reject_propagates(
 
     monkeypatch.setattr("texlate.pipeline.tex.logfix.prepare_build", _reject)
     with pytest.raises(InjectRejectError, match="latex209"):
-        resplice_files(run, tmp_path, "main.tex", {0}, seq_marks=True)
-    assert 0 not in run.spans
+        resplice_files(
+            scans,
+            trans,
+            tmp_path,
+            "main.tex",
+            {"main.tex"},
+            spans_by_file=spans_by_file,
+            engine_name="hjfy-pdflatex",
+            seq_marks=True,
+        )
+    assert "main.tex" not in spans_by_file
 
-    # run.expect_cjk=False propagates cleanly
+    # expect_cjk=False propagates cleanly
     monkeypatch.setattr("texlate.pipeline.tex.logfix.prepare_build", _fake_prepare)
-    run.expect_cjk = False
-    resplice_files(run, tmp_path, "main.tex", {0}, seq_marks=True)
+    resplice_files(
+        scans,
+        trans,
+        tmp_path,
+        "main.tex",
+        {"main.tex"},
+        spans_by_file=spans_by_file,
+        engine_name="hjfy-pdflatex",
+        expect_cjk=False,
+        seq_marks=True,
+    )
     assert captured_prep["expect_cjk"] is False
 
     # alogfix_round catches InjectRejectError and records rep["note"] safely
     monkeypatch.setattr("texlate.pipeline.tex.logfix.prepare_build", _fake_prepare)
-    resplice_files(run, tmp_path, "main.tex", {0}, seq_marks=False)
+    resplice_files(
+        scans,
+        trans,
+        tmp_path,
+        "main.tex",
+        {"main.tex"},
+        spans_by_file=spans_by_file,
+        engine_name="hjfy-pdflatex",
+        seq_marks=False,
+    )
     monkeypatch.setattr("texlate.pipeline.tex.logfix.prepare_build", _reject)
     bad_src = f0.read_text(encoding="utf-8")
     bad_line = next(i + 1 for i, ln in enumerate(bad_src.splitlines()) if "甲段" in ln)
@@ -204,22 +237,27 @@ def test_resplice_files_continuous_math_ids_and_reject_propagates(
         parsed_log=parse_log_text(log_text, project_root=tmp_path),
         rc=1,
     )
-    run.pipe = XlatPipeline(MockTranslator(zh="新译文"))
-    run.chunk_ins = {
-        f"0:{s0.chunks[0].id}": ChunkIn(
-            chunk_id=f"0:{s0.chunks[0].id}",
+    pipe = XlatPipeline(MockTranslator(zh="新译文"))
+    chunk_ins = {
+        cid0: ChunkIn(
+            chunk_id=cid0,
             content=s0.chunks[0].content,
             kind="para",
         )
     }
     rep, _res, v_lf = asyncio.run(
         alogfix_round(
-            run,
-            tmp_path,
-            "main.tex",
-            comp_bad,
+            scans=scans,
+            translations=trans,
+            chunk_ins=chunk_ins,
+            pipe=pipe,
+            work=tmp_path,
+            main_rel="main.tex",
+            res=comp_bad,
             cap=1,
             recompile=lambda: pytest.fail("must not recompile after reject"),
+            engine_name="hjfy-pdflatex",
+            spans_by_file=spans_by_file,
             seq_marks=True,
         )
     )

@@ -2,7 +2,6 @@ import {
     isFailed,
     isTerminal,
     type TaskRow,
-    type TaskSnapshot,
     type TaskStage,
     type TaskStatus,
 } from "./api/client";
@@ -47,7 +46,7 @@ export interface RefView {
  * 无 live 帧时直读行快照 status/progress/counters。
  */
 export function refViewOf(
-    row: TaskSnapshot | undefined,
+    row: TaskRow | undefined,
     live?: TaskLive | undefined,
 ): RefView {
     if (!row) {
@@ -71,7 +70,10 @@ export function refViewOf(
     const base = {
         taskId: row.task_id,
         status: st,
-        queuePos: st === "queued" ? row.queue_position : undefined,
+        queuePos:
+            st === "queued" && "queue_position" in row
+                ? row.queue_position
+                : undefined,
         failedChunks,
         stage,
     };
@@ -115,7 +117,7 @@ export function indexBestByArxiv<T extends TaskRow>(
     return out;
 }
 
-export const paperLabel = (task: TaskSnapshot) =>
+export const paperLabel = (task: TaskRow) =>
     task.title || task.arxiv_id || task.source_name || task.task_id;
 
 export function searchWords(query: string): string[] {
@@ -136,7 +138,7 @@ export function searchWords(query: string): string[] {
     return tokens.map((tok) => tok.toLowerCase());
 }
 
-export function matchesPaper(task: TaskSnapshot, words: string[]): boolean {
+export function matchesPaper(task: TaskRow, words: string[]): boolean {
     const text = [
         task.title,
         task.arxiv_id,
@@ -157,8 +159,8 @@ export function matchesPaper(task: TaskSnapshot, words: string[]): boolean {
 }
 
 /** 只有能直接阅读且具有 arXiv 标识的记录共用一张卡。运行中、失败和上传任务各自留行。 */
-export function groupPapers(rows: readonly TaskSnapshot[]) {
-    const groups = new Map<string, TaskSnapshot[]>();
+export function groupPapers<T extends TaskRow>(rows: readonly T[]) {
+    const groups = new Map<string, T[]>();
     for (const row of rows) {
         const key = canRead(row) && canonArxivKey(row.arxiv_id);
         const id = key ? "paper:" + key : "task:" + row.task_id;
@@ -169,7 +171,7 @@ export function groupPapers(rows: readonly TaskSnapshot[]) {
     return groups;
 }
 
-function editionVersion(task: TaskSnapshot): number {
+function editionVersion(task: TaskRow): number {
     const { ver } = canonStrip(task.arxiv_id ?? "");
     return ver != null && ver >= 1 ? ver : 0;
 }
@@ -178,7 +180,7 @@ function editionVersion(task: TaskSnapshot): number {
  * 同篇多译本中选出主行：优先最近读过的可读译本，再优先可读、
  * 完整译文（done）；双方均带显式 arXiv 版本号时取更高版本，否则取最新创建。
  */
-export function primaryEdition(group: readonly TaskSnapshot[]): TaskSnapshot {
+export function primaryEdition<T extends TaskRow>(group: readonly T[]): T {
     return [...group].sort((a, b) => {
         const aRead = canRead(a) ? (a.last_read_at ?? 0) : 0;
         const bRead = canRead(b) ? (b.last_read_at ?? 0) : 0;
@@ -196,14 +198,14 @@ export function primaryEdition(group: readonly TaskSnapshot[]): TaskSnapshot {
     })[0];
 }
 
-export function nonDefaultEngine(task: TaskSnapshot): string | null {
+export function nonDefaultEngine(task: TaskRow): string | null {
     const eng = task.published_engine;
     if (!eng || eng === DEFAULT_ENGINE) return null;
     if (task.kind === "arxiv_html" && eng === "html") return null;
     return eng;
 }
 
-export function editionLabel(task: TaskSnapshot): string {
+export function editionLabel(task: TaskRow): string {
     const v = arxivVersionTag(task.arxiv_id);
     const model = task.model || t.home.modelUnknown;
     const html = task.kind === "arxiv_html" ? t.kind.arxiv_html : "";
@@ -217,10 +219,10 @@ export function editionLabel(task: TaskSnapshot): string {
     return [v, model, html, eng, lang, partial].filter(Boolean).join(" · ");
 }
 
-export function editionsOf(
-    tasks: readonly TaskSnapshot[],
+export function editionsOf<T extends TaskRow>(
+    tasks: readonly T[],
     arxivId?: string | null,
-) {
+): T[] {
     const key = canonArxivKey(arxivId);
     return key
         ? tasks
@@ -231,7 +233,7 @@ export function editionsOf(
         : [];
 }
 
-export function editionInfo(task: TaskSnapshot) {
+export function editionInfo(task: TaskRow) {
     const date = new Date(
         task.created_at < 1e12 ? task.created_at * 1000 : task.created_at,
     );

@@ -87,8 +87,7 @@ const writeSavedSideWidth = (width: number): void => {
     }
 };
 
-const OVERLAY_SEL =
-    "dialog[open], .fig-lightbox, .paper-dialog, .reader-pop, .kbd-help-card, .help-ov, .kbd-help, .findbar, .floatbar, .share-pop, .stats-pop, .refs-panel, .tb-menu";
+// PdfSidebar 作为标准层注册进 overlayHost.EscStack，删除 13 选择器 OVERLAY_SEL 与自建 Escape keydown。
 
 // ================================================================ PDF.js 滚动抑制
 
@@ -319,6 +318,7 @@ export function PdfSidebar(props: {
     session(): PdfSession | null;
     onClose(): void;
     triggerEl?(): HTMLElement | undefined;
+    dismissBlocked?(target: Node, ev?: Event): boolean;
     onOutlineJump?(dest: unknown): void;
 }) {
     const [tab, setTab] = createSignal<SideTab>("outline");
@@ -433,8 +433,7 @@ export function PdfSidebar(props: {
         });
     });
 
-    // 挂冒泡监听让全局 EscStack（editor > cite > find > menu > info > help > sel）
-    // 优先消费 Escape；外部点击跳过触发钮与已打开的顶层浮层，避免误关抽屉背后的弹层。
+    // Escape 统一由 overlayHost.EscStack("sidebar") 接管；此处仅处理外部点击收起。
     createEffect(() => {
         if (!props.open) return;
         const onDown = (e: PointerEvent) => {
@@ -443,27 +442,12 @@ export function PdfSidebar(props: {
             if (sideEl?.contains(target)) return;
             const trigger = props.triggerEl?.();
             if (trigger?.contains(target)) return;
-            if (target instanceof Element && target.closest(OVERLAY_SEL))
-                return;
+            if (props.dismissBlocked?.(target, e)) return;
             props.onClose();
-        };
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key !== "Escape" || e.defaultPrevented) return;
-            if (
-                e.target instanceof Element &&
-                (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) ||
-                    (e.target as HTMLElement).isContentEditable)
-            )
-                return;
-            if (document.querySelector(OVERLAY_SEL)) return;
-            props.onClose();
-            props.triggerEl?.()?.focus();
         };
         document.addEventListener("pointerdown", onDown);
-        document.addEventListener("keydown", onKey);
         onCleanup(() => {
             document.removeEventListener("pointerdown", onDown);
-            document.removeEventListener("keydown", onKey);
         });
     });
 

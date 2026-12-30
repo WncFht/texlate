@@ -88,9 +88,12 @@ from texlate.latex.reconstruct.math_mark import (
 )
 from texlate.latex.reconstruct.sent_mark import (
     MAX_TLXS_GROUPS,
+    TLXS_NON_PROSE_CTX,
     TLXS_SEQ_STRIDE,
     apply_tlxs_marks,
+    compute_en_atomic_groups,
     compute_tlxs_groups,
+    expand_ph_map,
     tlxs_id,
 )
 from texlate.latex.reconstruct.validate import (
@@ -112,6 +115,7 @@ __all__ = [
     "TLXM_CLOSE_RX",
     "TLXM_INNER_RX",
     "TLXM_OPEN_RX",
+    "TLXS_NON_PROSE_CTX",
     "TLXS_OPEN_RX",
     "TLXS_SEQ_STRIDE",
     "_BRACE_TOK_RX",
@@ -165,9 +169,11 @@ __all__ = [
     "cjk_punct_close_guard",
     "cjk_punct_macro_break_fix",
     "collect_math_marks",
+    "compute_en_atomic_groups",
     "compute_tlxs_groups",
     "dblbrace_arg_fix",
     "emit_anchor",
+    "expand_ph_map",
     "in_env_args",
     "inject_display_inner_mark",
     "post_display_math_punct_fix",

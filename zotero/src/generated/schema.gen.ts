@@ -273,6 +273,23 @@ export interface components {
       author?: boolean;
       title?: boolean;
     };
+    GeomapMath: {
+      d: 0 | 1;
+      e: unknown[][];
+      id: number;
+      s: number;
+      t: string;
+      tok: string;
+      z: unknown[][];
+    };
+    GeomapSent: {
+      e: unknown[][];
+      eo?: unknown[];
+      id?: number;
+      s: number;
+      z: unknown[][];
+      zo?: unknown[];
+    };
     HTTPValidationError: {
       detail?: components["schemas"]["ValidationError"][];
     };
@@ -481,6 +498,13 @@ export interface components {
     RouteUpdateRequest: {
       channel_id?: string;
       model?: string;
+    };
+    SentMapV2: {
+      dual_sha?: string;
+      maths?: components["schemas"]["GeomapMath"][];
+      pdf_sha?: Record<string, string>;
+      sents: components["schemas"]["GeomapSent"][];
+      v?: 2;
     };
     SeqPosEntry: {
       o?: components["schemas"]["Pos"];

@@ -10,7 +10,7 @@ import { taskStore } from "../stores/tasks";
 export default function ActiveLine() {
     /** 进行中任务（提示行）：首个挂标题给上下文，点行进 #/tasks */
     const activeTasks = createMemo(() =>
-        taskStore.state.tasks.filter((x) => !isTerminal(x.status)),
+        taskStore.tasks().filter((x) => !isTerminal(x.status)),
     );
     const firstActive = () => activeTasks()[0];
 

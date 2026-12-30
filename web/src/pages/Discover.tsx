@@ -183,7 +183,8 @@ export default function Discover() {
     const localPapers = createMemo(() => {
         const words = searchWords(query());
         if (!words.length) return [];
-        return taskStore.state.tasks
+        return taskStore
+            .tasks()
             .filter((row) => canRead(row) && matchesPaper(row, words))
             .slice(0, 4);
     });

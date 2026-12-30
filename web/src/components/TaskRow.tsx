@@ -1,10 +1,11 @@
 // TaskRow —— 单行任务卡（TaskList 的 <For> 行体）。自 TaskList.tsx 拆出。
 
 import { For, Show } from "solid-js";
-import type { TaskError, TaskSnapshot } from "../api/client";
+import type { TaskError, TaskRow as TaskRowData } from "../api/client";
 import { api, isTerminal } from "../api/client";
 import { arxivBaseId, canonArxivKey } from "../arxivId";
 import { settingsStore } from "../stores/settings";
+import { taskStore } from "../stores/tasks";
 import { prefetchReader, preloadReaderData } from "../prefetch";
 import { isDocKind } from "../taskFiles";
 import Icon from "./Icon";
@@ -30,14 +31,14 @@ export const RETRYABLE = new Set([
 ]);
 
 function EditionsMenu(props: {
-    editions: readonly TaskSnapshot[];
+    editions: readonly TaskRowData[];
     activeTaskId: string;
     baseArxivId: string;
     wrap(): HTMLElement | undefined;
     trigger(): HTMLElement | undefined;
-    actionDisabled(task: TaskSnapshot): boolean;
+    actionDisabled(task: TaskRowData): boolean;
     onClose(): void;
-    onDelete(task: TaskSnapshot): void;
+    onDelete(task: TaskRowData): void;
 }) {
     bindMenuDismiss({
         open: () => true,
@@ -142,8 +143,8 @@ function EditionsMenu(props: {
  * 随行生灭；父级只下传谓词信号与动作回调。
  */
 export default function TaskRow(props: {
-    task: TaskSnapshot;
-    editions?: readonly TaskSnapshot[];
+    task: TaskRowData;
+    editions?: readonly TaskRowData[];
     acting(): string | null;
     deleting(): string | null;
     cleaning(): boolean;
@@ -151,9 +152,9 @@ export default function TaskRow(props: {
     setRetryMenu(id: string | null): void;
     editionsMenu?(): string | null;
     setEditionsMenu?(id: string | null): void;
-    onCancel(task: TaskSnapshot): void;
-    onRetry(task: TaskSnapshot, engine?: string | null): void;
-    onDelete(task: TaskSnapshot): void;
+    onCancel(task: TaskRowData): void;
+    onRetry(task: TaskRowData, engine?: string | null): void;
+    onDelete(task: TaskRowData): void;
 }) {
     const readable = () => canRead(props.task);
     const hasEditions = () => (props.editions?.length ?? 0) > 1;
@@ -172,11 +173,11 @@ export default function TaskRow(props: {
             ? props.task.target_lang
             : null;
     // 终态 fault/partial 的 error 徽标内容
-    const errOf = (x: TaskSnapshot): TaskError | null => {
+    const errOf = (x: TaskRowData): TaskError | null => {
         if (x.status !== "fault" && x.status !== "partial") return null;
         return x.error ?? null;
     };
-    const delDisabled = (task: TaskSnapshot) =>
+    const delDisabled = (task: TaskRowData) =>
         !isTerminal(task.status) ||
         props.acting() !== null ||
         props.deleting() !== null ||
@@ -426,7 +427,14 @@ export default function TaskRow(props: {
                     </Link>
                 )}
             </Show>
-            <Show when={props.task.artifacts?.share_zip}>
+            <Show
+                when={
+                    ("artifacts" in props.task
+                        ? props.task.artifacts?.share_zip
+                        : undefined) ??
+                    taskStore.artifacts(props.task.task_id)?.share_zip
+                }
+            >
                 <a
                     class="task-act"
                     href={api.fileUrl(props.task.task_id, "share.zip", {

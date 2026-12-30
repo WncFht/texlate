@@ -151,7 +151,7 @@ export default function Toolbar(props: Props) {
 
     const editions = createMemo(() =>
         props.taskId && props.arxivId
-            ? editionsOf(taskStore.state.tasks, props.arxivId)
+            ? editionsOf(taskStore.tasks(), props.arxivId)
             : [],
     );
     const [menuOpen, setMenuOpen] = createSignal(false);

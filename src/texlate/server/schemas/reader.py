@@ -162,6 +162,48 @@ class DualJson(BaseModel):
     chunks: list[DualChunk] | None = omit_none()
 
 
+SentRect = tuple[int, int, int, int, int]
+
+
+class GeomapSent(BaseModel):
+    """``sentmap.json`` v2 中的单条句级双语矩形框记录。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: int | None = omit_none()
+    s: int
+    e: list[SentRect]
+    z: list[SentRect]
+    eo: tuple[int, int] | None = omit_none()
+    zo: tuple[int, int] | None = omit_none()
+
+
+class GeomapMath(BaseModel):
+    """``sentmap.json`` v2 中的单条公式矩形框与预展开源码记录。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    s: int
+    tok: str
+    d: Literal[0, 1]
+    t: str
+    e: list[SentRect]
+    z: list[SentRect]
+
+
+class SentMapV2(BaseModel):
+    """发布的 ``sentmap.json`` v2 句/公式几何契约模型。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    v: Literal[2] = 2
+    pdf_sha: dict[Literal["en", "zh"], str] | None = omit_none()
+    dual_sha: str | None = omit_none()
+    sents: list[GeomapSent]
+    maths: list[GeomapMath] = Field(default_factory=list)
+
+
 __all__ = [
     "AlignResponse",
     "Alignment",
@@ -172,6 +214,8 @@ __all__ = [
     "DualDocMeta",
     "DualDocuments",
     "DualJson",
+    "GeomapMath",
+    "GeomapSent",
     "Pos",
     "ReaderDoc",
     "ReaderDocuments",
@@ -182,5 +226,7 @@ __all__ = [
     "ReadingPositions",
     "ReadingState",
     "RegionCoord",
+    "SentMapV2",
+    "SentRect",
     "SeqPosEntry",
 ]

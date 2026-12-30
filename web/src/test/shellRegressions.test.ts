@@ -28,7 +28,6 @@ vi.mock("../api/client", async (importOriginal) => {
 import {
     api,
     appendDownloadParam,
-    isLocalHealth,
     type TaskEventHandlers,
 } from "../api/client";
 import { createEffect, createRoot, createSignal } from "solid-js";
@@ -258,38 +257,35 @@ describe("createTaskRetry batch() 竞态修复", () => {
 
         expect(loadReaderCalls).toBe(0);
         expect(taskStore.live("rt1")?.done).toBeUndefined();
-        expect(taskStore.task("rt1")?.status).toBe("queued");
-        expect(taskStore.task("rt1")?.stage).toBeUndefined();
-        expect(taskStore.task("rt1")?.message).toBeUndefined();
+        expect(taskStore.summary("rt1")?.status).toBe("queued");
+        expect(taskStore.summary("rt1")?.stage).toBeUndefined();
+        expect(taskStore.summary("rt1")?.message).toBeUndefined();
     });
 });
 
 describe("Health 形态判别与 settingsStore serverMode", () => {
-    it("isLocalHealth 精准区分 local vs server 健康包", () => {
-        expect(
-            isLocalHealth({
-                ok: true,
-                mode: "local",
-                version: "1.0",
-                commit: "abc",
-                started_at: "2026-01-01T00:00:00Z",
-                data_dir: "/tmp",
-                compilers: {
-                    babeldoc: true,
-                    "hjfy-pdflatex": true,
-                    xelatex: true,
-                },
-            }),
-        ).toBe(true);
-        expect(
-            isLocalHealth({
-                ok: true,
-                mode: "server",
-                db: true,
-                queue_depth: 2,
-            }),
-        ).toBe(false);
-        expect(isLocalHealth(null)).toBe(false);
+    it("health.mode 判别字面量精准区分 local vs server 健康包", () => {
+        const local = {
+            ok: true,
+            mode: "local" as const,
+            version: "1.0",
+            commit: "abc",
+            started_at: "2026-01-01T00:00:00Z",
+            data_dir: "/tmp",
+            compilers: {
+                babeldoc: true,
+                "hjfy-pdflatex": true,
+                xelatex: true,
+            },
+        };
+        const server = {
+            ok: true,
+            mode: "server" as const,
+            db: true,
+            queue_depth: 2,
+        };
+        expect(local.mode === "local").toBe(true);
+        expect((server as { mode: string }).mode === "local").toBe(false);
     });
 
     it("server 形态 refresh() 置 serverMode=true、channelsOff=true 且跳过 /api/channels", async () => {

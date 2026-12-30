@@ -1,7 +1,7 @@
 // keymap + EscStack —— 阅读器唯一键盘分发器与统一 Esc 层栈。
 // 合并原 chrome/keymap.ts + sel/escstack.ts，删除死键 t / sel:xlat。
-// 所有浮层（lightbox > cite > find > menu > help > sel > sent）经此单一 EscStack
-// 逐层塌陷，不再在卡片/面板/DocInfo 里各自挂零散 Escape 监听。
+// 所有浮层（lightbox > card > find > refs > sidebar > help > sel > sent）经此单一 EscStack
+// 逐层塌陷，不再在卡片/面板/侧栏里各自挂零散 Escape 监听。
 
 import { collapseSelection, hasLiveSelection } from "./hitContext";
 
@@ -9,9 +9,10 @@ import { collapseSelection, hasLiveSelection } from "./hitContext";
 
 export const ESC_ORDER = [
     "lightbox",
-    "cite",
+    "card",
     "find",
-    "menu",
+    "refs",
+    "sidebar",
     "help",
     "sel",
     "sent",
@@ -161,7 +162,14 @@ export function attachReaderKeys(
             ));
     const stack = opts.stack ?? new EscStack();
     if (!opts.stack) {
-        for (const layer of ["cite", "find", "menu", "help"] as const)
+        for (const layer of [
+            "lightbox",
+            "card",
+            "find",
+            "refs",
+            "sidebar",
+            "help",
+        ] as const)
             stack.bind(layer, {
                 isOpen: () => hooks.isOpen?.(layer) ?? false,
                 close: () => hooks.close?.(layer),
@@ -248,7 +256,7 @@ export function attachReaderKeys(
             pass();
             return;
         }
-        // 3. 输入控件（.findbar 内 Esc 放行入统一 EscStack，按 cite > find 塌层）
+        // 3. 输入控件（.findbar 内 Esc 放行入统一 EscStack，按 card > find 塌层）
         if (inInput(e.target) && !(e.key === "Escape" && inFindbar(e.target))) {
             pass();
             return;

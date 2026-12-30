@@ -65,7 +65,7 @@ export interface PopoverCardProps {
     ariaLabel: string;
     width?: number;
     /** 若提供，则在卡外 pointerdown 与外部滚动时自动关闭（用于命令/点击触发的弹层卡） */
-    onClose?(): void;
+    onClose?(ev?: Event): void;
     /** 外侧 pointerdown 关闭时排除的选择器（避免点触发链接时先关再开闪烁） */
     ignoreCloseSel?: string;
     onCardEnter?(): void;
@@ -139,11 +139,11 @@ export function PopoverCard(props: PopoverCardProps) {
             ) {
                 return;
             }
-            close();
+            close(e);
         };
         const onScroll = (e: Event) => {
             if (el && e.target instanceof Node && el.contains(e.target)) return;
-            close();
+            close(e);
         };
         document.addEventListener("pointerdown", onDown);
         document.addEventListener("scroll", onScroll, {

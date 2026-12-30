@@ -143,7 +143,14 @@ async def run_html_task(
         n_blocks=len(html_doc.blocks),
         should_cancel=cancel_flag.is_set,
     )
-    arts = BuildArtifacts(rev=rev, engine="html", build_dir=build_dir, files=emitted)
+    arts = BuildArtifacts(
+        rev=rev,
+        engine="html",
+        build_dir=build_dir,
+        en_html=emitted["en_html"],
+        zh_html=emitted["zh_html"],
+        dual_json=emitted["dual_json"],
+    )
     runner.publish_artifacts_atomic(task_id, rev, "html", arts)
     failed = runner.store.chunks.chunk_counts(task_id)["failed"]
     if failed == 0:
@@ -437,7 +444,13 @@ async def run_pdf_task(  # noqa: C901, PLR0915 -- BabelDOC 完整生命周期
     )
     files_map["dual_json"] = dual_path
     arts = BuildArtifacts(
-        rev=rev, engine="babeldoc", build_dir=build_dir, files=files_map
+        rev=rev,
+        engine="babeldoc",
+        build_dir=build_dir,
+        en_pdf=files_map.get("en_pdf"),
+        zh_pdf=files_map.get("zh_pdf"),
+        dual_pdf=files_map.get("dual_pdf"),
+        dual_json=dual_path,
     )
     runner.publish_artifacts_atomic(task_id, rev, "babeldoc", arts)
     status = "done" if run.status == "ok" else "partial"

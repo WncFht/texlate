@@ -4,6 +4,7 @@
 
 import {
     createEffect,
+    createMemo,
     createSignal,
     onCleanup,
     onMount,
@@ -19,6 +20,7 @@ import {
     unbindCanvasBlender,
     type PdfPageRenderLike,
 } from "../pdf/pdfTheme";
+import { readerPalette } from "../../theme/palette";
 import type {
     FigBox,
     PdfPageOpLike,
@@ -310,7 +312,6 @@ export default function FigureLightbox(props: FigureLightboxProps) {
                 task = pg.render({
                     canvas: backCanvas,
                     viewport: cropVp,
-                    transform: null,
                     annotationMode: ANNOTATION_MODE_ENABLE_FORMS,
                 }) as RenderTaskLike | undefined;
             } catch {
@@ -506,6 +507,7 @@ export default function FigureLightbox(props: FigureLightboxProps) {
         }
     };
 
+    const paper = createMemo(() => readerPalette(currentPdfTheme()));
     const label = () => props.figLabel ?? `p.${props.pageNum}`;
 
     return (
@@ -513,6 +515,8 @@ export default function FigureLightbox(props: FigureLightboxProps) {
             <div
                 ref={(el) => (dialogEl = el)}
                 class="fig-lightbox"
+                data-page-theme={paper().scheme}
+                style={paper().style}
                 role="dialog"
                 aria-modal="true"
                 aria-label={label()}
@@ -531,10 +535,6 @@ export default function FigureLightbox(props: FigureLightboxProps) {
                         style={{
                             width: `${geom().cssW}px`,
                             height: `${geom().cssH}px`,
-                            background:
-                                hasTheme() && !origColor()
-                                    ? currentPdfTheme()!.background
-                                    : "#ffffff",
                             transform: `translate3d(${pan().x}px, ${pan().y}px, 0) scale(${zoom()})`,
                         }}
                         onPointerDown={onStagePointerDown}

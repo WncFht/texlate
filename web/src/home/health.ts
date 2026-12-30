@@ -3,7 +3,7 @@
 // ok 即停摆不空打端点）。手动「重试」钮走同一检查路径。
 
 import { createSignal } from "solid-js";
-import { api, isLocalHealth, type Health } from "../api/client";
+import { api, type Health } from "../api/client";
 
 const HOME_TTL_MS = 30_000;
 let lastHealthAt = 0;
@@ -84,7 +84,7 @@ export function createHomeHealth() {
     /** local 形态 health.compilers 可用数/总数；server 形态无 compilers → "" */
     const compilersStat = () => {
         const h = health();
-        if (!isLocalHealth(h)) return "";
+        if (h?.mode !== "local") return "";
         const vals = Object.values(h.compilers);
         return `${vals.filter(Boolean).length}/${vals.length}`;
     };

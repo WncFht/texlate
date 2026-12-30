@@ -5,7 +5,6 @@ import { fetchHealthShared } from "../home/health";
 import {
     api,
     ApiError,
-    isLocalHealth,
     type ChannelModel,
     type ChannelPreset,
     type ChannelRoute,
@@ -17,7 +16,7 @@ import {
 
 const [settings, setSettings] = createSignal<Settings | null>(null);
 const [loaded, setLoaded] = createSignal(false);
-/** 服务端形态标志（!isLocalHealth(health)）：为 true 时只读禁用服务端策略字段并跳过 /api/channels */
+/** 服务端形态标志（h.mode !== "local"）：为 true 时只读禁用服务端策略字段并跳过 /api/channels */
 const [serverMode, setServerMode] = createSignal(false);
 
 // ---- 渠道（channels.json UI 面；local 形态限定）----
@@ -27,38 +26,31 @@ const [channelsOff, setChannelsOff] = createSignal(false);
 // 服务商预设目录——新建渠道预填面；拉过一次即驻留（静态目录）
 const [channelPresets, setChannelPresets] = createSignal<ChannelPreset[]>([]);
 
-// ---- 划词浮条（sel-system FloatBar 总开关，默认开）----
-// localStorage "texlate-floatbar"：'0'/'off'/'false' → 关；缺省/其他 → 开。
-const FLOATBAR_KEY = "texlate-floatbar";
-
-const readFloatbar = (): boolean => {
+function createStoredBool(key: string): [() => boolean, (on: boolean) => void] {
+    let init = true;
     try {
-        const v = localStorage.getItem(FLOATBAR_KEY);
-        if (v === "0" || v === "off" || v === "false") return false;
+        const v = localStorage.getItem(key);
+        if (v === "0" || v === "off" || v === "false") init = false;
     } catch {
         /* localStorage 禁用/node 环境 */
     }
-    return true;
-};
+    const [sig, setSig] = createSignal<boolean>(init);
+    return [
+        sig,
+        (on: boolean) => {
+            setSig(on);
+            try {
+                localStorage.setItem(key, on ? "1" : "0");
+            } catch {
+                /* localStorage 禁用/node 环境 */
+            }
+        },
+    ];
+}
 
-const [floatbar, setFloatbarSig] = createSignal<boolean>(readFloatbar());
-
-// ---- 句级双语对位（sent-align 总开关，默认开）----
-// localStorage "texlate-sent-align"：'0'/'off'/'false' → 关；缺省/其他 → 开。
-// 关掉即全剥注入 span（features/sentalign 的 enabled() 源）。
-const SENT_ALIGN_KEY = "texlate-sent-align";
-
-const readSentAlign = (): boolean => {
-    try {
-        const v = localStorage.getItem(SENT_ALIGN_KEY);
-        if (v === "0" || v === "off" || v === "false") return false;
-    } catch {
-        /* localStorage 禁用/node 环境 */
-    }
-    return true;
-};
-
-const [sentAlign, setSentAlignSig] = createSignal<boolean>(readSentAlign());
+// 划词浮条与句级双语对位总开关（默认开，保持现有 localStorage 键名不变）
+const [floatbar, setFloatbar] = createStoredBool("texlate-floatbar");
+const [sentAlign, setSentAlign] = createStoredBool("texlate-sent-align");
 
 export const settingsStore = {
     settings,
@@ -70,30 +62,15 @@ export const settingsStore = {
     channelsOff,
     channelPresets,
 
-    setFloatbar(on: boolean) {
-        setFloatbarSig(on);
-        try {
-            localStorage.setItem(FLOATBAR_KEY, on ? "1" : "0");
-        } catch {
-            /* 同上 */
-        }
-    },
-
-    setSentAlign(on: boolean) {
-        setSentAlignSig(on);
-        try {
-            localStorage.setItem(SENT_ALIGN_KEY, on ? "1" : "0");
-        } catch {
-            /* 同上 */
-        }
-    },
+    setFloatbar,
+    setSentAlign,
 
     async refresh() {
         // 先经 /api/health 判别 local vs server 形态：server 形态跳过 /api/channels（避免无谓 403），
         // 且标志 serverMode 供 Settings 页只读禁用后端持久化字段。
         try {
             const h = await fetchHealthShared();
-            const isServer = h !== null && !isLocalHealth(h);
+            const isServer = h !== null && h.mode !== "local";
             setServerMode(isServer);
             if (isServer) {
                 setChannelsOff(true);

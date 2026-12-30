@@ -53,7 +53,7 @@ export default function App() {
 
     // 任务列表非空且尚未预取过时，空闲预取 Reader；已完成预取则不再调度
     createEffect(() => {
-        if (isReaderPrefetched() || taskStore.state.tasks.length === 0) return;
+        if (isReaderPrefetched() || taskStore.tasks().length === 0) return;
         onCleanup(scheduleIdle(prefetchReader));
     });
 

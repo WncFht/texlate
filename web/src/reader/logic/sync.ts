@@ -19,9 +19,9 @@ export interface PageGeom {
     height: number;
 }
 
-/** 一个可同步窗格：滚动容器 + 按页/块的几何表 */
+/** 一个可同步窗格：可空滚动容器（未挂载返回 null，永不抛错）+ 按页/块的几何表 */
 export interface PaneLike {
-    readonly el: HTMLElement;
+    readonly el: HTMLElement | null;
     readonly side: Side;
     pages(): PageGeom[];
 }
@@ -65,6 +65,7 @@ export function onPaneScroll(el: HTMLElement, cb: () => void): void {
 /** 焦点行 = scrollTop + 20% 视口高；返回所在页 + 页内 fraction + 视口位置（可选覆盖 scrollTop 用于预测平滑滚动落点）。 */
 export function capturePos(pane: PaneLike, scrollTop?: number): Pos {
     const el = pane.el;
+    if (!el) return { page: 1, fraction: 0 };
     const t = scrollTop ?? el.scrollTop;
     const h = el.clientHeight;
     const focus = t + h * FOCUS_LINE;
@@ -88,14 +89,14 @@ export function capturePos(pane: PaneLike, scrollTop?: number): Pos {
 
 /** jump() 会写出的 scrollTop（不落地，用于漂移检测/测试） */
 export function scrollTopFor(pane: PaneLike, pos: Pos): number | null {
+    const el = pane.el;
+    if (!el) return null;
     const pages = pane.pages();
     let p: PageGeom | undefined = pages[Math.round(pos.page) - 1];
     if (p?.page !== pos.page) p = pages.find((pg) => pg.page === pos.page);
     if (!p) return null;
     return (
-        p.top +
-        pos.fraction * p.height -
-        (pos.viewport ?? 0) * pane.el.clientHeight
+        p.top + pos.fraction * p.height - (pos.viewport ?? 0) * el.clientHeight
     );
 }
 
@@ -129,9 +130,11 @@ export function trySmoothScrollTop(
 }
 
 export function jumpTo(pane: PaneLike, pos: Pos): void {
+    const el = pane.el;
+    if (!el) return;
     const top = scrollTopFor(pane, pos);
     if (top === null) return;
-    pane.el.scrollTop = top;
+    el.scrollTop = top;
 }
 
 export interface ChunkGeom {
@@ -142,8 +145,8 @@ export interface ChunkGeom {
 }
 
 export function bindChunkGeom(
-    scroller: () => HTMLElement,
-    body: () => HTMLElement,
+    scroller: () => HTMLElement | null | undefined,
+    body: () => HTMLElement | null | undefined,
 ): ChunkGeom {
     let els: HTMLElement[] = [];
     let cache: PageGeom[] | null = null;
@@ -161,10 +164,12 @@ export function bindChunkGeom(
 
     function rebind() {
         const b = body();
+        const s = scroller();
+        if (!b || !s) return;
         els = [...b.querySelectorAll<HTMLElement>("[data-chunk]")];
         cache = null;
         ro?.disconnect();
-        ro?.observe(scroller());
+        ro?.observe(s);
         ro?.observe(b);
         mo?.disconnect();
         mo?.observe(b, { childList: true });
@@ -191,6 +196,8 @@ export function bindChunkGeom(
 }
 
 export interface ChunkPaneHandle extends PaneLike {
+    readonly kind: "dom" | "html";
+    readonly bodyEl: HTMLElement | null;
     gotoPage?(n: number): void;
     capture(): Pos;
     jump(pos: Pos, viewportFrac?: number): void;
@@ -200,21 +207,26 @@ export interface ChunkPaneHandle extends PaneLike {
 }
 
 export function makeChunkPaneHandle(opts: {
+    kind?: "dom" | "html";
     side: DocId;
-    scroller: () => HTMLElement;
-    body: () => HTMLElement;
+    scroller: () => HTMLElement | null | undefined;
+    body: () => HTMLElement | null | undefined;
     geom: { pages(): PageGeom[] };
 }): ChunkPaneHandle {
     return {
+        kind: opts.kind ?? "dom",
         side: opts.side,
         get el() {
-            return opts.scroller();
+            return opts.scroller() ?? null;
+        },
+        get bodyEl() {
+            return opts.body() ?? null;
         },
         pages(): PageGeom[] {
             return opts.geom.pages();
         },
-        capture() {
-            return capturePos(this);
+        capture(scrollTop?: number) {
+            return capturePos(this, scrollTop);
         },
         gotoPage(n) {
             jumpTo(this, { page: n, fraction: 0, viewport: 0 });
@@ -233,7 +245,8 @@ export function makeChunkPaneHandle(opts: {
             return scrollTopFor(this, pos);
         },
         setFontSize(px) {
-            opts.body().style.fontSize = `${px}px`;
+            const b = opts.body();
+            if (b) b.style.fontSize = `${px}px`;
         },
     };
 }
@@ -276,8 +289,8 @@ export class SyncEngine {
         private navHoldUntil?: () => number,
     ) {
         for (const p of [A, B]) {
-            // 构造期缓存 DOM 元素，避免卸载阶段调用 handle.el getter（如 PdfPane 已清 session）抛错中断 SolidJS 清理
             const el = p.el;
+            if (!el) continue;
             const listener = () => this.onScroll(p);
             const onUserIntent = () => this.releaseOnUserIntent(p);
             const onKeyDown = (e: Event) => {
@@ -339,13 +352,16 @@ export class SyncEngine {
         if (this.dead || !this.syncing) return;
         // 解除挂起瞬间预捕获滚动前视差，首帧即可平滑跟滚（零首帧冻结、零猛拉）
         const dst = src === this.A ? this.B : this.A;
+        const srcEl = src.el;
+        const dstEl = dst.el;
+        if (!srcEl || !dstEl) return;
         const wanted = scrollTopFor(dst, this.map(capturePos(src), src.side));
         if (wanted === null) return;
-        const d = dst.el.scrollTop - wanted;
+        const d = dstEl.scrollTop - wanted;
         if (Math.abs(d) < 1) return;
         this.drift = d;
         this.driftSrc = src;
-        this.lastSrcTop = src.el.scrollTop;
+        this.lastSrcTop = srcEl.scrollTop;
     }
 
     /** 句级/锚点跳转后挂起反向同步，直到用户主动滚动/滚轮/触控/按键才解除 */
@@ -380,20 +396,24 @@ export class SyncEngine {
         this.jumpHeld = false;
         this.resetDrift();
         const dst = src === this.A ? this.B : this.A;
+        const dstEl = dst.el;
+        if (!src.el || !dstEl) return;
         const target = this.map(capturePos(src), src.side);
         jumpTo(dst, target);
-        this.armIgnore(dst.el);
+        this.armIgnore(dstEl);
     }
 
     private onScroll(src: PaneLike) {
         if (this.dead || !this.syncing || this.navMuted || this.jumpHeld)
             return;
-        const it = this.ignoreTop.get(src.el);
+        const srcEl = src.el;
+        if (!srcEl) return;
+        const it = this.ignoreTop.get(srcEl);
         if (it !== undefined) {
-            this.ignoreTop.delete(src.el);
+            this.ignoreTop.delete(srcEl);
             if (
                 performance.now() <= it.until &&
-                Math.abs(src.el.scrollTop - it.top) < 1
+                Math.abs(srcEl.scrollTop - it.top) < 1
             )
                 return;
         }
@@ -412,8 +432,11 @@ export class SyncEngine {
                 this.jumpHeld
             )
                 return;
-            const pos = capturePos(s);
+            const sEl = s.el;
             const dst = s === this.A ? this.B : this.A;
+            const dstEl = dst.el;
+            if (!sEl || !dstEl) return;
+            const pos = capturePos(s);
             const target = this.map(pos, s.side);
             const wanted = scrollTopFor(dst, target);
             if (wanted === null) return;
@@ -422,25 +445,21 @@ export class SyncEngine {
                 if (s !== this.driftSrc) {
                     this.resetDrift();
                 } else {
-                    const dist = Math.abs(s.el.scrollTop - this.lastSrcTop);
-                    this.lastSrcTop = s.el.scrollTop;
-                    const blendPx = Math.max(s.el.clientHeight * 0.75, 320);
+                    const dist = Math.abs(sEl.scrollTop - this.lastSrcTop);
+                    this.lastSrcTop = sEl.scrollTop;
+                    const blendPx = Math.max(sEl.clientHeight * 0.75, 320);
                     this.drift *= Math.exp(-dist / blendPx);
                     if (Math.abs(this.drift) < 1) this.resetDrift();
                 }
             }
             const rawTop = wanted + this.drift;
             const nextTop =
-                dst.el.scrollHeight >= dst.el.clientHeight
-                    ? clamp(
-                          rawTop,
-                          0,
-                          dst.el.scrollHeight - dst.el.clientHeight,
-                      )
+                dstEl.scrollHeight >= dstEl.clientHeight
+                    ? clamp(rawTop, 0, dstEl.scrollHeight - dstEl.clientHeight)
                     : rawTop;
-            if (Math.abs(dst.el.scrollTop - nextTop) < 1) return;
-            dst.el.scrollTop = nextTop;
-            this.armIgnore(dst.el);
+            if (Math.abs(dstEl.scrollTop - nextTop) < 1) return;
+            dstEl.scrollTop = nextTop;
+            this.armIgnore(dstEl);
         });
     }
 }

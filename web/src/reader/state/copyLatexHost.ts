@@ -119,13 +119,17 @@ export function createCopyLatexHost(deps: {
     };
 
     const clPanes = () => {
-        const out: { kind: string; bodyEl?: HTMLElement; side: string }[] = [];
+        const out: {
+            kind: string;
+            bodyEl: HTMLElement | null;
+            side: string;
+        }[] = [];
         for (const side of ["original", "translated"] as const) {
             const h = store.handles()[side];
             if (!h) continue;
             out.push({
                 kind: store.view(),
-                bodyEl: "bodyEl" in h ? h.bodyEl() : undefined,
+                bodyEl: h.kind !== "pdf" ? h.bodyEl : null,
                 side: side === "translated" ? "zh" : "en",
             });
         }
@@ -221,9 +225,7 @@ export function createCopyLatexHost(deps: {
             const docSide = side === "zh" ? "translated" : "original";
             const pdfHandle = store.handles()[docSide];
             const ov =
-                pdfHandle && "sentOverlay" in pdfHandle
-                    ? pdfHandle.sentOverlay
-                    : undefined;
+                pdfHandle?.kind === "pdf" ? pdfHandle.sentOverlay : undefined;
             const smIdx = store.sentmapIndex();
             if (range && ov && smIdx) {
                 const { startPt, endPt } = selectionEndPoints(
@@ -327,6 +329,7 @@ export function createCopyLatexHost(deps: {
         target: EventTarget | null,
         explicitSide?: DocId,
         displayOnly = false,
+        timeStamp?: number,
     ): PdfMathHit | null => {
         const el = target instanceof Element ? target : null;
         const pane = el?.closest?.(".pane-pdf");
@@ -341,11 +344,10 @@ export function createCopyLatexHost(deps: {
         }
         const docSide = side === "zh" ? "translated" : "original";
         const handle = store.handles()[docSide];
-        const ov =
-            handle && "sentOverlay" in handle ? handle.sentOverlay : undefined;
+        const ov = handle?.kind === "pdf" ? handle.sentOverlay : undefined;
         const smIdx = store.sentmapIndex();
         if (!ov || !smIdx) return null;
-        const pt = ov.pointFromClient(clientX, clientY, el);
+        const pt = ov.pointFromClient(clientX, clientY, el, timeStamp);
         if (!pt) return null;
         const hit = smIdx.hitMathAt(
             side,
@@ -573,7 +575,7 @@ export function createCopyLatexHost(deps: {
             return true;
         }
         const h = store.handles()[side];
-        const body = h && "bodyEl" in h ? h.bodyEl() : undefined;
+        const body = h && h.kind !== "pdf" ? h.bodyEl : null;
         const mathEl =
             el?.closest?.(MATH_SEL) ?? el?.closest?.(DISPLAY_MATH_SEL);
         if (!body || !mathEl || !body.contains(mathEl)) return false;
@@ -638,6 +640,7 @@ export function createCopyLatexHost(deps: {
                     target,
                     undefined,
                     true,
+                    e.timeStamp,
                 );
                 if (hit) {
                     const next: HoveredDisplayMath = {
@@ -716,6 +719,7 @@ export function createCopyLatexHost(deps: {
                 tgtEl,
                 undefined,
                 !e.altKey,
+                e.timeStamp,
             );
             if (!hit) return;
             if (e.altKey) {

@@ -342,6 +342,7 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
     ): PaneHandle => {
         let cur: Pos = { page: 1, fraction: 0 };
         return {
+            kind: "pdf",
             side,
             el: fx.container,
             pages: () =>
@@ -842,12 +843,13 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
             onNavBegin: () => {},
             holdAfterJump: () => {},
         } as unknown as NavController;
-        const cmd = { escStack, reg } as unknown as CommandBus;
-
+        const overlay = {
+            escStack,
+        } as unknown as import("../reader/state/overlayHost").OverlayHost;
         let dispose!: () => void;
         createRoot((d) => {
             dispose = d;
-            createAlignController(store, nav, cmd);
+            createAlignController(store, nav, overlay);
         });
 
         enFx.overlay.setSlot("hot", SAMPLE_MAP.beads[0]!.e);

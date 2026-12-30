@@ -25,7 +25,7 @@ const FIXTURE = `
 <div class="reader-pop cite-card"><button id="cardClose" type="button">x</button></div>
 <div class="kbd-help"><button type="button">h</button></div>`;
 
-type LayerName = "cite" | "find" | "menu" | "help";
+type LayerName = "card" | "find" | "refs" | "help";
 let layers: Record<LayerName, boolean>;
 let log: { kind: string; [k: string]: unknown }[] = [];
 let keys!: ReturnType<typeof attachReaderKeys>;
@@ -52,9 +52,9 @@ beforeEach(() => {
         value: true,
     });
     layers = {
-        cite: false,
+        card: false,
         find: false,
-        menu: false,
+        refs: false,
         help: false,
     };
     log = [];
@@ -116,15 +116,15 @@ const CTX: Record<string, Setup> = {
     btn: () => q("#tbBtn"),
     citeA: () => q("#citeA"),
     card: () => {
-        layers.cite = true;
+        layers.card = true;
         return q("#cardClose");
     },
     help: () => {
         layers.help = true;
         return document.body;
     },
-    menu: () => {
-        layers.menu = true;
+    refs: () => {
+        layers.refs = true;
         return document.body;
     },
 };
@@ -177,12 +177,12 @@ const CELLS: Cell[] = [
     { ctx: "citeA", key: "t", P: "pass" },
     { ctx: "viewer", key: "t", P: "pass" },
     { ctx: "viewer", key: "[", P: "page:-1" },
-    { ctx: "card", key: "Escape", P: "esc:cite", closed: ["cite"] },
+    { ctx: "card", key: "Escape", P: "esc:card", closed: ["card"] },
     { ctx: "card", key: "c", P: "noop:sel" },
     { ctx: "help", key: "Escape", P: "esc:help", closed: ["help"] },
     { ctx: "help", key: "[", P: "pass" },
     { ctx: "help", key: "t", P: "pass" },
-    { ctx: "menu", key: "Escape", P: "esc:menu", closed: ["menu"] },
+    { ctx: "refs", key: "Escape", P: "esc:refs", closed: ["refs"] },
     {
         ctx: "body",
         key: "t",
@@ -269,26 +269,26 @@ describe("STACKS — Esc 层叠剧本（每 Esc 恰塌一层）", () => {
         return seq;
     };
 
-    it("cite+help → [[cite],[help]]", () => {
-        expect(escSeq(["cite", "help"], { focusBody: true })).toEqual([
-            ["cite"],
+    it("card+help → [[card],[help]]", () => {
+        expect(escSeq(["card", "help"], { focusBody: true })).toEqual([
+            ["card"],
             ["help"],
         ]);
     });
-    it("menu+help → [[menu],[help]]（legacy 双塌修复点）", () => {
-        expect(escSeq(["menu", "help"], { focusBody: true })).toEqual([
-            ["menu"],
+    it("refs+help → [[refs],[help]]", () => {
+        expect(escSeq(["refs", "help"], { focusBody: true })).toEqual([
+            ["refs"],
             ["help"],
         ]);
     });
-    it("cite+find(focus body) → [[cite],[find]]", () => {
-        expect(escSeq(["cite", "find"], { focusBody: true })).toEqual([
-            ["cite"],
+    it("card+find(focus body) → [[card],[find]]", () => {
+        expect(escSeq(["card", "find"], { focusBody: true })).toEqual([
+            ["card"],
             ["find"],
         ]);
     });
-    it("cite+find(focus fb) → [[cite],[find]]（findbar 内 Esc 尊重 EscStack cite > find）", () => {
-        expect(escSeq(["cite", "find"])).toEqual([["cite"], ["find"]]);
+    it("card+find(focus fb) → [[card],[find]]（findbar 内 Esc 尊重 EscStack card > find）", () => {
+        expect(escSeq(["card", "find"])).toEqual([["card"], ["find"]]);
     });
 });
 

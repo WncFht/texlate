@@ -54,15 +54,19 @@ export function setCanvasRenderOptions(
     }
 }
 
-export interface PdfPageRenderLike {
+export interface PdfPageRenderLike<
+    V extends { width: number; height: number } = {
+        width: number;
+        height: number;
+    },
+> {
     render(params: {
         canvasContext?: CanvasRenderingContext2D;
-        canvas?: HTMLCanvasElement;
-        viewport?: { width: number; height: number };
-        transform?: number[] | null;
+        canvas: HTMLCanvasElement | null;
+        viewport: V;
+        transform?: number[];
         annotationMode?: number;
         background?: string;
-        optionalContentConfigPromise?: Promise<unknown> | null;
     }): unknown;
     [PATCHED]?: boolean;
 }
@@ -90,7 +94,12 @@ export function unbindCanvasBlender(
     canvasCtxMap.delete(canvas);
 }
 
-export function patchPdfPage(pg: PdfPageRenderLike) {
+export function patchPdfPage<
+    V extends { width: number; height: number } = {
+        width: number;
+        height: number;
+    },
+>(pg: PdfPageRenderLike<V>) {
     if (pg[PATCHED]) return;
     pg[PATCHED] = true;
     const orig = pg.render.bind(pg);
@@ -163,12 +172,22 @@ export function patchPdfPage(pg: PdfPageRenderLike) {
 
 const DOC_PATCHED = Symbol("texlate-getpage-patched");
 
-export interface PdfDocPatchLike {
-    getPage(n: number): Promise<PdfPageRenderLike>;
+export interface PdfDocPatchLike<
+    V extends { width: number; height: number } = {
+        width: number;
+        height: number;
+    },
+> {
+    getPage(n: number): Promise<PdfPageRenderLike<V>>;
     [DOC_PATCHED]?: boolean;
 }
 
-export function patchPdfDocument(doc: PdfDocPatchLike | null | undefined) {
+export function patchPdfDocument<
+    V extends { width: number; height: number } = {
+        width: number;
+        height: number;
+    },
+>(doc: PdfDocPatchLike<V> | null | undefined) {
     if (!doc || doc[DOC_PATCHED]) return;
     doc[DOC_PATCHED] = true;
     const origGetPage = doc.getPage.bind(doc);
@@ -185,8 +204,13 @@ interface PageViewLike {
     reset(opts?: Record<string, boolean>): void;
 }
 
-export interface PdfThemeTarget {
-    document?: PdfDocPatchLike | null;
+export interface PdfThemeTarget<
+    V extends { width: number; height: number } = {
+        width: number;
+        height: number;
+    },
+> {
+    document?: PdfDocPatchLike<V> | null;
     viewer?: {
         _pages?: PageViewLike[];
         update(): void;
@@ -194,7 +218,12 @@ export interface PdfThemeTarget {
     onThemeChanged?(): void;
 }
 
-export function applyPdfTheme(target: PdfThemeTarget | null | undefined) {
+export function applyPdfTheme<
+    V extends { width: number; height: number } = {
+        width: number;
+        height: number;
+    },
+>(target: PdfThemeTarget<V> | null | undefined) {
     if (!target) return;
     patchPdfDocument(target.document);
     const viewer = target.viewer;

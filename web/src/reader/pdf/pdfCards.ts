@@ -1,24 +1,22 @@
 /**
- * PDF 悬浮卡片控制器（CiteCard 与 UsagesCard）：基于 attachHoverCard 管理悬停与点击交互，
- * 按需触发 pdfDestIndex.ensureAllPages() 并为链接注解补充 aria-label。
+ * PDF 悬浮卡片控制器（CiteCard 与 UsagesCard）：经 overlayHost 统一渲染，
+ * 零本地卡片 signal、零 tlxs 过滤，按需触发 pdfDestIndex.ensureAllPages()。
  */
 
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, onCleanup } from "solid-js";
 import {
     citeAnchorOf,
     destLineText,
     destOf,
     type PdfPageDivOf,
 } from "./pdfAnchors";
-import { colOf } from "../logic/alignment";
+import { colOf, type DocId } from "../logic/alignment";
 import { classifyDestName } from "../logic/paneUtils";
 import {
     extractBibAtDest,
     extractRefIds,
-    type BibEntry,
     type CiteIndex,
     type PdfDocLike,
-    type RefMeta,
 } from "../cite/citations";
 import {
     formatTargetLabel,
@@ -28,7 +26,6 @@ import {
     type UsageSite,
 } from "../cite/usages";
 import {
-    isTlxsDest,
     type DestSite,
     type PdfDestIndex,
     type SiteContext,
@@ -39,52 +36,29 @@ import {
     type HoverCardCtl,
     type RectLike,
 } from "../cards/PopoverCard";
-import type { KeptRef } from "../../api/client";
+import type { OverlayHost } from "../state/overlayHost";
 import { currentLang, fmt, t } from "../../i18n";
 
-export interface CardState {
-    rect: DOMRect;
-    dest: string;
-    entry?: BibEntry;
-    loading: boolean;
-    notFound: boolean;
-    seq: number;
-}
-
-export interface UcardState {
-    rect: RectLike;
-    entry: UsageEntry;
-    seq: number;
-}
-
 export interface PdfCardsDeps {
+    side: DocId;
     session(): PdfSession | null;
     paneEl(): HTMLElement;
     pdfDoc(): PdfDocLike | null;
     destIndex: PdfDestIndex;
     pageDiv: PdfPageDivOf;
     citeIndex(): CiteIndex | undefined;
-    citeMeta(key: string): RefMeta | undefined;
+    overlay?: OverlayHost;
 }
 
 export interface PdfCards {
-    card(): CardState | null;
-    ucard(): UcardState | null;
-    usageJumps(): { page: number; y: number }[];
-    curAnchor(): Element | null;
     openCard(a: Element): void;
     openUsagesFor(
         target: Element | string | null,
         anchor: Element | null,
         at?: RectLike,
     ): boolean;
-    citeKey(c: CardState): string;
-    keepPayload(c: CardState): KeptRef;
-    closeCard(): void;
-    closeUcard(): void;
+    hasOpenCard(): boolean;
     closeAll(): void;
-    onCardEnter(): void;
-    onCardLeave(): void;
 }
 
 const USAGE_HOVER = new Set(["figure", "table", "equation", "theorem"]);
@@ -102,58 +76,76 @@ const sortDestSites = (sites: readonly DestSite[]): DestSite[] =>
     });
 
 export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
-    const [card, setCard] = createSignal<CardState | null>(null);
-    const [ucard, setUcard] = createSignal<UcardState | null>(null);
     let usageJumps: { page: number; y: number }[] = [];
-    let cardSeq = 0;
-    let ucardSeq = 0;
+    let activeToken = 0;
     let hoverCtl: HoverCardCtl | null = null;
 
-    const closeCard = () => setCard(null);
-    const closeUcard = () => {
-        ucardSeq++;
-        setUcard(null);
+    const isSideCardOpen = () => {
+        const cur = deps.overlay?.activeCard();
+        return cur != null && "side" in cur && cur.side === deps.side;
     };
+
     const closeAll = () => {
         hoverCtl?.clearTimers();
-        ucardSeq++;
-        setCard(null);
-        setUcard(null);
+        activeToken = 0;
+        deps.overlay?.closeCardForSide(deps.side);
     };
 
-    const bumpCard = (seq: number, patch: Partial<CardState>) =>
-        setCard((c) => (c && c.seq === seq ? { ...c, ...patch } : c));
+    const onCardClose = (restoreFocus: boolean) => {
+        hoverCtl?.close(restoreFocus);
+        activeToken = 0;
+    };
 
     const openCard = (a: Element) => {
-        if (!a.isConnected) return;
+        const ov = deps.overlay;
+        if (!ov || !a.isConnected) return;
         const dest = destOf(a);
         if (!dest || !dest.startsWith("cite.")) return;
-        closeUcard();
         const entry = deps.citeIndex()?.lookup(dest);
-        const seq = ++cardSeq;
         hoverCtl?.markOpened(a);
-        setCard({
+        const showUsages =
+            deps.destIndex.destNames.has(dest) ||
+            !!deps.destIndex.destSites.get(dest)?.length;
+        const token = ov.setCard({
+            kind: "cite",
+            side: deps.side,
             rect: a.getClientRects()[0] ?? a.getBoundingClientRect(),
             dest,
             entry,
+            keepKey: entry?.key ?? dest.slice(5),
             loading: !entry,
             notFound: false,
-            seq,
+            onCardEnter: () => hoverCtl?.cardEnter(),
+            onCardLeave: () => hoverCtl?.cardLeave(),
+            onClose: onCardClose,
+            onShowUsages: showUsages
+                ? () => openUsagesFor(dest, hoverCtl?.curTrigger() ?? null)
+                : undefined,
+            usagesCount: deps.destIndex.destSites.get(dest)?.length,
+            onJump: () => {
+                const ls = deps.session()?.linkService;
+                if (ls) void ls.goToDestination(dest);
+                ov.closeCardByToken(token);
+            },
         });
+        activeToken = token;
         if (entry) return;
         const doc = deps.pdfDoc();
         if (!doc) {
-            bumpCard(seq, { loading: false, notFound: true });
+            ov.updateCiteCard(token, { loading: false, notFound: true });
             return;
         }
         void extractBibAtDest(doc, dest)
             .then((hit) => {
                 if (!hit) {
-                    bumpCard(seq, { loading: false, notFound: true });
+                    ov.updateCiteCard(token, {
+                        loading: false,
+                        notFound: true,
+                    });
                     return;
                 }
                 const ids = extractRefIds(hit.text);
-                bumpCard(seq, {
+                ov.updateCiteCard(token, {
                     loading: false,
                     entry: {
                         key: dest.slice(5),
@@ -164,7 +156,9 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
                     },
                 });
             })
-            .catch(() => bumpCard(seq, { loading: false, notFound: true }));
+            .catch(() =>
+                ov.updateCiteCard(token, { loading: false, notFound: true }),
+            );
     };
 
     const resolveLabel = (
@@ -287,6 +281,8 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
         anchor: Element | null,
         at?: RectLike,
     ): boolean => {
+        const ov = deps.overlay;
+        if (!ov) return false;
         const raw =
             typeof target === "string"
                 ? target
@@ -309,14 +305,38 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
                   null));
         if (!rect) return false;
 
-        closeCard();
         hoverCtl?.markOpened(anchor);
-        const seq = ++ucardSeq;
         const built = buildUsageEntry(destName, key, anchor, null);
         usageJumps = built.jumps;
-        setUcard({ rect, entry: built.entry, seq });
+        const token = ov.setCard({
+            kind: "usages",
+            side: deps.side,
+            rect,
+            entry: built.entry,
+            onCardEnter: () => hoverCtl?.cardEnter(),
+            onCardLeave: () => hoverCtl?.cardLeave(),
+            onClose: onCardClose,
+            onJump: (s) => {
+                const j = usageJumps[s.order];
+                const ls = deps.session()?.linkService;
+                if (j && ls)
+                    void ls.goToDestination([
+                        j.page - 1,
+                        { name: "XYZ" },
+                        null,
+                        j.y,
+                        null,
+                    ]);
+                ov.closeCardByToken(token);
+            },
+            onJumpTarget: () => {
+                const ls = deps.session()?.linkService;
+                if (ls) void ls.goToDestination(destName);
+                ov.closeCardByToken(token);
+            },
+        });
+        activeToken = token;
 
-        // 首屏对已知站点立即并行抽句，不阻塞在 ensureAllPages 上；补扫若发现新站点再刷新一帧
         const snapDest = destName;
         let hydratedGen = 0;
         const sitesSig = (list: readonly DestSite[]) =>
@@ -327,9 +347,13 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             if (!ordered.length) return;
             const myGen = ++hydratedGen;
             const contexts = await deps.destIndex.extractSiteContexts(ordered);
-            if (seq !== ucardSeq || myGen !== hydratedGen) return;
-            const cur = ucard();
-            if (!cur || cur.seq !== seq || cur.entry.target.id !== snapDest)
+            if (token !== activeToken || myGen !== hydratedGen) return;
+            const cur = ov.activeCard();
+            if (
+                cur?.kind !== "usages" ||
+                cur.token !== token ||
+                cur.entry.target.id !== snapDest
+            )
                 return;
             const refreshed = buildUsageEntry(
                 snapDest,
@@ -339,17 +363,16 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
                 ordered,
             );
             usageJumps = refreshed.jumps;
-            setUcard({ rect: cur.rect, entry: refreshed.entry, seq });
+            ov.updateUsagesCard(token, { entry: refreshed.entry });
         };
         const initialOrdered = sortDestSites(
             deps.destIndex.destSites.get(snapDest) ?? [],
         );
         const initialSig = sitesSig(initialOrdered);
         void hydrateWith(initialOrdered);
-        // eslint-disable-next-line solid/reactivity -- 异步补扫完成回调，现读当前 ucard 快照
         void (async () => {
             await deps.destIndex.ensureAllPages({ needSeq: false });
-            if (seq !== ucardSeq) return;
+            if (token !== activeToken) return;
             const allOrdered = sortDestSites(
                 deps.destIndex.destSites.get(snapDest) ?? [],
             );
@@ -357,18 +380,6 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             await hydrateWith(allOrdered);
         })();
         return true;
-    };
-
-    const citeKey = (c: CardState) => c.entry?.key ?? c.dest.slice(5);
-    const keepPayload = (c: CardState): KeptRef => {
-        const e = c.entry;
-        return {
-            label: e?.label || undefined,
-            text: e?.text || undefined,
-            arxivId: e?.arxivId,
-            doi: e?.doi,
-            meta: deps.citeMeta(citeKey(c)),
-        };
     };
 
     createEffect(() => {
@@ -395,7 +406,7 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             scrollEl: container,
             cardSel: ".reader-pop",
             focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
-            isOpen: () => card() != null || ucard() != null,
+            isOpen: isSideCardOpen,
             captureClick: true,
             resolve(target) {
                 const a = citeAnchorOf(target);
@@ -413,7 +424,7 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             onClick(e, isTouch, hit) {
                 const a = citeAnchorOf(e.target);
                 if (!a) {
-                    if (card() || ucard()) closeAll();
+                    if (isSideCardOpen()) closeAll();
                     return true;
                 }
                 if (isTouch && e.detail !== 0 && hit) {
@@ -436,7 +447,7 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
 
         const labelAnchor = (a: HTMLAnchorElement) => {
             const dest = destOf(a);
-            if (!dest || isTlxsDest(dest)) return;
+            if (!dest || dest.startsWith("tlxs.")) return;
             deps.destIndex.destNames.add(dest);
             if (a.hasAttribute("aria-label") || !dest.startsWith("cite."))
                 return;
@@ -462,7 +473,6 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
         }) => {
             scanAnnotRoot(e?.source?.annotationLayer?.div ?? e?.source?.div);
         };
-        // 先扫已渲染批注层，再订阅单页事件覆盖后续挂载页
         scanAnnotRoot(container);
         s.eventBus.on("annotationlayerrendered", onAnnotLayerRendered);
 
@@ -476,18 +486,9 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
     });
 
     return {
-        card,
-        ucard,
-        usageJumps: () => usageJumps,
-        curAnchor: () => hoverCtl?.curTrigger() ?? null,
         openCard,
         openUsagesFor,
-        citeKey,
-        keepPayload,
-        closeCard,
-        closeUcard,
+        hasOpenCard: isSideCardOpen,
         closeAll,
-        onCardEnter: () => hoverCtl?.cardEnter(),
-        onCardLeave: () => hoverCtl?.cardLeave(),
     };
 };

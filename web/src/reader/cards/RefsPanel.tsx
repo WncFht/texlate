@@ -10,7 +10,7 @@ import {
     onMount,
     Show,
 } from "solid-js";
-import { api, apiErrText, type TaskSnapshot } from "../../api/client";
+import { api, apiErrText, type TaskRow } from "../../api/client";
 import { taskStore } from "../../stores/tasks";
 import { toast } from "../../stores/toastStore";
 import {
@@ -96,7 +96,7 @@ export default function RefsPanel(props: Props) {
             return id ? [{ arxivId: id, entry }] : [];
         });
 
-    const rowOf = (e: BibEntry): TaskSnapshot | undefined => {
+    const rowOf = (e: BibEntry): TaskRow | undefined => {
         const id = entryArxiv(e, props.meta);
         return id ? taskStore.taskByArxiv(id) : undefined;
     };
@@ -147,7 +147,7 @@ export default function RefsPanel(props: Props) {
             run: async (apiKey) => {
                 const res = await api.retry(taskId, undefined, { apiKey });
                 taskStore.resetLive(taskId, { pin: false });
-                taskStore.patch(taskId, {
+                taskStore.patchCore(taskId, {
                     status: res.status,
                     stage: undefined,
                     message: undefined,

@@ -1,6 +1,6 @@
-// ReaderShell —— 统一阅读器壳层（合并原 pages/Reader.tsx + ReaderView.tsx + PaneSlot.tsx）。
-// 装配 4 个严格有向无环控制器：readerStore → navController → commandBus → alignController。
-// 删除重复 buildCiteIndex、公式卡走声明式 <LatexCard>。
+// ReaderShell —— 统一阅读器壳层。
+// 装配无环 DAG：readerStore → overlayHost → navController → commandBus / alignController。
+// 全阅读器浮层统一挂载 <ReaderOverlayHost>，窗格仅上报打开意图。
 
 import {
     createEffect,
@@ -14,11 +14,7 @@ import {
     Suspense,
 } from "solid-js";
 import { currentPdfTheme, readerPalette } from "../theme/palette";
-import type { KeptRef } from "../api/client";
-import { keptRefs } from "../stores/keptRefs";
-import { settingsStore } from "../stores/settings";
 import { taskStore } from "../stores/tasks";
-import { toast } from "../stores/toastStore";
 import { bindMenuDismiss } from "../components/menuNav";
 import Icon from "../components/Icon";
 import ProgressGrid from "../components/ProgressGrid";
@@ -37,20 +33,17 @@ import {
     StatsDetails,
     WarningsList,
 } from "./chrome/ResultViews";
-import CiteCard, { CiteCardBody } from "./cards/CiteCard";
-import LatexCard from "./cards/LatexCard";
-import { PopoverCard } from "./cards/PopoverCard";
+import ReaderOverlayHost from "./cards/ReaderOverlayHost";
 import RefsPanel from "./cards/RefsPanel";
-import RefTaskChip from "../components/RefTaskChip";
 import PdfPane from "./panes/PdfPane";
 import {
     FindBar,
     PdfSidebar,
     setPdfFindScrollSuppressed,
 } from "./panes/PdfChrome";
-import type { PaneHandle } from "./pdf/pdfAnchors";
-import { copyText } from "./cite/copyLatex";
-import { createReaderStore, type AnyHandle } from "./state/readerStore";
+import type { AnyHandle, PdfPaneHandle } from "./panes/handles";
+import { createReaderStore } from "./state/readerStore";
+import { createOverlayHost } from "./state/overlayHost";
 import {
     createNavController,
     SPLIT_PCT_MAX,
@@ -58,6 +51,8 @@ import {
 } from "./state/navController";
 import { createCommandBus } from "./state/commandBus";
 import { createAlignController } from "./state/alignController";
+
+import { settingsStore } from "../stores/settings";
 
 const HtmlPane = lazy(() => import("./panes/HtmlPane"));
 const DomPane = lazy(() => import("./panes/DomPane"));
@@ -116,20 +111,21 @@ export default function ReaderShell(props: ReaderShellProps) {
     let statsBtnEl: HTMLButtonElement | undefined;
     let outlineBtnEl: HTMLButtonElement | undefined;
 
-    const [drawerOpen, setDrawerOpen] = createSignal(false);
-
-    // 4 个严格 DAG 控制器：readerStore → navController → commandBus → alignController
+    // 严格无环 DAG：readerStore → overlayHost → navController → commandBus / alignController
     const store = createReaderStore({
         taskId: () => props.taskId,
     });
-    const nav = createNavController(store);
-    const cmd = createCommandBus(store, nav, {
-        panesEl: () => panesEl(),
-        liveEl: () => liveEl,
+    const overlay = createOverlayHost({
         shareBtnEl: () => shareBtnEl,
         statsBtnEl: () => statsBtnEl,
     });
-    const align = createAlignController(store, nav, cmd);
+    overlay.setSidebarTriggerEl(() => outlineBtnEl);
+    const nav = createNavController(store, overlay);
+    const cmd = createCommandBus(store, nav, overlay, {
+        panesEl: () => panesEl(),
+        liveEl: () => liveEl,
+    });
+    const align = createAlignController(store, nav, overlay);
 
     // 恢复用户偏好的分栏比例（仅在拖拽松手 / 键盘调整 / 双击复位时写入）
     const savedSplit = readSavedSplit();
@@ -166,17 +162,23 @@ export default function ReaderShell(props: ReaderShellProps) {
         writeSavedSplit(next);
     };
 
-    // 分享/统计弹层外部点击收起（Escape 由统一 EscStack 接管，避免双塌两层）
+    // 分享/统计弹层外部点击收起（Escape 由统一 overlayHost.EscStack 接管，标记事件防与 PdfSidebar 双塌）
     bindMenuDismiss({
-        open: cmd.shareOpen,
-        close: () => cmd.setShareOpen(false),
+        open: overlay.shareOpen,
+        close: (ev) => {
+            overlay.markDismissed(ev);
+            overlay.closeCardIf("share", false);
+        },
         wrap: () => sharePop,
         trigger: () => shareBtnEl,
         handleEscape: false,
     });
     bindMenuDismiss({
-        open: cmd.statsOpen,
-        close: () => cmd.setStatsOpen(false),
+        open: overlay.statsOpen,
+        close: (ev) => {
+            overlay.markDismissed(ev);
+            overlay.closeCardIf("stats", false);
+        },
         wrap: () => statsPop,
         trigger: () => statsBtnEl,
         handleEscape: false,
@@ -219,7 +221,7 @@ export default function ReaderShell(props: ReaderShellProps) {
     });
 
     // 统一目录/缩略图抽屉与 PDF 回退查找共用的活动 PDF 窗格句柄
-    const activePdfHandle = createMemo<PaneHandle | null>(() => {
+    const activePdfHandle = createMemo<PdfPaneHandle | null>(() => {
         if (!store.isPdf() || store.mode() === "guide") return null;
         const handles = store.handles();
         const active = store.active();
@@ -229,7 +231,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                 : [store.mode() as DocId];
         for (const side of candidates) {
             const h = handles[side];
-            if (h && "session" in h && h.session) return h;
+            if (h?.kind === "pdf" && h.session) return h;
         }
         return null;
     });
@@ -240,7 +242,7 @@ export default function ReaderShell(props: ReaderShellProps) {
         for (const side of ["original", "translated"] as const) {
             if (!store.paneVisible(side)) continue;
             const h = store.handles()[side];
-            if (!h || !("session" in h) || !h.session) continue;
+            if (h?.kind !== "pdf" || !h.session) continue;
             if (!trimmed) {
                 h.session.eventBus.dispatch("findbarclose", {});
                 setPdfFindScrollSuppressed(h.session.findController, false);
@@ -259,13 +261,10 @@ export default function ReaderShell(props: ReaderShellProps) {
         }
     };
 
-    // 切离 PDF 或进入导读模式时自动收起抽屉/查找浮条
+    // 切离 PDF 时收起目录抽屉（guide 模式下的 find/lightbox/cards 由 overlayHost.closeHiddenOverlays 单源托管）
     createEffect(() => {
-        if (!store.isPdf() || store.mode() === "guide") {
-            setDrawerOpen(false);
-        }
-        if (store.mode() === "guide" && cmd.findOpen()) {
-            cmd.closeFind();
+        if (!store.isPdf()) {
+            overlay.setSidebarOpen(false);
         }
     });
 
@@ -284,12 +283,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                 tgt.closest(".nav-chip")
             )
                 return;
-            let el: HTMLElement | undefined;
-            try {
-                el = store.handles()[store.active()]?.el;
-            } catch {
-                return;
-            }
+            const el = store.handles()[store.active()]?.el;
             if (!el) return;
             const k = e.deltaMode === 1 ? 16 : 1;
             el.scrollTop += e.deltaY * k;
@@ -320,15 +314,11 @@ export default function ReaderShell(props: ReaderShellProps) {
         const hasBothSaved =
             !store.restoredSides.has(side) &&
             !!store.info()?.reading?.positions?.[other(side)];
-        if (!("syncLayout" in h) || !h.syncLayout) {
+        if (h.kind !== "pdf") {
             const target = takeTargetPosFor(side);
             if (target) {
                 if (hasBothSaved) nav.holdAfterJump();
-                try {
-                    h.jump(target);
-                } catch {
-                    /* PDF 会话已卸载，跳过迟到跳转 */
-                }
+                h.jump(target);
             }
         } else if (hasBothSaved && store.paneVisible(side)) {
             nav.holdAfterJump();
@@ -361,10 +351,6 @@ export default function ReaderShell(props: ReaderShellProps) {
     };
 
     // ---------- 辅助渲染块 ----------
-    const citeKept = (key: string) => keptRefs.isKept(key);
-    const onToggleKeep = (key: string, payload: KeptRef) => {
-        keptRefs.toggle(props.taskId, key, payload);
-    };
 
     const renderShare = () => (
         <ShareBlock
@@ -475,13 +461,13 @@ export default function ReaderShell(props: ReaderShellProps) {
                                             url={store.docUrl(side)}
                                             zoom={store.zoom()}
                                             currentArxivId={
-                                                store.task()?.arxiv_id ?? null
+                                                store.task()?.arxiv_id ??
+                                                store.summary()?.arxiv_id ??
+                                                null
                                             }
                                             chunks={store.dual()?.chunks ?? []}
                                             active={store.active() === side}
-                                            citeMeta={store.citeMeta}
-                                            citeKept={citeKept}
-                                            onToggleKeep={onToggleKeep}
+                                            overlay={overlay}
                                             onUsageIndex={(idx) =>
                                                 store.setUsageIndex(side, idx)
                                             }
@@ -522,7 +508,9 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         chunks={store.dual()?.chunks ?? []}
                                         zoom={store.zoom()}
                                         currentArxivId={
-                                            store.task()?.arxiv_id ?? null
+                                            store.task()?.arxiv_id ??
+                                            store.summary()?.arxiv_id ??
+                                            null
                                         }
                                         canRetranslate={store.canRetranslate()}
                                         onRetranslate={(seq) =>
@@ -530,6 +518,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         }
                                         isRetxPending={store.isRetxPending}
                                         active={store.active() === side}
+                                        overlay={overlay}
                                         onReady={(h) => paneReady(side, h)}
                                         onDispose={(h) => paneDisposed(side, h)}
                                         onActivate={() => store.setActive(side)}
@@ -560,25 +549,18 @@ export default function ReaderShell(props: ReaderShellProps) {
                                         scaleValue={store.zoom()}
                                         onZoom={(z) => nav.applyZoom(z, side)}
                                         currentArxivId={
-                                            store.task()?.arxiv_id ?? null
+                                            store.task()?.arxiv_id ??
+                                            store.summary()?.arxiv_id ??
+                                            null
                                         }
                                         visible={store.paneVisible(side)}
                                         dividerDragging={nav.dividerDragging()}
-                                        hasSentmap={store.sentmap() !== null}
                                         takeTargetPos={() =>
                                             takeTargetPosFor(side)
                                         }
                                         active={store.active() === side}
                                         citeIndex={store.citeIndex()}
-                                        citeMeta={store.citeMeta}
-                                        citeKept={citeKept}
-                                        onToggleKeep={onToggleKeep}
-                                        onTranslateRef={(entry) =>
-                                            cmd.translateEntry(entry)
-                                        }
-                                        refStatusOf={(id) =>
-                                            taskStore.taskByArxiv(id)
-                                        }
+                                        overlay={overlay}
                                         onReady={(h) => paneReady(side, h)}
                                         onDispose={(h) => paneDisposed(side, h)}
                                         onPageChange={(p) =>
@@ -634,21 +616,38 @@ export default function ReaderShell(props: ReaderShellProps) {
         );
     };
 
-    const showDoneShare = () =>
-        store.task()?.status === "done" && store.canShare();
+    const showDoneShare = createMemo(
+        () => store.core()?.status === "done" && store.canShare(),
+    );
 
-    const showStatsBtn = () => {
-        const s = store.task();
-        if (!s) return false;
+    const showStatsBtn = createMemo(() => {
+        const c = store.core();
+        if (!c) return false;
+        const d = store.task();
         return (
             store.resultStats() != null ||
-            Boolean(s.published_engine) ||
-            (s.warnings?.length ?? 0) > 0
+            Boolean(c.published_engine) ||
+            (d?.warnings?.length ?? 0) > 0
         );
-    };
+    });
 
-    const statsPill = () =>
-        formatStatsPill(store.resultStats(), store.task()?.published_engine);
+    const statsPill = createMemo(() =>
+        formatStatsPill(store.resultStats(), store.core()?.published_engine),
+    );
+
+    // 卸载阅读器主视图或进入重试/错误态时清空全部浮层；按钮隐藏时同步关闭对应幽灵卡片
+    createEffect(() => {
+        if (!hasReaderView() || store.activeTask() || store.fatal()) {
+            overlay.resetAll();
+            return;
+        }
+        if (overlay.shareOpen() && !showDoneShare()) {
+            overlay.closeCardIf("share", false);
+        }
+        if (overlay.statsOpen() && !showStatsBtn()) {
+            overlay.closeCardIf("stats", false);
+        }
+    });
 
     const navBackLabel = () =>
         !nav.navStack.topSource() || nav.navStack.topSource() === "link"
@@ -683,7 +682,7 @@ export default function ReaderShell(props: ReaderShellProps) {
 
             <Show when={!store.fatal() && store.activeTask()}>
                 <TaskProgress
-                    task={store.task()}
+                    task={store.core()}
                     live={store.live()}
                     title={store.title()}
                     onCancel={store.cancelCurrent}
@@ -697,17 +696,18 @@ export default function ReaderShell(props: ReaderShellProps) {
                     <Toolbar
                         taskId={props.taskId}
                         title={store.title()}
-                        status={store.task()?.status}
+                        status={store.core()?.status}
                         mode={store.mode()}
                         syncing={store.syncing()}
                         zoom={store.zoom()}
                         page={nav.pageNums()[store.active()]}
                         numPages={store.pageCounts()[store.active()]}
                         downloads={store.downloads()}
-                        arxivId={store.task()?.arxiv_id ?? undefined}
+                        arxivId={store.core()?.arxiv_id ?? undefined}
                         fromTitle={
                             nav.fromTask()
-                                ? (taskStore.task(nav.fromTask()!)?.title ??
+                                ? (taskStore.summary(nav.fromTask()!)?.title ??
+                                  taskStore.detail(nav.fromTask()!)?.title ??
                                   nav.fromTask()!)
                                 : undefined
                         }
@@ -721,35 +721,35 @@ export default function ReaderShell(props: ReaderShellProps) {
                         onSwap={() => store.setSwapped((v) => !v)}
                         onRetry={() => void store.retry.run()}
                         onCancel={store.cancelCurrent}
-                        onHelp={() => cmd.setHelpOpen(true)}
+                        onHelp={() => overlay.setHelpOpen(true)}
                         onShare={
                             showDoneShare()
-                                ? () => cmd.setShareOpen((v) => !v)
+                                ? () => overlay.toggleShare()
                                 : undefined
                         }
-                        shareOpen={cmd.shareOpen()}
+                        shareOpen={overlay.shareOpen()}
                         shareBtnRef={(el) => (shareBtnEl = el)}
                         onStats={
                             showStatsBtn()
-                                ? () => cmd.setStatsOpen((v) => !v)
+                                ? () => overlay.toggleStats()
                                 : undefined
                         }
-                        statsOpen={cmd.statsOpen()}
+                        statsOpen={overlay.statsOpen()}
                         statsPill={statsPill()}
                         statsBtnRef={(el) => (statsBtnEl = el)}
-                        onRefs={() => cmd.setRefsOpen(true)}
+                        onRefs={() => overlay.setRefsOpen(true)}
                         refsTotal={cmd.refsTotal()}
                         refsCount={cmd.refsCount()}
                         onToggleOutline={
                             store.isPdf() && store.mode() !== "guide"
-                                ? () => setDrawerOpen((v) => !v)
+                                ? () => overlay.setSidebarOpen((v) => !v)
                                 : undefined
                         }
-                        outlineOpen={drawerOpen()}
+                        outlineOpen={overlay.sidebarOpen()}
                         outlineBtnRef={(el) => (outlineBtnEl = el)}
                         onOpenDownloads={store.ensureManifest}
                     />
-                    <Show when={cmd.statsOpen() && showStatsBtn()}>
+                    <Show when={overlay.statsOpen() && showStatsBtn()}>
                         <div
                             class="stats-pop"
                             ref={(el) => (statsPop = el)}
@@ -759,7 +759,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                             <div class="stats-pop-head">
                                 <strong>{t.reader.statsTitle}</strong>
                                 <div class="stats-pop-meta">
-                                    <Show when={store.task()?.published_engine}>
+                                    <Show when={store.core()?.published_engine}>
                                         {(eng) => (
                                             <span
                                                 class="fx-badge"
@@ -769,7 +769,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                                             </span>
                                         )}
                                     </Show>
-                                    <Show when={store.task()?.model}>
+                                    <Show when={store.core()?.model}>
                                         {(m) => (
                                             <span
                                                 class="muted stats-pop-model"
@@ -785,7 +785,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                                     class="pop-close"
                                     aria-label={t.pane.close}
                                     title={t.pane.close}
-                                    onClick={() => cmd.setStatsOpen(false)}
+                                    onClick={() => overlay.closeCard()}
                                 >
                                     <Icon name="close" size={14} />
                                 </button>
@@ -796,7 +796,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                             />
                         </div>
                     </Show>
-                    <Show when={cmd.shareOpen() && showDoneShare()}>
+                    <Show when={overlay.shareOpen() && showDoneShare()}>
                         <div
                             class="share-pop"
                             ref={(el) => (sharePop = el)}
@@ -812,7 +812,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                                     class="pop-close"
                                     aria-label={t.pane.close}
                                     title={t.pane.close}
-                                    onClick={() => cmd.setShareOpen(false)}
+                                    onClick={() => overlay.closeCard()}
                                 >
                                     <Icon name="close" size={14} />
                                 </button>
@@ -820,10 +820,10 @@ export default function ReaderShell(props: ReaderShellProps) {
                             {renderShare()}
                         </div>
                     </Show>
-                    <Show when={cmd.refsOpen()}>
+                    <Show when={overlay.refsOpen()}>
                         <RefsPanel
                             {...cmd.refsPanelProps()}
-                            onClose={() => cmd.setRefsOpen(false)}
+                            onClose={() => overlay.setRefsOpen(false)}
                         />
                     </Show>
                 </div>
@@ -923,24 +923,25 @@ export default function ReaderShell(props: ReaderShellProps) {
                     <Show when={store.mode() === "guide"}>
                         <Suspense fallback={paneLoading()}>
                             <GuidePane
-                                arxivId={store.task()?.arxiv_id ?? undefined}
+                                arxivId={store.core()?.arxiv_id ?? undefined}
                             />
                         </Suspense>
                     </Show>
                     <Show when={store.isPdf() && store.mode() !== "guide"}>
                         <PdfSidebar
-                            open={drawerOpen()}
+                            open={overlay.sidebarOpen()}
                             session={drawerSession}
                             triggerEl={() => outlineBtnEl}
-                            onClose={() => setDrawerOpen(false)}
+                            dismissBlocked={overlay.shouldBlockSidebarDismiss}
+                            onClose={() => overlay.setSidebarOpen(false)}
                             onOutlineJump={(dest) =>
-                                activePdfHandle()?.goToDest?.(dest, "outline")
+                                activePdfHandle()?.goToDest(dest, "outline")
                             }
                         />
                     </Show>
                     <Show when={store.mode() !== "guide"}>
                         <FindBar
-                            open={cmd.findOpen()}
+                            open={overlay.findOpen()}
                             chunks={store.dual()?.chunks ?? []}
                             seqpos={store.seqposMap()}
                             activeSide={store.active()}
@@ -1016,128 +1017,17 @@ export default function ReaderShell(props: ReaderShellProps) {
                     />
                 </Show>
 
-                <Show when={cmd.menuCard()} keyed>
-                    {(c) => (
-                        <CiteCard
-                            rect={c.rect}
-                            onClose={() => cmd.setMenuCard(null)}
-                        >
-                            <CiteCardBody
-                                entry={cmd.citeEntryOf(c.hit.cite)}
-                                meta={() =>
-                                    store.citeMeta(cmd.citeKeyOf(c.hit.cite))
-                                }
-                                kept={keptRefs.isKept(
-                                    cmd.citeKeyOf(c.hit.cite),
-                                )}
-                                onToggleKeep={() =>
-                                    keptRefs.toggle(
-                                        props.taskId,
-                                        cmd.citeKeyOf(c.hit.cite),
-                                        cmd.citeKeepPayload(c.hit.cite),
-                                    )
-                                }
-                                onJump={() => {
-                                    const hit = c.hit;
-                                    cmd.setMenuCard(null);
-                                    cmd.jumpToCite(hit);
-                                }}
-                                onTranslate={() =>
-                                    cmd.translateEntry({
-                                        key: cmd.citeKeyOf(c.hit.cite),
-                                        arxivId: cmd.citeEntryOf(c.hit.cite)
-                                            .arxivId,
-                                    })
-                                }
-                                refTask={(id) => taskStore.taskByArxiv(id)}
-                            />
-                        </CiteCard>
-                    )}
-                </Show>
-
-                <Show when={cmd.latexCard()} keyed>
-                    {(lc) => (
-                        <LatexCard
-                            rect={lc.rect}
-                            tex={lc.tex}
-                            load={lc.load}
-                            inline={lc.inline}
-                            onClose={() => cmd.setLatexCard(null)}
-                            onCopied={(n, approx) =>
-                                toast.ok(cmd.copiedCharsMsg(n, approx))
-                            }
-                            onCopyFail={() =>
-                                toast.err(t.reader.copyLatex.failed)
-                            }
-                        />
-                    )}
-                </Show>
-
-                <Show when={cmd.arxivCard()} keyed>
-                    {(ac) => (
-                        <PopoverCard
-                            rect={ac.rect}
-                            class="cite-card"
-                            ariaLabel={ac.id}
-                            width={300}
-                            ignoreCloseSel=".pane a[href], a.arxiv-hit"
-                            onClose={() => cmd.closeArxivCard()}
-                            onCardEnter={() => cmd.arxivCardEnter()}
-                            onCardLeave={() => cmd.arxivCardLeave()}
-                        >
-                            <div class="cite-card-inner">
-                                <div
-                                    class="cite-card-label"
-                                    style={{
-                                        "font-family": "var(--font-mono)",
-                                    }}
-                                >
-                                    {ac.id}
-                                </div>
-                                <div class="cite-card-foot">
-                                    <a
-                                        class="cite-card-ext"
-                                        href={`https://arxiv.org/abs/${ac.id}`}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                    >
-                                        arXiv ↗
-                                    </a>
-                                    <button
-                                        type="button"
-                                        class="cite-card-copy"
-                                        onClick={() =>
-                                            void copyText(ac.id).then((ok) =>
-                                                ok
-                                                    ? toast.ok(t.reader.copied)
-                                                    : toast.err(
-                                                          t.reader.copyLatex
-                                                              .failed,
-                                                      ),
-                                            )
-                                        }
-                                    >
-                                        {t.reader.copy}
-                                    </button>
-                                    <RefTaskChip
-                                        arxivId={ac.id}
-                                        onTranslate={() => cmd.ct.submit(ac.id)}
-                                    />
-                                </div>
-                            </div>
-                        </PopoverCard>
-                    )}
-                </Show>
+                <ReaderOverlayHost overlay={overlay} store={store} cmd={cmd} />
 
                 <div
                     class="sr-only"
                     aria-live="polite"
                     ref={(el) => (liveEl = el)}
                 />
-                <Show when={cmd.helpOpen()}>
+                <Show when={overlay.helpOpen()}>
                     <HelpOverlay
-                        open={cmd.helpOpen}
-                        onClose={() => cmd.setHelpOpen(false)}
+                        open={overlay.helpOpen}
+                        onClose={() => overlay.setHelpOpen(false)}
                     />
                 </Show>
             </Show>

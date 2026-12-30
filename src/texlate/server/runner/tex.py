@@ -7,6 +7,7 @@ import contextlib
 import shutil
 import tempfile
 import threading
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -21,7 +22,6 @@ from texlate.core.config import (
 from texlate.llm.gateway.client import AuthError
 from texlate.llm.mock import MockTranslator
 from texlate.llm.protocol.adapters import adapter_for
-from texlate.llm.protocol.sent_groups import sent_groups_enabled
 from texlate.pipeline.config import (
     PROMPT_PREFIX_FILE,
     PipelineCallbacks,
@@ -37,7 +37,7 @@ from texlate.pipeline.config import (
 from texlate.pipeline.tex import compile_and_align_revision, parse_base, prepare_base
 from texlate.pipeline.tex.artifacts import compile_en_pdf
 from texlate.pipeline.tex.base import _safe_probe
-from texlate.pipeline.tex.candidate import new_candidate_dir
+from texlate.pipeline.tex.candidate import candidate_dir, candidate_write
 from texlate.pipeline.tex.compile import replay_revision
 from texlate.pipeline.tex.logfix import make_llm_hook
 from texlate.pipeline.tex.retranslate import retranslate_chunk
@@ -505,86 +505,67 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
     seg_cache: SegmentCache | NullSegmentCache | None = None
     resid_cache: SegmentCache | NullSegmentCache | None = None
     en_abort = threading.Event()
-    en_cleanup_lock = threading.Lock()
-    en_thread_done = threading.Event()
-    en_outer_left = False
-    en_cleaned = False
     en_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None
-    en_prefetch_dir: Path | None = None
 
     def _on_served(label: str) -> None:
         served_by[label] = served_by.get(label, 0) + 1
 
-    try:
-        has_chunks = (
-            bool(working.rows)
-            if working is not None
-            else runner.store.chunks.has_chunks(task_id)
-        )
-        if not share_sourced and has_chunks:
-            task_translator = resolve_translator(
-                data_dir=runner.data_dir,
-                run_ctx=RunContext(task_id, row, secrets, task_root),
-                options=opts,
-                settings_store=runner.settings_store,
-                channels_store=runner.channels_store,
-                translator_factory=runner.translator_factory,
-                sink=task_usage_sink,
-                on_warning=lambda c, m: runner.emit_warning(
-                    task_id, c, m, secrets.api_key
-                ),
-                on_served=_on_served,
+    with ExitStack() as en_staging:
+        try:
+            has_chunks = (
+                bool(working.rows)
+                if working is not None
+                else runner.store.chunks.has_chunks(task_id)
             )
-
-        # 译前预编译仅在无需译期原生 tlxs.* 句标时启动（避免白编后被丢弃重编）
-        if not is_share_import:
-            route_prefer = str(opts.get("engine") or cfg_json.get("engine") or "auto")
-            prefetch_route = route_project(base_dir, prefer=route_prefer)
-            prefetch_seq_marks = opt_switch(
-                opts,
-                "seq_marks",
-                lambda: not env_flag(ENV_NO_SEQ_MARKS, default=False),
-            )
-            primary_eng_name = (
-                prefetch_route.engines[0] if prefetch_route.engines else ""
-            )
-            skip_for_native_tlxs = (
-                primary_eng_name == "hjfy-pdflatex"
-                and prefetch_seq_marks
-                and sent_groups_enabled(
-                    translation_only=not adapter_for(
-                        getattr(task_translator, "model", "")
-                        or secrets.model
-                        or str(row["model"])
-                    ).supports_sent_groups,
-                    prompt_domain="latex",
-                )
-            )
-            if not skip_for_native_tlxs and _should_prefetch_en(
-                runner, is_share_import=is_share_import, route=prefetch_route
-            ):
-                en_prefetch_dir = new_candidate_dir(task_root)
-                en_eng = (
-                    runner.engine_factory(primary_eng_name)
-                    if runner.engine_factory is not None
-                    else engine_for(primary_eng_name)
-                )
-                prefetch_policy = RepairPolicy.resolve(opts)
-                en_cb = PipelineCallbacks(
-                    on_log=lambda ln: runner.emit_log(task_id, ln, secrets.api_key),
+            if not share_sourced and has_chunks:
+                task_translator = resolve_translator(
+                    data_dir=runner.data_dir,
+                    run_ctx=RunContext(task_id, row, secrets, task_root),
+                    options=opts,
+                    settings_store=runner.settings_store,
+                    channels_store=runner.channels_store,
+                    translator_factory=runner.translator_factory,
+                    sink=task_usage_sink,
                     on_warning=lambda c, m: runner.emit_warning(
                         task_id, c, m, secrets.api_key
                     ),
-                    should_cancel=lambda: cancel_flag.is_set() or en_abort.is_set(),
+                    on_served=_on_served,
                 )
 
-                def _run_en_prefetch() -> tuple[Path | None, set[str]]:
-                    nonlocal en_cleaned
-                    assert en_prefetch_dir is not None  # noqa: S101 -- 外层分支保证已创建预编译目录
-                    try:
-                        if en_abort.is_set() or cancel_flag.is_set():
-                            return None, set()
-                        return compile_en_pdf(
+            # en.pdf + en.pos 与译文完全解耦，主引擎与回退引擎均可译期并行预编译
+            if not is_share_import:
+                route_prefer = str(
+                    opts.get("engine") or cfg_json.get("engine") or "auto"
+                )
+                prefetch_route = route_project(base_dir, prefer=route_prefer)
+                prefetch_seq_marks = opt_switch(
+                    opts,
+                    "seq_marks",
+                    lambda: not env_flag(ENV_NO_SEQ_MARKS, default=False),
+                )
+                primary_eng_name = (
+                    prefetch_route.engines[0] if prefetch_route.engines else ""
+                )
+                if _should_prefetch_en(
+                    runner, is_share_import=is_share_import, route=prefetch_route
+                ):
+                    en_prefetch_dir = en_staging.enter_context(candidate_dir(task_root))
+                    en_eng = (
+                        runner.engine_factory(primary_eng_name)
+                        if runner.engine_factory is not None
+                        else engine_for(primary_eng_name)
+                    )
+                    prefetch_policy = RepairPolicy.resolve(opts)
+                    en_cb = PipelineCallbacks(
+                        on_log=lambda ln: runner.emit_log(task_id, ln, secrets.api_key),
+                        on_warning=lambda c, m: runner.emit_warning(
+                            task_id, c, m, secrets.api_key
+                        ),
+                        should_cancel=lambda: cancel_flag.is_set() or en_abort.is_set(),
+                    )
+                    en_task = asyncio.create_task(
+                        candidate_write(
+                            compile_en_pdf,
                             base_dir,
                             en_prefetch_dir / "en",
                             en_prefetch_dir / "en.pdf",
@@ -596,168 +577,161 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                             fixloop_on=prefetch_policy.fixloop,
                             callbacks=en_cb,
                             probe_fn=_safe_probe,
+                            file_math_starts=parsed.file_math_starts,
                         )
-                    finally:
-                        should_clean = False
-                        with en_cleanup_lock:
-                            en_thread_done.set()
-                            if (en_outer_left or en_abort.is_set()) and not en_cleaned:
-                                en_cleaned = True
-                                should_clean = True
-                        if should_clean:
-                            with contextlib.suppress(OSError):
-                                shutil.rmtree(en_prefetch_dir, ignore_errors=True)
+                    )
+                    en_task.add_done_callback(
+                        lambda t: en_abort.set() if t.cancelled() else None
+                    )
 
-                en_task = asyncio.create_task(asyncio.to_thread(_run_en_prefetch))
-
-        if not share_sourced:
-            prefix, seg_cache = await run_translate_stage(
-                runner,
-                task_id,
-                row,
-                secrets,
-                input_root,
-                scans,
-                glossary,
-                cancel_flag,
-                working=working,
-                translator=task_translator,
-                usage_meter=(task_usage, task_usage_sink),
-            )
-
-        runner.emit_stage(task_id, "compiling", "编译", PROGRESS["compiling"][0])
-        opts = row_json(runner.store.get(task_id) or row, "options_json")
-        if isinstance(task_translator, MockTranslator):
-            opts["mock_run"] = 1
-        db_rows = (
-            working.rows if working is not None else runner.store.all_chunks(task_id)
-        )
-        translations = _delivered_translations(db_rows)
-        next_rev = int(row.get("published_rev") or 0) + 1
-        if not adapter_for(
-            getattr(task_translator, "model", "") or secrets.model or row["model"]
-        ).supports_system:
-            opts.update(resid_sweep=False, logfix=False, fixloop_llm=False)
-        policy = RepairPolicy.resolve(opts)
-        resid_sweep_enabled = opt_switch(
-            opts, "resid_sweep", lambda: not env_flag(ENV_NO_RESID_SWEEP, default=False)
-        )
-        if not share_sourced and resid_sweep_enabled:
-            resid_cache = make_resid_segment_cache(
-                runner.store,
-                tenant=str(row.get("tenant") or "local"),
-                model=str(row["model"]),
-                target_lang=str(row["target_lang"]),
-                secrets=secrets,
-                options=opts,
-            )
-
-        # 若编译期需 LLM 但译前未建翻译器（例如 0 块工程开启 fixloop_llm），按需补建单实例
-        need_compile_llm = not share_sourced and (
-            policy.logfix
-            or resid_sweep_enabled
-            or opt_switch(opts, "fixloop_llm", lambda: False)
-        )
-        if task_translator is None and need_compile_llm:
-            with contextlib.suppress(AuthError):
-                task_translator = _make_stage_translator(
+            if not share_sourced:
+                prefix, seg_cache = await run_translate_stage(
                     runner,
-                    RunContext(task_id, row, secrets, task_root),
-                    opts,
-                    sink=task_usage_sink,
+                    task_id,
+                    row,
+                    secrets,
+                    input_root,
+                    scans,
+                    glossary,
+                    cancel_flag,
+                    working=working,
+                    translator=task_translator,
+                    usage_meter=(task_usage, task_usage_sink),
                 )
 
-        llm_hook = None
-        if (
-            not share_sourced
-            and task_translator is not None
-            and opt_switch(opts, "fixloop_llm", lambda: False)
-            and (runner.translator_factory is not None or secrets.api_key)
-        ):
-            llm_hook = make_llm_hook(
-                translator=task_translator,
-                loop=asyncio.get_running_loop(),
-                model=secrets.model or str(row["model"]),
+            runner.emit_stage(task_id, "compiling", "编译", PROGRESS["compiling"][0])
+            opts = row_json(runner.store.get(task_id) or row, "options_json")
+            if isinstance(task_translator, MockTranslator):
+                opts["mock_run"] = 1
+            db_rows = (
+                working.rows
+                if working is not None
+                else runner.store.all_chunks(task_id)
+            )
+            translations = _delivered_translations(db_rows)
+            next_rev = int(row.get("published_rev") or 0) + 1
+            if not adapter_for(
+                getattr(task_translator, "model", "") or secrets.model or row["model"]
+            ).supports_system:
+                opts.update(resid_sweep=False, logfix=False, fixloop_llm=False)
+            policy = RepairPolicy.resolve(opts)
+            resid_sweep_enabled = opt_switch(
+                opts,
+                "resid_sweep",
+                lambda: not env_flag(ENV_NO_RESID_SWEEP, default=False),
+            )
+            if not share_sourced and resid_sweep_enabled:
+                resid_cache = make_resid_segment_cache(
+                    runner.store,
+                    tenant=str(row.get("tenant") or "local"),
+                    model=str(row["model"]),
+                    target_lang=str(row["target_lang"]),
+                    secrets=secrets,
+                    options=opts,
+                )
+
+            # 若编译期需 LLM 但译前未建翻译器（例如 0 块工程开启 fixloop_llm），按需补建单实例
+            need_compile_llm = not share_sourced and (
+                policy.logfix
+                or resid_sweep_enabled
+                or opt_switch(opts, "fixloop_llm", lambda: False)
+            )
+            if task_translator is None and need_compile_llm:
+                with contextlib.suppress(AuthError):
+                    task_translator = _make_stage_translator(
+                        runner,
+                        RunContext(task_id, row, secrets, task_root),
+                        opts,
+                        sink=task_usage_sink,
+                    )
+
+            llm_hook = None
+            if (
+                not share_sourced
+                and task_translator is not None
+                and opt_switch(opts, "fixloop_llm", lambda: False)
+                and (runner.translator_factory is not None or secrets.api_key)
+            ):
+                llm_hook = make_llm_hook(
+                    translator=task_translator,
+                    loop=asyncio.get_running_loop(),
+                    model=secrets.model or str(row["model"]),
+                )
+
+            run_cfg = RunConfig(
+                work_dir=task_root,
+                engine=str(opts.get("engine") or cfg_json.get("engine") or "auto"),
+                target_lang=str(row["target_lang"]),
+                model=str(row["model"]),
+                front_matter=fm,
+                context_guidance=context_guidance_of(opts, cfg_json),
+                compile_timeout=runner.compile_timeout,
+                concurrency=int(
+                    opts.get("concurrency") or cfg_json.get("concurrency") or 10
+                ),
+                seq_marks=opts.get("seq_marks") if "seq_marks" in opts else None,
+                resid_sweep=opts.get("resid_sweep") if "resid_sweep" in opts else None,
+                logfix_on=policy.logfix,
+                fixloop_on=policy.fixloop,
+                glossary=glossary,
+                share_sourced=share_sourced,
+                compile_en=True,
+                engine_factory=runner.engine_factory,
+                llm_hook=llm_hook,
             )
 
-        run_cfg = RunConfig(
-            work_dir=task_root,
-            engine=str(opts.get("engine") or cfg_json.get("engine") or "auto"),
-            target_lang=str(row["target_lang"]),
-            model=str(row["model"]),
-            front_matter=fm,
-            context_guidance=context_guidance_of(opts, cfg_json),
-            compile_timeout=runner.compile_timeout,
-            concurrency=int(
-                opts.get("concurrency") or cfg_json.get("concurrency") or 10
-            ),
-            seq_marks=opts.get("seq_marks") if "seq_marks" in opts else None,
-            resid_sweep=opts.get("resid_sweep") if "resid_sweep" in opts else None,
-            logfix_on=policy.logfix,
-            fixloop_on=policy.fixloop,
-            glossary=glossary,
-            share_sourced=share_sourced,
-            compile_en=True,
-            engine_factory=runner.engine_factory,
-            llm_hook=llm_hook,
-        )
+            fixloop_emitted = False
 
-        fixloop_emitted = False
+            def _on_fixloop(cell: dict[str, Any]) -> None:
+                nonlocal fixloop_emitted
+                fixloop_emitted = True
+                runner.emit_fixloop(task_id, cell, secrets.api_key)
 
-        def _on_fixloop(cell: dict[str, Any]) -> None:
-            nonlocal fixloop_emitted
-            fixloop_emitted = True
-            runner.emit_fixloop(task_id, cell, secrets.api_key)
+            publish_cb = PipelineCallbacks(
+                on_log=lambda ln: runner.emit_log(task_id, ln, secrets.api_key),
+                on_warning=lambda c, m: runner.emit_warning(
+                    task_id, c, m, secrets.api_key
+                ),
+                on_fixloop=_on_fixloop,
+                on_logfix=lambda rep: runner.emit_logfix(task_id, rep, secrets.api_key),
+                should_cancel=cancel_flag.is_set,
+            )
 
-        publish_cb = PipelineCallbacks(
-            on_log=lambda ln: runner.emit_log(task_id, ln, secrets.api_key),
-            on_warning=lambda c, m: runner.emit_warning(task_id, c, m, secrets.api_key),
-            on_fixloop=_on_fixloop,
-            on_logfix=lambda rep: runner.emit_logfix(task_id, rep, secrets.api_key),
-            should_cancel=cancel_flag.is_set,
-        )
-
-        result = await compile_and_align_revision(
-            base_dir=base_dir,
-            work_dir=task_root,
-            rev=next_rev,
-            main_rel=main_rel,
-            scans=scans,
-            translations=translations,
-            chunk_rows=db_rows,
-            config=run_cfg,
-            callbacks=publish_cb,
-            translator=task_translator if not share_sourced else None,
-            glossary=glossary,
-            policy=policy,
-            prefix=prefix,
-            cache=seg_cache,
-            resid_cache=resid_cache,
-            en_prefetch_task=en_task,
-        )
-    finally:
-        if en_task is not None and not en_task.done():
-            en_abort.set()
-            en_task.cancel()
-            await asyncio.gather(en_task, return_exceptions=True)
-        if en_prefetch_dir is not None:
-            should_clean_outer = False
-            with en_cleanup_lock:
-                en_outer_left = True
-                if (en_task is None or en_thread_done.is_set()) and not en_cleaned:
-                    en_cleaned = True
-                    should_clean_outer = True
-            if should_clean_outer:
-                with contextlib.suppress(OSError):
-                    shutil.rmtree(en_prefetch_dir, ignore_errors=True)
-        with contextlib.suppress(Exception):
-            _flush_seg_cache(runner, seg_cache)
-        with contextlib.suppress(Exception):
-            _flush_seg_cache(runner, resid_cache)
-        record_usage_delta(runner.store, task_id, row, task_usage)
-        if served_by:
-            runner.merge_options(task_id, row, served_by=served_by)
-        await aclose_translator(task_translator)
+            result = await compile_and_align_revision(
+                base_dir=base_dir,
+                work_dir=task_root,
+                rev=next_rev,
+                main_rel=main_rel,
+                scans=scans,
+                translations=translations,
+                chunk_rows=db_rows,
+                config=run_cfg,
+                callbacks=publish_cb,
+                translator=task_translator if not share_sourced else None,
+                glossary=glossary,
+                policy=policy,
+                prefix=prefix,
+                cache=seg_cache,
+                resid_cache=resid_cache,
+                en_prefetch_task=en_task,
+                file_math_starts=parsed.file_math_starts,
+                math_entries=parsed.math_entries,
+                ph_frag_map=parsed.ph_frag_map,
+            )
+        finally:
+            if en_task is not None:
+                en_abort.set()
+                if not en_task.done():
+                    en_task.cancel()
+                await asyncio.gather(en_task, return_exceptions=True)
+            with contextlib.suppress(Exception):
+                _flush_seg_cache(runner, seg_cache)
+            with contextlib.suppress(Exception):
+                _flush_seg_cache(runner, resid_cache)
+            record_usage_delta(runner.store, task_id, row, task_usage)
+            if served_by:
+                runner.merge_options(task_id, row, served_by=served_by)
+            await aclose_translator(task_translator)
 
     _finalize_tex_result(
         runner,

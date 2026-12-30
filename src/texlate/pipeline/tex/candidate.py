@@ -25,9 +25,10 @@ def new_candidate_dir(work_dir: Path) -> Path:
     return Path(tempfile.mkdtemp(dir=builds, prefix=".candidate-"))
 
 
-# 每个候选目录串行写入。取消协程不能停止正在运行的文件线程。
-_pending_write: ContextVar[asyncio.Future[object] | None] = ContextVar(
-    "candidate_write", default=None
+# 候选目录共享正在写入的线程池 future 集合（跨 asyncio.create_task 共享引用），
+# 调用方在 shield 前即登记，确保任何取消窗口下都能待全部写线程收尾后再 rmtree。
+_pending_writes: ContextVar[set[asyncio.Future[object]] | None] = ContextVar(
+    "candidate_writes", default=None
 )
 
 
@@ -38,37 +39,60 @@ async def candidate_write[**P, T](
     writer = asyncio.get_running_loop().run_in_executor(
         None, copy_context().run, partial(func, *args, **kwargs)
     )
+    writes = _pending_writes.get()
+    if writes is not None:
+        writes.add(writer)
     try:
-        return await asyncio.shield(writer)
+        res = await asyncio.shield(writer)
     except asyncio.CancelledError:
-        _pending_write.set(writer)
+        if writes is not None and writer.done():
+            writes.discard(writer)
+            if not writer.cancelled():
+                writer.exception()
         raise
+    else:
+        if writes is not None:
+            writes.discard(writer)
+        return res
 
 
 @contextmanager
 def candidate_dir(work_dir: Path) -> Iterator[Path]:
     """取消时由最后一个写入者清理，避免已删除的目录被后台线程重建。"""
     path = new_candidate_dir(work_dir)
-    token = _pending_write.set(None)
-
-    def remove_after_write(writer: asyncio.Future[object]) -> None:
-        if not writer.cancelled():
-            writer.exception()  # 取消已交给调用方，取回线程结束时的异常。
-        shutil.rmtree(path, ignore_errors=True)
+    writes: set[asyncio.Future[object]] = set()
+    token = _pending_writes.set(writes)
 
     try:
         yield path
     finally:
-        pending = _pending_write.get()
-        _pending_write.reset(token)
-        if pending is None:
+        _pending_writes.reset(token)
+        pending: list[asyncio.Future[object]] = []
+        for w in list(writes):
+            if w.done():
+                if not w.cancelled():
+                    w.exception()  # 统一回收已完成 future 的异常
+            else:
+                pending.append(w)
+        if not pending:
             shutil.rmtree(path, ignore_errors=True)
         else:
-            pending.add_done_callback(remove_after_write)
+            remaining = len(pending)
+
+            def _remove_when_done(writer: asyncio.Future[object]) -> None:
+                nonlocal remaining
+                if not writer.cancelled():
+                    writer.exception()  # 取消已交给调用方，取回线程结束时的异常。
+                remaining -= 1
+                if remaining == 0:
+                    shutil.rmtree(path, ignore_errors=True)
+
+            for w in pending:
+                w.add_done_callback(_remove_when_done)
 
 
 def seal_candidate(artifacts: BuildArtifacts) -> None:
-    """原子改名，并将交付清单的所有路径同步指向封存目录。"""
+    """原子改名，并将交付清单的所有路径字段同步指向封存目录。"""
     staging = artifacts.build_dir
     token = staging.name.removeprefix(".candidate-")
     final = staging.with_name(f"rev-{artifacts.rev}-{artifacts.engine}-{token}")
@@ -77,14 +101,9 @@ def seal_candidate(artifacts: BuildArtifacts) -> None:
         for descriptor in fields(artifacts)
         if isinstance((path := getattr(artifacts, descriptor.name)), Path)
     }
-    files = {
-        kind: final / path.relative_to(staging)
-        for kind, path in artifacts.files.items()
-    }
     staging.rename(final)
     for name, path in paths.items():
         setattr(artifacts, name, path)
-    artifacts.files = files
 
 
 def publish_candidate(artifacts: BuildArtifacts, callbacks: PipelineCallbacks) -> None:

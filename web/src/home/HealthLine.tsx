@@ -2,19 +2,17 @@
 // server(在线队列深度)；未连接出「重试」钮。
 
 import { Show } from "solid-js";
-import { isLocalHealth } from "../api/client";
 import { fmt, t } from "../i18n";
 import type { HomeHealth } from "./health";
 
 export default function HealthLine(props: { hh: HomeHealth }) {
     const local = () => {
         const h = props.hh.health();
-        return isLocalHealth(h) ? h : null;
+        return h?.mode === "local" ? h : null;
     };
     const serverQueue = () => {
         const h = props.hh.health();
-        if (!h || isLocalHealth(h)) return null;
-        return h.queue_depth ?? null;
+        return h?.mode === "server" ? (h.queue_depth ?? null) : null;
     };
 
     return (

@@ -188,7 +188,7 @@ const SLOT_CLS: Record<OverlaySlot, string> = {
     math: "sa-math",
 };
 
-/** 统一二维矩形命中（SentMapIndex 与原生 tlxs.* 共用）：Pass 1 精确最小面积优先，Pass 2 可配垂直容差（yGap <= 0 跳过）。 */
+/** 统一二维矩形命中：Pass 1 精确最小面积优先，Pass 2 可配垂直容差（yGap <= 0 跳过）。 */
 export function hitBoxesAt(
     boxes: readonly HitBox[],
     nx: number,
@@ -413,6 +413,7 @@ export interface PdfSentOverlay {
         clientX: number,
         clientY: number,
         target?: EventTarget | null,
+        timeStamp?: number,
     ): PagePoint | null;
     hitFromPoint(
         index: SentMapIndex,
@@ -620,12 +621,33 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
         return out;
     };
 
+    // 单事件微任务作用域指针命中缓存：同一原生事件分发周期内 alignController 与 copyLatexHost
+    // 同步查询 O(1) 复用，事件派发完毕即自动清空（零失鲜风险、零分离 DOM 滞留、无需手动监听 resize/scroll）。
+    let ptCache: {
+        x: number;
+        y: number;
+        target: EventTarget | null | undefined;
+        pt: PagePoint | null;
+    } | null = null;
+    const clearPtCache = () => {
+        ptCache = null;
+    };
+
     // 坐标换算与命中测试均假设页面未旋转（与后端 PyMuPDF page.rect 坐标系一致）
     const pointFromClient = (
         clientX: number,
         clientY: number,
         target?: EventTarget | null,
+        _timeStamp?: number,
     ): PagePoint | null => {
+        if (
+            ptCache &&
+            ptCache.x === clientX &&
+            ptCache.y === clientY &&
+            ptCache.target === target
+        ) {
+            return ptCache.pt;
+        }
         const container = host.viewer?.container ?? null;
         let pg: HTMLElement | null =
             target instanceof Element
@@ -640,15 +662,23 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
             pg = el?.closest<HTMLElement>(".page[data-page-number]") ?? null;
             if (pg && !container.contains(pg)) pg = null;
         }
-        if (!pg) return null;
-        const page = Number(pg.getAttribute("data-page-number"));
-        if (!Number.isFinite(page) || page < 1) return null;
-        const pr = pg.getBoundingClientRect();
-        if (pr.width <= 0 || pr.height <= 0) return null;
-        const nx = ((clientX - pr.left) / pr.width) * 10000;
-        const ny = ((clientY - pr.top) / pr.height) * 10000;
-        if (nx < 0 || nx > 10000 || ny < 0 || ny > 10000) return null;
-        return { page, nx, ny };
+        let pt: PagePoint | null = null;
+        if (pg) {
+            const page = Number(pg.getAttribute("data-page-number"));
+            if (Number.isFinite(page) && page >= 1) {
+                const pr = pg.getBoundingClientRect();
+                if (pr.width > 0 && pr.height > 0) {
+                    const nx = ((clientX - pr.left) / pr.width) * 10000;
+                    const ny = ((clientY - pr.top) / pr.height) * 10000;
+                    if (nx >= 0 && nx <= 10000 && ny >= 0 && ny <= 10000) {
+                        pt = { page, nx, ny };
+                    }
+                }
+            }
+        }
+        ptCache = { x: clientX, y: clientY, target, pt };
+        queueMicrotask(clearPtCache);
+        return pt;
     };
 
     const hitFromPoint = (
@@ -666,7 +696,9 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
         if (typeof e?.pageNumber === "number") reattachPage(e.pageNumber);
         else reattachAll();
     };
-    const onScaleChanging = () => reattachAll();
+    const onScaleChanging = () => {
+        reattachAll();
+    };
     const onPagesDestroy = () => {
         for (const ov of overlays.values()) ov.remove();
         overlays.clear();
@@ -683,6 +715,7 @@ export function createPdfSentOverlay(host: PdfOverlayHost): PdfSentOverlay {
     const dispose = () => {
         if (disposed) return;
         disposed = true;
+        clearPtCache();
         clearFlashTimer();
         bus.off("pagerender", onPageEvent);
         bus.off("pagerendered", onPageEvent);

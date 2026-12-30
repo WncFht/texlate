@@ -9,7 +9,7 @@ import {
     onMount,
     Show,
 } from "solid-js";
-import type { TaskSnapshot } from "../api/client";
+import type { TaskRow as TaskRowData } from "../api/client";
 import { api, errText, isFailed, isTerminal } from "../api/client";
 import { navigate, readerTaskIdOfHash, route } from "../router";
 import { taskStore } from "../stores/tasks";
@@ -33,7 +33,7 @@ import {
 import { colonJoin, fmt, t } from "../i18n";
 
 interface Props {
-    tasks: TaskSnapshot[];
+    tasks: TaskRowData[];
 }
 
 type Filter = "all" | "active" | "done" | "recent" | "failed" | "editions";
@@ -59,8 +59,8 @@ export default function TaskList(props: Props) {
     const [cleaning, setCleaning] = createSignal(false);
     let listEl: HTMLDivElement | undefined;
     // 删除 / 取消确认框目标（统一走原生 <ConfirmDialog>，替代两击 armed 与 window.confirm）
-    const [delTarget, setDelTarget] = createSignal<TaskSnapshot | null>(null);
-    const [cancelTarget, setCancelTarget] = createSignal<TaskSnapshot | null>(
+    const [delTarget, setDelTarget] = createSignal<TaskRowData | null>(null);
+    const [cancelTarget, setCancelTarget] = createSignal<TaskRowData | null>(
         null,
     );
     // 统一互斥菜单状态：maint / retry / editions 三者天然互斥
@@ -98,7 +98,7 @@ export default function TaskList(props: Props) {
                   ? null
                   : openMenu(),
         );
-    const [purgeRows, setPurgeRows] = createSignal<TaskSnapshot[]>([]);
+    const [purgeRows, setPurgeRows] = createSignal<TaskRowData[]>([]);
     const [estBytes, setEstBytes] = createSignal<number | null>(null);
     let estTried = false;
     let maintWrap: HTMLSpanElement | undefined;
@@ -177,7 +177,7 @@ export default function TaskList(props: Props) {
             : sorted();
         const readable = all.filter(canRead);
         const done = groupPapers(readable);
-        const editionsMap = new Map<string, TaskSnapshot[]>();
+        const editionsMap = new Map<string, TaskRowData[]>();
         for (const [key, group] of done) {
             if ((allEditionsByPaper().get(key)?.length ?? 0) > 1) {
                 editionsMap.set(key, group);
@@ -220,7 +220,7 @@ export default function TaskList(props: Props) {
      *  slim/purge/删除入口共用一把锁，防并行提交互相踩 */
     const busy = () => cleaning() || deleting() !== null || acting() !== null;
 
-    const requestDelete = (task: TaskSnapshot) => {
+    const requestDelete = (task: TaskRowData) => {
         if (!isTerminal(task.status) || busy()) return;
         setDelTarget(task);
     };
@@ -242,7 +242,7 @@ export default function TaskList(props: Props) {
         }
     };
 
-    const requestCancel = (task: TaskSnapshot) => {
+    const requestCancel = (task: TaskRowData) => {
         if (isTerminal(task.status) || acting() !== null) return;
         setCancelTarget(task);
     };
@@ -264,7 +264,7 @@ export default function TaskList(props: Props) {
     /** 行内 ↻：retry 复用 task_id——resetLive 清上轮痕迹重订阅，refresh 拉新快照。
      *  engine 二态：undefined=裸重试（沿用已存 engine_resolved）；
      *  字符串（含 "auto"）=显式覆盖引擎重决议。 */
-    const retryTask = async (task: TaskSnapshot, engine?: string) => {
+    const retryTask = async (task: TaskRowData, engine?: string) => {
         if (!RETRYABLE.has(task.status) || acting() !== null) return;
         setActing(task.task_id);
         setRetryMenu(null);

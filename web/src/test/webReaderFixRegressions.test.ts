@@ -23,6 +23,7 @@ import { api, type ReaderInfo } from "../api/client";
 import { navigate, resetRouterForTest } from "../router";
 import { createNavController } from "../reader/state/navController";
 import { createCommandBus } from "../reader/state/commandBus";
+import { createOverlayHost } from "../reader/state/overlayHost";
 import { SentAlignSession } from "../reader/align/sentAlign";
 import { taskStore } from "../stores/tasks";
 import { snap } from "./fakes";
@@ -128,13 +129,13 @@ describe("W2 P0: PDF 不再拦截浏览器原生右键菜单", () => {
 
         await createRoot(async (dispose) => {
             usePdfCards({
+                side: "original",
                 session: () => fakeSession,
                 paneEl: () => container,
                 pdfDoc: () => null,
                 destIndex: fakeDestIndex,
                 pageDiv: () => undefined,
                 citeIndex: () => undefined,
-                citeMeta: () => undefined,
             });
             await Promise.resolve();
 
@@ -213,13 +214,13 @@ describe("W2 P0: PDF 不再拦截浏览器原生右键菜单", () => {
 
             await createRoot(async (dispose) => {
                 usePdfCards({
+                    side: "original",
                     session: () => fakeSession,
                     paneEl: () => container,
                     pdfDoc: () => null,
                     destIndex,
                     pageDiv: () => page,
                     citeIndex: () => undefined,
-                    citeMeta: () => undefined,
                 });
                 await Promise.resolve();
 
@@ -343,60 +344,60 @@ describe("W2 P1: bindMenuDismiss handleEscape 与 stopImmediatePropagation", () 
     });
 });
 
-describe("W2 P1: commandBus stats/share 互斥与隐藏栏 EscStack 过滤", () => {
-    it("打开 statsOpen 自动关闭 shareOpen，隐藏栏浮层不阻塞 EscStack/barSuppressed", () => {
-        const fakePane = (side: "original" | "translated", open: boolean) => ({
+describe("W2 P1: overlayHost stats/share 互斥与隐藏栏 EscStack 过滤", () => {
+    it("打开 statsOpen 自动关闭 shareOpen，隐藏栏卡片随切视图收起", () => {
+        const fakePane = (side: "original" | "translated") => ({
+            kind: "pdf" as const,
             side,
             el: document.createElement("div"),
             pages: () => [],
             gotoPage: vi.fn(),
+            syncLayout: () => false,
             capture: () => ({ page: 1, fraction: 0 }),
             jump: vi.fn(),
             scrollTopFor: () => 0,
-            escOpen: (l: string) => open && l === "cite",
-            escClose: vi.fn(),
         });
 
         createRoot((dispose) => {
             const store = createReaderStore({
                 taskId: () => "t_cmd",
             });
-            store.setMode("translated");
-            const hiddenOrig = fakePane("original", true);
-            const visTrans = fakePane("translated", false);
+            store.setMode("split");
+            const hiddenOrig = fakePane("original");
+            const visTrans = fakePane("translated");
             store.setHandles({
                 original: hiddenOrig as never,
                 translated: visTrans as never,
             });
 
-            const nav = createNavController(store);
-            const cmd = createCommandBus(store, nav, {
+            const overlay = createOverlayHost();
+            const nav = createNavController(store, overlay);
+            createCommandBus(store, nav, overlay, {
                 panesEl: () => undefined,
                 liveEl: () => undefined,
-                shareBtnEl: () => undefined,
-                statsBtnEl: () => undefined,
             });
 
             // 互斥验证
-            cmd.setShareOpen(true);
-            expect(cmd.shareOpen()).toBe(true);
-            expect(cmd.statsOpen()).toBe(false);
-            cmd.setStatsOpen(true);
-            expect(cmd.statsOpen()).toBe(true);
-            expect(cmd.shareOpen()).toBe(false);
-            cmd.setStatsOpen(false);
+            overlay.toggleShare();
+            expect(overlay.shareOpen()).toBe(true);
+            expect(overlay.statsOpen()).toBe(false);
+            overlay.toggleStats();
+            expect(overlay.statsOpen()).toBe(true);
+            expect(overlay.shareOpen()).toBe(false);
+            overlay.toggleStats();
 
-            // 隐藏侧 original 的 cite 浮层不得泄漏进 EscStack
-            expect(cmd.escStack.isOpen("cite")).toBe(false);
-            expect(cmd.barSuppressed()).toBe(false);
+            // original 侧卡片打开时 EscStack card 层活跃；切到 translated 时自动关闭隐藏侧卡片
+            overlay.setCard({
+                kind: "cite",
+                side: "original",
+                rect: { left: 0, right: 10, top: 0, bottom: 10 },
+                onJump: vi.fn(),
+            });
+            expect(overlay.escStack.isOpen("card")).toBe(true);
 
-            // 切回 split 后重新可见
-            store.setMode("split");
-            expect(cmd.escStack.isOpen("cite")).toBe(true);
-
-            // 切回 translated 时自动关闭隐藏侧 original 的浮层
             nav.planModeChange("translated");
-            expect(hiddenOrig.escClose).toHaveBeenCalledWith("cite");
+            expect(overlay.activeCard()).toBeNull();
+            expect(overlay.escStack.isOpen("card")).toBe(false);
             dispose();
         });
     });
@@ -409,8 +410,10 @@ describe("W2 P1: navController 同任务 ?seq= / texlateFrom 响应式", () => {
         navigate({ page: "reader", taskId: "t_nav" });
         const jump = vi.fn();
         const handle = {
+            kind: "html" as const,
             side: "translated" as const,
             el: document.createElement("div"),
+            bodyEl: null,
             pages: () => [],
             gotoPage: vi.fn(),
             capture: () => ({ page: 1, fraction: 0 }),
@@ -447,7 +450,7 @@ describe("W2 P1: navController 同任务 ?seq= / texlateFrom 响应式", () => {
                 taskId: () => "t_nav",
             });
             store.setHandles({ translated: handle as never });
-            const nav = createNavController(store);
+            const nav = createNavController(store, createOverlayHost());
             // 等待 onMount boot -> loadReader 完成，避免并发 loadEpoch 互相取消
             await new Promise((r) => setTimeout(r, 20));
             expect(store.view()).toBe("html");
@@ -537,7 +540,7 @@ describe("W2 P1: readerStore preserveReading 版本变更保留滚动位 + reade
             });
             expect(store.takePendingPos("translated")).toBeUndefined();
             // 清理 taskStore 状态避免污染其他用例
-            taskStore.upsert(snap("t_keep", { status: "done" }));
+            taskStore.upsertDetail(snap("t_keep", { status: "done" }));
             dispose();
         });
         vi.unstubAllGlobals();

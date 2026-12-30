@@ -8,22 +8,31 @@ import shutil
 import zipfile
 from typing import TYPE_CHECKING, Any
 
-from texlate.compile.align import align_for_build, build_alignment
+from texlate.compile.align import (
+    POS_EN_ATOMIC_HEADER,
+    align_for_build,
+    build_alignment,
+)
 from texlate.compile.fix.fixloop import run_fixloop
 from texlate.compile.log.judge import log_died_mid_doc, paired_slot_diff
 from texlate.compile.log.texlog import log_text_of, parse_comp_log
 from texlate.compile.project.layout import inject_anchor_preamble
 from texlate.core.fs import atomic_json, copytree_asset_links, sha256_file
+from texlate.core.models import normalize_kind
+from texlate.core.sent_split import split_en_source
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import (
-    collect_math_marks,
+    TLXS_NON_PROSE_CTX,
+    _Expander,
+    compute_en_atomic_groups,
+    compute_tlxs_groups,
+    expand_ph_map,
     reconstruct,
     reconstruct_with_spans,
     seq_mark_issues,
     splice_emit_issues,
     strip_seq_marks,
 )
-from texlate.pipeline.chunks import chunk_to_in
 from texlate.pipeline.config import (
     SENTINELS,
     BuildArtifacts,
@@ -34,13 +43,17 @@ from texlate.pipeline.config import (
     pdf_pages,
     zh_slot,
 )
+from texlate.pipeline.tex.base import (
+    build_math_cache,
+    collect_chunk_trans_and_sg,
+    ph_frag_map_for_scans,
+)
 from texlate.pipeline.tex.candidate import candidate_write, publish_candidate
 from texlate.pipeline.tex.logfix import err_signatures
 from texlate.pipeline.tex.pdf_refs import copy_build_pdf, pdf_labels
 from texlate.pipeline.tex.revision import save_revision
 
 if TYPE_CHECKING:
-    import re
     from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
@@ -72,38 +85,6 @@ def _scrub_imbalanced_marks(rel: str, suffix: str, blob: bytes) -> bytes:
     return strip_seq_marks(text).encode("utf-8")
 
 
-def ph_frag_map_for_scans(scans: Mapping[str, ScanResult]) -> dict[str, dict[str, str]]:
-    """为已解析的 ``scans`` 构建 ``chunk_db_id -> ph_fragments`` 映射。"""
-    frag_of: dict[str, dict[str, str]] = {}
-    for rel, res in scans.items():
-        for c in res.chunks:
-            cid = chunk_db_id(rel, c.span.start, c.span.end)
-            ci = chunk_to_in(c, chunk_id=cid, ph_map=res.ph_map)
-            if ci.ph_fragments:
-                frag_of[cid] = ci.ph_fragments
-    return frag_of
-
-
-def _collect_chunk_trans_and_sg(
-    rel: str,
-    res: ScanResult,
-    translations: Mapping[str, str] | None,
-    sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None,
-) -> tuple[dict[int, str], dict[int, Sequence[Sequence[int]] | None]]:
-    by_int: dict[int, str] = {}
-    sg_by_int: dict[int, Sequence[Sequence[int]] | None] = {}
-    if translations is None:
-        return by_int, sg_by_int
-    for c in res.chunks:
-        cid = chunk_db_id(rel, c.span.start, c.span.end)
-        zh = translations.get(cid)
-        if zh is not None:
-            by_int[c.id] = zh
-            if sent_groups is not None and cid in sent_groups:
-                sg_by_int[c.id] = sent_groups[cid]
-    return by_int, sg_by_int
-
-
 def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
     base_dir: Path,
     zh_dir: Path,
@@ -112,8 +93,9 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
     *,
     seq_marks: bool = True,
     sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
+    file_math_starts: Mapping[str, tuple[int, int]] | None = None,
     callbacks: PipelineCallbacks | None = None,
-) -> tuple[int, int, dict[int, dict[int, tuple[int, int]]]]:
+) -> tuple[int, int, dict[str, dict[str, tuple[int, int]]]]:
     """复制不可变 ``base/`` 至 ``zh_dir``，按引擎无关安全锚点将译文拼接回源码。"""
     cb = callbacks or PipelineCallbacks()
     cb.check_cancelled()
@@ -121,20 +103,14 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
         shutil.rmtree(zh_dir)
     copytree_asset_links(base_dir, zh_dir)
 
+    starts = file_math_starts or (build_math_cache(scans)[0] if seq_marks else {})
     n_files = 0
     leftover_ph = 0
-    spans_by_fidx: dict[int, dict[int, tuple[int, int]]] = {}
-    seq0 = 0
-    next_mid = 1
-    for fidx, (rel, res) in enumerate(scans.items()):
+    spans_by_file: dict[str, dict[str, tuple[int, int]]] = {}
+    for rel, res in scans.items():
         cb.check_cancelled()
-        cur0 = seq0
-        seq0 += len(res.chunks)
-        cur_mid = next_mid
-        _m_entries, _m_map, next_mid = collect_math_marks(
-            res, mark_seq0=cur0, start_id=cur_mid
-        )
-        by_int, sg_by_int = _collect_chunk_trans_and_sg(
+        cur0, cur_mid = starts[rel] if seq_marks else (None, None)
+        by_int, sg_by_int = collect_chunk_trans_and_sg(
             rel, res, translations, sent_groups
         )
         if not by_int:
@@ -142,10 +118,10 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
         out, spans = reconstruct_with_spans(
             res,
             by_int,
-            mark_seq0=cur0 if seq_marks else None,
+            mark_seq0=cur0,
             mark_moving=False,
             sent_groups=(sg_by_int or None) if seq_marks else None,
-            math_id_start=cur_mid if seq_marks else None,
+            math_id_start=cur_mid,
         )
         if seq_marks and (issues := seq_mark_issues(out)):
             cb.log(f"seqmarks {rel} 失衡({'; '.join(issues)})——剥锚降级")
@@ -158,11 +134,27 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
             cb.log(msg)
             cb.warning("splice_emit", msg)
         (zh_dir / rel).write_text(out, encoding="utf-8", newline="")
-        spans_by_fidx[fidx] = spans
+        cid_of = {c.id: chunk_db_id(rel, c.span.start, c.span.end) for c in res.chunks}
+        spans_by_file[rel] = {
+            cid_of[int_id]: sp for int_id, sp in spans.items() if int_id in cid_of
+        }
         leftover_ph += len(PH_RX.findall(out))
         n_files += 1
     cb.log(f"splice: {n_files} files rewritten")
-    return n_files, leftover_ph, spans_by_fidx
+    return n_files, leftover_ph, spans_by_file
+
+
+def _write_en_atomic_pos_header(out_en_pdf: Path) -> None:
+    pos_path = out_en_pdf.with_suffix(".pos")
+    if not pos_path.is_file():
+        return
+    raw_pos = pos_path.read_text(encoding="utf-8", errors="replace")
+    if not raw_pos.startswith(POS_EN_ATOMIC_HEADER):
+        pos_path.write_text(
+            f"{POS_EN_ATOMIC_HEADER}\n{raw_pos}",
+            encoding="utf-8",
+            newline="",
+        )
 
 
 def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路径
@@ -179,40 +171,29 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
     callbacks: PipelineCallbacks,
     probe_fn: Callable[..., Any],
     deps_index: Any = None,  # noqa: ANN401 -- deps_index 透传底层探针，无静态协议依赖
-    translations: Mapping[str, str] | None = None,
-    sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
+    file_math_starts: Mapping[str, tuple[int, int]] | None = None,
 ) -> tuple[Path | None, set[str]]:
-    """基于不可变 ``base/`` 注入引擎无关安全锚点并编译原文 ``en.pdf``。"""
+    """基于不可变 ``base/`` 注入确定性按句单标与公式标并编译原文 ``en.pdf``（零译文依赖）。"""
     callbacks.check_cancelled()
     if en_work.exists():
         shutil.rmtree(en_work)
     copytree_asset_links(base_dir, en_work)
 
     if seq_marks and scans:
-        seq0 = 0
-        next_mid = 1
+        starts = file_math_starts or build_math_cache(scans)[0]
         n_marked = 0
         for rel, res in scans.items():
-            cur0 = seq0
-            seq0 += len(res.chunks)
-            cur_mid = next_mid
-            _m_entries, _m_map, next_mid = collect_math_marks(
-                res, mark_seq0=cur0, start_id=cur_mid
-            )
             if not res.chunks:
                 continue
-            zh_by_int, sg_by_int = _collect_chunk_trans_and_sg(
-                rel, res, translations, sent_groups
-            )
+            cur0, cur_mid = starts[rel]
             try:
                 out = reconstruct(
                     res,
                     None,
                     mark_seq0=cur0,
                     mark_moving=False,
-                    sent_groups=sg_by_int or None,
-                    tlxs_translations=zh_by_int if sg_by_int else None,
                     math_id_start=cur_mid,
+                    en_atomic_tlxs=True,
                 )
             except Exception as e:  # noqa: BLE001 -- 单文件注锚失败降级原样编译，不阻断 en.pdf
                 callbacks.log(f"seqmarks-en {rel} 注锚异常({e})——原样编译")
@@ -261,6 +242,8 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
         return None, en_sigs
     if res.has_pdf and res.pdf is not None:
         copy_build_pdf(res.pdf, out_en_pdf, res)
+        if seq_marks:
+            _write_en_atomic_pos_header(out_en_pdf)
         return out_en_pdf, en_sigs
     fe = parse_comp_log(res).first_error
     err_msg = (fe.head if fe is not None else "") or res.stdout_tail[:120]
@@ -298,15 +281,24 @@ def zip_zh_sources(
 def _build_tlxs_sent_groups(
     chunk_rows: Sequence[Mapping[str, Any]],
     frag_of: Mapping[str, Mapping[str, str]],
+    *,
+    scans: Mapping[str, ScanResult] | None = None,
 ) -> dict[int, list[list[int]]]:
-    """按注标期同源规则计算安全句组偏移，保证 ``geomap v2`` 的 ``eo/zo`` 与 ``sid`` 对齐。"""
-    from texlate.core.models import PH_RX  # noqa: PLC0415 -- 仅构图期按需展开占位符
-    from texlate.latex.reconstruct.sent_mark import (  # noqa: PLC0415 -- 对齐注标期句组表
-        compute_tlxs_groups,
-    )
-
+    """按与 ``core.py`` 同源的准入规则计算安全句组偏移，保证 ``eo/zo`` 与 ``zh.pos`` ``sid`` 一一对应。"""
+    files_with_sg = {
+        str(r.get("src_file") or "") for r in chunk_rows if r.get("sent_groups")
+    }
+    if not files_with_sg:
+        return {}
+    ctx_by_cid = {
+        chunk_db_id(rel, c.span.start, c.span.end): (c.context or "")
+        for rel, sres in (scans or {}).items()
+        for c in sres.chunks
+    }
     out: dict[int, list[list[int]]] = {}
     for r in chunk_rows:
+        if str(r.get("src_file") or "") not in files_with_sg:
+            continue
         seq_val = r.get("seq")
         if not isinstance(seq_val, int):
             continue
@@ -314,29 +306,55 @@ def _build_tlxs_sent_groups(
         zh_s = str(r.get("translation") or "") if r.get("status") == "ok" else ""
         if not en_s or not zh_s:
             continue
+        raw_ctx = ctx_by_cid.get(str(r["chunk_id"]), str(r.get("kind") or "para"))
+        if raw_ctx.lower() in TLXS_NON_PROSE_CTX:
+            continue
+        sg = r.get("sent_groups")
+        if not sg and len(split_en_source(en_s, normalize_kind(raw_ctx))) > 1:
+            continue
         ph_map = frag_of.get(str(r["chunk_id"])) or {}
 
         def _expand(seg: str, _ph: Mapping[str, str] = ph_map) -> str:
-            rem = len(_ph) * 2 + 16
+            return expand_ph_map(seg, _ph)
 
-            def _sub(text: str, seen: frozenset[str]) -> str:
-                def _repl(m: re.Match[str]) -> str:
-                    nonlocal rem
-                    tok = m.group(0)
-                    if rem <= 0 or tok in seen or tok not in _ph:
-                        return tok
-                    rem -= 1
-                    return _sub(_ph[tok], seen | {tok})
-
-                return PH_RX.sub(_repl, text)
-
-            return _sub(seg, frozenset())
-
-        groups = compute_tlxs_groups(
-            en_s, zh_s, r.get("sent_groups"), seq_val, _expand, _expand
-        )
+        groups = compute_tlxs_groups(en_s, zh_s, sg, seq_val, _expand, _expand)
         if groups:
             out[seq_val] = [[ea, eb, za, zb] for _sid, ea, eb, za, zb in groups]
+    return out
+
+
+def _build_en_atoms_override(
+    chunk_rows: Sequence[Mapping[str, Any]],
+    scans: Mapping[str, ScanResult],
+) -> dict[int, list[tuple[int, int, int]]]:
+    """仅为含嵌套 ``[[CHUNK_k]]`` 的极少数块持久化与 ``core.py`` 完全同源的原子句表。"""
+    if not scans:
+        return {}
+    by_cid = {
+        chunk_db_id(rel, c.span.start, c.span.end): (rel, sres, c)
+        for rel, sres in scans.items()
+        for c in sres.chunks
+    }
+    expanders: dict[str, _Expander] = {}
+    out: dict[int, list[tuple[int, int, int]]] = {}
+    for r in chunk_rows:
+        seq_val = r.get("seq")
+        en_s = str(r.get("src_text") or "")
+        if not isinstance(seq_val, int) or "[[CHUNK_" not in en_s:
+            continue
+        hit = by_cid.get(str(r["chunk_id"]))
+        if hit is None:
+            continue
+        rel, sres, chunk = hit
+        exp = expanders.get(rel)
+        if exp is None:
+            exp = _Expander(sres, {}, glue_latin=False)
+            expanders[rel] = exp
+        atoms = compute_en_atomic_groups(
+            en_s, normalize_kind(chunk.context), seq_val, exp.expand_body
+        )
+        if atoms:
+            out[seq_val] = atoms
     return out
 
 
@@ -349,6 +367,8 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
     scans: Mapping[str, ScanResult],
     zh_dir: Path,
     callbacks: PipelineCallbacks,
+    math_entries: Sequence[tuple[int, int, str, int, str]] | None = None,
+    ph_frag_map: Mapping[str, Mapping[str, str]] | None = None,
 ) -> tuple[Path, Path | None]:
     """在 ``build_dir`` 内生成 ``dual.json`` 并单遍预计算 ``seqpos.json`` 与 ``sentmap.json``。"""
     doc: dict[str, Any] = {"version": 1, "documents": {}, "chunks": []}
@@ -381,7 +401,11 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
         and zh_pdf.is_file()
         else {"kind": "pages"}
     )
-    frag_of = ph_frag_map_for_scans(scans) if scans else {}
+    frag_of = (
+        ph_frag_map
+        if ph_frag_map is not None
+        else (ph_frag_map_for_scans(scans) if scans else {})
+    )
     for r in chunk_rows:
         ch = dual_chunk_row(r)
         ph = frag_of.get(str(r["chunk_id"]))
@@ -400,16 +424,13 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
         and zh_pdf.is_file()
     ):
         try:
-            math_entries: list[tuple[int, int, str, int, str]] = []
-            seq0 = 0
-            next_mid = 1
-            for res in scans.values():
-                entries, _m_map, next_mid = collect_math_marks(
-                    res, mark_seq0=seq0, start_id=next_mid
-                )
-                math_entries.extend(m.as_row() for m in entries)
-                seq0 += len(res.chunks)
-            sg_by_seq = _build_tlxs_sent_groups(chunk_rows, frag_of)
+            eff_maths = (
+                math_entries
+                if math_entries is not None
+                else (build_math_cache(scans)[1] if scans else ())
+            )
+            sg_by_seq = _build_tlxs_sent_groups(chunk_rows, frag_of, scans=scans)
+            atoms_override = _build_en_atoms_override(chunk_rows, scans)
             sp = align_for_build(
                 en_pdf,
                 zh_pdf,
@@ -418,8 +439,9 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
                 dual=doc,
                 source_root=zh_dir,
                 known_shas=(en_sha, zh_sha, None),
-                math_entries=math_entries or None,
+                math_entries=eff_maths or None,
                 sent_groups_by_seq=sg_by_seq or None,
+                en_atoms_override=atoms_override or None,
             )
             if sp is not None and seqpos_path.is_file():
                 seqpos_out = seqpos_path
@@ -469,6 +491,8 @@ async def package_and_publish(  # noqa: PLR0913 -- 修订版打包显式入参
     parent_build_dir: Path | None = None,
     comp_res: CompRes | None = None,
     fix_overlay_dir: Path | None = None,
+    math_entries: Sequence[tuple[int, int, str, int, str]] | None = None,
+    ph_frag_map: Mapping[str, Mapping[str, str]] | None = None,
 ) -> BuildArtifacts:
     """打包、封存并发布单修订版产物（``zh-src.zip`` / ``compile.log`` / ``dual.json`` / ``seqpos.json`` / ``md.zip``）。"""
     await candidate_write(
@@ -502,20 +526,12 @@ async def package_and_publish(  # noqa: PLR0913 -- 修订版打包显式入参
         scans=scans,
         zh_dir=zh_dir,
         callbacks=callbacks,
+        math_entries=math_entries,
+        ph_frag_map=ph_frag_map,
     )
     md_zip: Path | None = None
     if zh_pdf is None:
         md_zip = await candidate_write(build_md_zip, build_dir, chunk_rows)
-
-    files_map: dict[str, Path] = {"zh_src_zip": zh_zip, "dual_json": dual_path}
-    if en_pdf is not None:
-        files_map["en_pdf"] = en_pdf
-    if zh_pdf is not None:
-        files_map["zh_pdf"] = zh_pdf
-    if compile_log is not None:
-        files_map["compile_log"] = compile_log
-    if md_zip is not None:
-        files_map["md_zip"] = md_zip
 
     artifacts = BuildArtifacts(
         rev=rev,
@@ -529,7 +545,6 @@ async def package_and_publish(  # noqa: PLR0913 -- 修订版打包显式入参
         compile_log=compile_log,
         md_zip=md_zip,
         fix_overlay_dir=fix_overlay_dir,
-        files=files_map,
     )
     publish_candidate(artifacts, callbacks)
     return artifacts

@@ -533,3 +533,277 @@ class TestGeomapV2Assembly:
         assert me2.hmode == 0
         # \TlxDM inside align emits exactly once (measuring pass suppressed)
         assert sum(1 for s in samples if s.kind == "DM" and s.item_id == 3) == 1  # noqa: PLR2004
+
+
+class TestPhase3DecoupledEnPosAndPriorityGate:
+    """``en.pos`` 译前按句原子标、Python 侧 ``sent_groups`` 矩形并集等价与 ``.pos`` 优先门控。"""
+
+    def test_en_atomic_tlxs_zero_translation_dep_and_rect_union_equivalence(
+        self,
+    ) -> None:
+        import inspect  # noqa: PLC0415
+
+        from texlate.compile.align import merge_sent_rects  # noqa: PLC0415
+        from texlate.latex.reconstruct import (  # noqa: PLC0415
+            MAX_TLXS_GROUPS,
+            compute_en_atomic_groups,
+        )
+        from texlate.pipeline.tex.artifacts import compile_en_pdf  # noqa: PLC0415
+
+        # compile_en_pdf 签名彻底去除 translations 与 sent_groups
+        params = inspect.signature(compile_en_pdf).parameters
+        assert "translations" not in params
+        assert "sent_groups" not in params
+
+        tex = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "First sentence here. Second sentence follows. Third sentence ends.\n"
+            "\\end{document}\n"
+        )
+        res = parse_tex(tex)
+        en_out = reconstruct(
+            res, None, mark_seq0=0, math_id_start=1, en_atomic_tlxs=True
+        )
+        assert "\\TlxSB{1}First sentence here.\\TlxSE{}" in en_out
+        assert "\\TlxSB{2}Second sentence follows.\\TlxSE{}" in en_out
+        assert "\\TlxSB{3}Third sentence ends.\\TlxSE{}" in en_out
+        assert seq_mark_issues(en_out) == []
+
+        # P1-4: 超 MAX_TLXS_GROUPS 长段尾折并而非整段丢空
+        huge = " ".join(f"Sent {i}." for i in range(MAX_TLXS_GROUPS + 5))
+        huge_atoms = compute_en_atomic_groups(huge, "para", 0, lambda s: s)
+        assert len(huge_atoms) == MAX_TLXS_GROUPS
+        assert huge_atoms[-1][2] == len(huge)
+
+        # P0-1: merge_sent_rects 收紧阈值（IEEEtran 栏距 ~230 禁并，大高差禁并，同行抖动传递合并）
+        assert merge_sent_rects(
+            [[1, 1000, 1200, 3000, 1400], [1, 3080, 1200, 4800, 1400]]
+        ) == [[1, 1000, 1200, 4800, 1400]]
+        # 典型双栏间距 gap=230 > _SAME_LINE_GAP=120，禁止桥接
+        assert merge_sent_rects(
+            [[1, 1000, 1200, 4800, 1400], [1, 5030, 1200, 8800, 1400]]
+        ) == [[1, 1000, 1200, 4800, 1400], [1, 5030, 1200, 8800, 1400]]
+        # 高条块与右侧单行块禁止用 min_h 误并
+        assert merge_sent_rects(
+            [[1, 1000, 1200, 4800, 5000], [1, 4850, 1500, 8800, 1700]]
+        ) == [[1, 1000, 1200, 4800, 5000], [1, 4850, 1500, 8800, 1700]]
+        # 同行微抖动 [A, C, B] 传递合并成单框
+        assert merge_sent_rects(
+            [
+                [1, 1000, 1200, 2000, 1400],
+                [1, 2100, 1202, 3000, 1402],
+                [1, 1980, 1205, 2120, 1405],
+            ]
+        ) == [[1, 1000, 1200, 3000, 1405]]
+
+    def test_en_atomic_pos_union_twocol_legacy_and_rebuild(
+        self, tmp_path: Path
+    ) -> None:
+        from texlate.compile.align import (  # noqa: PLC0415
+            POS_EN_ATOMIC_HEADER,
+            parse_pos_sidecar_with_mode,
+        )
+
+        # Python 侧按 sent_groups 取首尾采样点直接构框，与单跨句 SB{1}..SE{} 逐像素等价
+        pw_bp, ph_bp = 612.0, 792.0
+        en_text = "First sentence here. Second sentence follows. Third sentence ends."
+        en_atomic_pos = "\n".join(
+            [
+                POS_EN_ATOMIC_HEADER,
+                _pos_line("SB", 1, 1, 72, 700),
+                _pos_line("SE", 1, 1, 180, 700),
+                _pos_line("SB", 2, 1, 185, 700),
+                _pos_line("SE", 2, 1, 300, 700),
+                _pos_line("SB", 3, 1, 305, 700),
+                _pos_line("SE", 3, 1, 410, 700),
+            ]
+        )
+        en_merged_pos = "\n".join(
+            [
+                _pos_line("SB", 1, 1, 72, 700),
+                _pos_line("SE", 1, 1, 300, 700),
+                _pos_line("SB", 2, 1, 305, 700),
+                _pos_line("SE", 2, 1, 410, 700),
+            ]
+        )
+        zh_pos = "\n".join(
+            [
+                _pos_line("SB", 1, 1, 72, 690),
+                _pos_line("SE", 1, 1, 260, 690),
+                _pos_line("SB", 2, 1, 265, 690),
+                _pos_line("SE", 2, 1, 360, 690),
+            ]
+        )
+        en_samples_at, is_atomic = parse_pos_sidecar_with_mode(en_atomic_pos)
+        assert is_atomic is True
+        en_samples_old, is_atomic_old = parse_pos_sidecar_with_mode(en_merged_pos)
+        assert is_atomic_old is False
+
+        sg = {0: [[0, 45, 0, 8], [46, 66, 8, 12]]}
+        chunks = [{"seq": 0, "kind": "para", "en": en_text, "zh": "第一二句。第三句。"}]
+        gm_atomic = build_geomap_v2(
+            en_samples=en_samples_at,
+            zh_samples=parse_pos_sidecar(zh_pos),
+            en_page_dims={1: (pw_bp, ph_bp)},
+            zh_page_dims={1: (pw_bp, ph_bp)},
+            sent_groups_by_seq=sg,
+            en_atomic=True,
+            chunks=chunks,
+        )
+        gm_ref = build_geomap_v2(
+            en_samples=en_samples_old,
+            zh_samples=parse_pos_sidecar(zh_pos),
+            en_page_dims={1: (pw_bp, ph_bp)},
+            zh_page_dims={1: (pw_bp, ph_bp)},
+            sent_groups_by_seq=sg,
+        )
+        assert gm_atomic["sents"] == gm_ref["sents"]
+
+        # P0-3: 旧盘分组 en.pos（无版本头）即便传入 chunks 也按 sid 直配不误合并
+        gm_legacy = build_geomap_v2(
+            en_samples=en_samples_old,
+            zh_samples=parse_pos_sidecar(zh_pos),
+            en_page_dims={1: (pw_bp, ph_bp)},
+            zh_page_dims={1: (pw_bp, ph_bp)},
+            sent_groups_by_seq=sg,
+            en_atomic=False,
+            chunks=chunks,
+        )
+        assert gm_legacy["sents"] == gm_ref["sents"]
+
+        # P0-1: 双栏跨栏合并句组直接用首尾采样点经 _inline_rects 分栏切框，绝不桥接中缝
+        two_col_en = "\n".join(
+            [
+                POS_EN_ATOMIC_HEADER,
+                _pos_line("SB", 1, 1, 54, 140, hs_bp=240, tw_bp=504, lm_bp=54),
+                _pos_line("SE", 1, 1, 280, 140, hs_bp=240, tw_bp=504, lm_bp=54),
+                _pos_line("SB", 2, 1, 318, 650, hs_bp=240, tw_bp=504, lm_bp=54),
+                _pos_line("SE", 2, 1, 500, 650, hs_bp=240, tw_bp=504, lm_bp=54),
+                _pos_line("SB", 3, 1, 505, 650, hs_bp=240, tw_bp=504, lm_bp=54),
+                _pos_line("SE", 3, 1, 550, 650, hs_bp=240, tw_bp=504, lm_bp=54),
+            ]
+        )
+        tc_samples, tc_atomic = parse_pos_sidecar_with_mode(two_col_en)
+        assert tc_atomic is True
+        gm_tc = build_geomap_v2(
+            en_samples=tc_samples,
+            zh_samples=parse_pos_sidecar(zh_pos),
+            en_page_dims={1: (pw_bp, ph_bp)},
+            zh_page_dims={1: (pw_bp, ph_bp)},
+            sent_groups_by_seq=sg,
+            en_atomic=True,
+            chunks=chunks,
+        )
+        # 左栏尾框 right <= 5000，右栏头框 left >= 5000，无任何横跨中缝的巨框
+        for r in gm_tc["sents"][0]["e"]:
+            assert not (r[1] < 4500 and r[3] > 5500)  # noqa: PLR2004
+
+        # P0-2: 单侧 en.pos（zh_sents={}）不得覆写 Track 1 双侧 base_sentmap
+        base_v1 = {
+            "v": 1,
+            "beads": [
+                {
+                    "s": 0,
+                    "e": [[1, 10, 10, 50, 20]],
+                    "z": [[1, 10, 30, 50, 40]],
+                    "eo": [0, 20],
+                    "zo": [0, 4],
+                },
+                {
+                    "s": 0,
+                    "e": [[1, 55, 10, 90, 20]],
+                    "z": [[1, 55, 30, 90, 40]],
+                    "eo": [21, 45],
+                    "zo": [4, 8],
+                },
+            ],
+        }
+        gm_keep_t1 = build_geomap_v2(
+            en_samples=en_samples_at,
+            zh_samples=[],
+            en_page_dims={1: (pw_bp, ph_bp)},
+            sent_groups_by_seq={0: [[0, 66, 0, 8]]},
+            base_sentmap=base_v1,
+            en_atomic=True,
+            chunks=chunks,
+        )
+        assert gm_keep_t1["sents"] == base_v1["beads"]
+
+        # 删 sentmap.json 后可由 en.pos(原子) + zh.pos + dual.json + geomap.meta.json 忠实重建
+        en_pdf = _make_pdf(tmp_path / "en.pdf", "First sentence.")
+        zh_pdf = _make_pdf(tmp_path / "zh.pdf", "First sentence zh.")
+        (tmp_path / "en.pos").write_text(en_atomic_pos, encoding="utf-8")
+        (tmp_path / "zh.pos").write_text(zh_pos, encoding="utf-8")
+        dual_path = tmp_path / "dual.json"
+        dual_path.write_text(
+            json.dumps({"version": 1, "documents": {}, "chunks": chunks}),
+            encoding="utf-8",
+        )
+        cache_path = tmp_path / "seqpos.json"
+        res1 = align_for_build(
+            en_pdf, zh_pdf, dual_path, cache_path, sent_groups_by_seq=sg
+        )
+        assert res1 is not None
+        assert res1.sentmap_path is not None
+        sm1 = json.loads(res1.sentmap_path.read_text(encoding="utf-8"))
+        assert sm1["sents"] == gm_ref["sents"]
+        res1.sentmap_path.unlink()
+        res2 = align_for_build(en_pdf, zh_pdf, dual_path, cache_path)
+        assert res2 is not None
+        assert res2.sentmap_path is not None
+        assert json.loads(res2.sentmap_path.read_text(encoding="utf-8")) == sm1
+
+    def test_pos_first_gate_unlocks_xetex_fast_path(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from texlate.compile.align import assemble  # noqa: PLC0415
+
+        en_pdf = _make_pdf(tmp_path / "en.pdf", "XeTeX sentence one.")
+        zh_pdf = _make_pdf(tmp_path / "zh.pdf", "XeTeX sentence one zh.")
+        (tmp_path / "en.pos").write_text(
+            "\n".join(
+                [_pos_line("SB", 1, 1, 72, 700), _pos_line("SE", 1, 1, 220, 700)]
+            ),
+            encoding="utf-8",
+        )
+        (tmp_path / "zh.pos").write_text(
+            "\n".join(
+                [_pos_line("SB", 1, 1, 72, 680), _pos_line("SE", 1, 1, 200, 680)]
+            ),
+            encoding="utf-8",
+        )
+        dual_path = tmp_path / "dual.json"
+        dual_path.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "documents": {},
+                    "chunks": [
+                        {
+                            "seq": 0,
+                            "kind": "para",
+                            "en": "XeTeX sentence one.",
+                            "zh": "XeTeX 句一。",
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        def _forbid(*_a: object, **_k: object) -> None:
+            msg = "pos-covered XeTeX build must bypass tlxs and Track 1 alignment"
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(assemble, "_read_pdf_tlxs", _forbid)
+        monkeypatch.setattr(assemble, "_compute_alignment", _forbid)
+        res = align_for_build(en_pdf, zh_pdf, dual_path, tmp_path / "seqpos.json")
+        assert res is not None
+        assert "0" in res.seqpos
+        assert res.seqpos["0"]["o"]["page"] == 1
+        assert res.seqpos["0"]["t"]["page"] == 1
+        assert res.sentmap_path is not None
+        sm = json.loads(res.sentmap_path.read_text(encoding="utf-8"))
+        assert sm["v"] == 2  # noqa: PLR2004
+        assert len(sm["sents"]) == 1

@@ -5,14 +5,18 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final, Literal
 
+from texlate.core.models import PH_RX
 from texlate.core.sent_split import (
     MAX_SENT_GROUPS,
     TLXS_SEQ_STRIDE,
     normalize_sent_groups,
+    split_en_source,
     trim_span,
 )
 from texlate.core.texscan import is_escaped_bs, mask_tex
 from texlate.latex.reconstruct.mark import (
+    _MARK_MOVING_CTX,
+    _MARK_SKIP_CTX,
     _NOINDENT_HEAD_RX,
     _is_safe_prose_head,
     _pending_arg,
@@ -20,9 +24,13 @@ from texlate.latex.reconstruct.mark import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
 MAX_TLXS_GROUPS: Final = MAX_SENT_GROUPS
+#: ``tlxs.*`` 句级锚点禁标上下文单源集合（``core.py`` 与 ``artifacts.py`` 共用）。
+TLXS_NON_PROSE_CTX: Final[frozenset[str]] = (
+    _MARK_MOVING_CTX | _MARK_SKIP_CTX | frozenset({"table_text"})
+)
 
 _BRACE_CHAR_RX: Final = re.compile(r"[{}]")
 # 组内禁跨段落/展示数学/块环境界，防 \pdfstartlink 与 \pdfendlink 失配
@@ -151,6 +159,65 @@ def compute_tlxs_groups(  # noqa: PLR0913, PLR0917 -- symmetric EN/ZH inputs and
     return out
 
 
+def expand_ph_map(text: str, ph_map: Mapping[str, str]) -> str:
+    """递归展开占位符映射（带环检测与展开预算，防止嵌套爆破）。"""
+    if not ph_map or "[[" not in text:
+        return text
+    rem = len(ph_map) * 2 + 16
+
+    def _sub(seg: str, seen: frozenset[str]) -> str:
+        def _repl(m: re.Match[str]) -> str:
+            nonlocal rem
+            tok = m.group(0)
+            if rem <= 0 or tok in seen or tok not in ph_map:
+                return tok
+            rem -= 1
+            return _sub(ph_map[tok], seen | {tok})
+
+        return PH_RX.sub(_repl, seg)
+
+    return _sub(text, frozenset())
+
+
+def compute_en_atomic_groups(
+    en_text: str,
+    kind: str,
+    seq: int,
+    expand_en: Callable[[str], str],
+) -> list[tuple[int, int, int]]:
+    """计算原文按句确定性 ``tlxs.<id>`` 区间（零译文依赖，超上限尾折并，序号固定为 1-based）。"""
+    raw = split_en_source(en_text, kind)
+    if not raw:
+        return []
+    merged: list[tuple[int, int]] = []
+    cur_start: int | None = None
+    dep = min_dep = 0
+    for ea, eb in raw:
+        if cur_start is None:
+            cur_start = ea
+        d_en, m_en = _brace_delta_and_min(expand_en(en_text[ea:eb]))
+        min_dep = min(min_dep, dep + m_en)
+        dep += d_en
+        if dep == 0:
+            if min_dep < 0:
+                return []
+            merged.append((cur_start, eb))
+            cur_start = None
+            min_dep = 0
+    if cur_start is not None or dep != 0:
+        return []
+    if len(merged) > MAX_TLXS_GROUPS:
+        tail = merged[MAX_TLXS_GROUPS - 1 :]
+        merged = [*merged[: MAX_TLXS_GROUPS - 1], (tail[0][0], tail[-1][1])]
+    out: list[tuple[int, int, int]] = []
+    for idx, (ea, eb) in enumerate(merged, start=1):
+        en_sp = _safe_span(en_text, ea, eb, expand_en)
+        if en_sp is None:
+            continue
+        out.append((tlxs_id(seq, idx), en_sp[0], en_sp[1]))
+    return out
+
+
 def apply_tlxs_marks(
     text: str,
     groups: Sequence[tuple[int, int, int, int, int]],
@@ -170,8 +237,11 @@ def apply_tlxs_marks(
 
 __all__ = [
     "MAX_TLXS_GROUPS",
+    "TLXS_NON_PROSE_CTX",
     "TLXS_SEQ_STRIDE",
     "apply_tlxs_marks",
+    "compute_en_atomic_groups",
     "compute_tlxs_groups",
+    "expand_ph_map",
     "tlxs_id",
 ]

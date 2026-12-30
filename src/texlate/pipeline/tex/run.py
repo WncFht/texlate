@@ -38,7 +38,6 @@ from texlate.pipeline.config import (
 from texlate.pipeline.tex.artifacts import (
     build_dual_and_seqpos,
     build_md_zip,
-    ph_frag_map_for_scans,
     splice_zh_tree,
     zip_zh_sources,
 )
@@ -48,6 +47,7 @@ from texlate.pipeline.tex.base import (
     build_chunk_inputs,
     collect_blocked_env_cids,
     parse_base,
+    ph_frag_map_for_scans,
     prepare_base,
 )
 from texlate.pipeline.tex.overlay import apply_fix_overlay, capture_fix_overlay
@@ -192,7 +192,10 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                 await collect_blocked_env_cids(parsed.scans, tr) if ej_on else set()
             )
             inputs = build_chunk_inputs(
-                chunk_rows, parsed.scans, blocked_cids=blocked_cids
+                chunk_rows,
+                parsed.scans,
+                blocked_cids=blocked_cids,
+                extra_ph_frags=parsed.ph_frag_map,
             )
             state_store = state
             if state_store is None:
@@ -306,6 +309,9 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             glossary=glossary,
             prefix=frozen_prefix,
             cache=cache,
+            file_math_starts=parsed.file_math_starts,
+            math_entries=parsed.math_entries,
+            ph_frag_map=parsed.ph_frag_map,
         )
     finally:
         for client, prev_sink in saved_sinks:

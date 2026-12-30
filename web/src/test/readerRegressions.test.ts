@@ -298,7 +298,7 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
         store.setZoom("150%");
 
         // 服务端发布新修订版本（published_rev: 2）→ preserveReading=true
-        taskStore.patch("t_rev", { status: "done", published_rev: 2 });
+        taskStore.patchCore("t_rev", { status: "done", published_rev: 2 });
         await vi.waitFor(() => expect(readerSpy).toHaveBeenCalledTimes(2));
 
         // 保留用户当前阅读态，不被服务端旧 reading 覆写

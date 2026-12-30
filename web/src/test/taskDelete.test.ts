@@ -42,8 +42,8 @@ describe("taskStore.remove（DELETE /task/{id} + 本地移除）", () => {
 
         expect(mocks.deleteTask).toHaveBeenCalledTimes(1);
         expect(mocks.deleteTask).toHaveBeenCalledWith("t_a");
-        expect(taskStore.task("t_a")).toBeUndefined();
-        expect(taskStore.state.tasks.map((t) => t.task_id)).toEqual(["t_b"]);
+        expect(taskStore.summary("t_a")).toBeUndefined();
+        expect(taskStore.tasks().map((t) => t.task_id)).toEqual(["t_b"]);
     });
 
     it("在途任务删除：同时断开 SSE channel 并清 live 条目", async () => {
@@ -62,7 +62,7 @@ describe("taskStore.remove（DELETE /task/{id} + 本地移除）", () => {
         const ch = mocks.openTaskEvents.mock.results[0].value;
         expect(ch.close).toHaveBeenCalled();
         expect(taskStore.live("t_live")).toBeUndefined();
-        expect(taskStore.task("t_live")).toBeUndefined();
+        expect(taskStore.summary("t_live")).toBeUndefined();
     });
 
     it("后端 404 视为已删：不抛错，本地照常移除", async () => {
@@ -73,7 +73,7 @@ describe("taskStore.remove（DELETE /task/{id} + 本地移除）", () => {
         );
 
         await expect(taskStore.remove("t_gone")).resolves.toBeUndefined();
-        expect(taskStore.task("t_gone")).toBeUndefined();
+        expect(taskStore.summary("t_gone")).toBeUndefined();
     });
 
     it("其他错误（如 500）：向上抛出且本地保留", async () => {
@@ -82,6 +82,6 @@ describe("taskStore.remove（DELETE /task/{id} + 本地移除）", () => {
         mocks.deleteTask.mockRejectedValueOnce(new ApiError(500, "boom"));
 
         await expect(taskStore.remove("t_err")).rejects.toThrow("boom");
-        expect(taskStore.task("t_err")).toBeDefined();
+        expect(taskStore.summary("t_err")).toBeDefined();
     });
 });

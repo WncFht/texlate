@@ -1,6 +1,4 @@
-// selEscstack —— Esc 层栈单塌语义（预研 12 层栈剧本的纯逻辑面）。
-// 契约：优先级序固定（lightbox>cite>find>menu>help>sel>sent）——「最内层
-// 先塌」而非「最后开先塌」；一次 collapseTop 恰好塌一层。
+// selEscstack —— Esc 层栈单塌语义（统一 8 层：lightbox > card > find > refs > sidebar > help > sel > sent）。
 
 import { describe, expect, it } from "vitest";
 import { EscStack, ESC_ORDER, type EscLayer } from "../reader/cmd/keymap";
@@ -30,74 +28,87 @@ describe("EscStack single-collapse", () => {
     });
     it("one Esc collapses exactly one layer (flag model)", () => {
         const { stack, closed, openFlag } = mk();
-        openFlag("menu");
+        openFlag("sidebar");
         openFlag("help");
-        // ESC_ORDER: menu(3) 先于 help(5)——与开序无关
-        expect(stack.collapseTop()).toEqual({ layer: "menu", consumed: true });
-        expect(closed).toEqual(["menu"]);
+        expect(stack.collapseTop()).toEqual({
+            layer: "sidebar",
+            consumed: true,
+        });
+        expect(closed).toEqual(["sidebar"]);
         expect(stack.collapseTop()).toEqual({ layer: "help", consumed: true });
         expect(stack.collapseTop()).toBeNull();
-        expect(closed).toEqual(["menu", "help"]);
+        expect(closed).toEqual(["sidebar", "help"]);
     });
-    it("priority order beats open order (cite opened before help)", () => {
+    it("priority order beats open order (card opened before help)", () => {
         const { stack, closed, openFlag } = mk();
-        openFlag("help"); // 后开的 help 序位更低
-        openFlag("cite");
-        expect(stack.top()).toBe("cite");
+        openFlag("help");
+        openFlag("card");
+        expect(stack.top()).toBe("card");
         stack.collapseTop();
-        expect(closed).toEqual(["cite"]);
+        expect(closed).toEqual(["card"]);
         expect(stack.top()).toBe("help");
     });
-    it("STACKS 剧本：cite+help → [[cite],[help]]", () => {
+    it("card+help → [[card],[help]]", () => {
         const { stack, openQuery } = mk();
-        openQuery("cite");
+        openQuery("card");
         openQuery("help");
-        const seq = [stack.collapseTop()?.layer, stack.collapseTop()?.layer];
-        expect(seq).toEqual(["cite", "help"]);
+        expect([
+            stack.collapseTop()?.layer,
+            stack.collapseTop()?.layer,
+        ]).toEqual(["card", "help"]);
     });
-    it("STACKS 剧本：menu+help → [[menu],[help]]（legacy 双塌修复）", () => {
+    it("find+refs+sidebar+help collapse strictly top-down", () => {
         const { stack, openQuery } = mk();
-        openQuery("menu");
         openQuery("help");
-        const seq = [stack.collapseTop()?.layer, stack.collapseTop()?.layer];
-        expect(seq).toEqual(["menu", "help"]);
-    });
-    it("STACKS 剧本：cite+find → [[cite],[find]]", () => {
-        const { stack, openQuery } = mk();
-        openQuery("cite");
+        openQuery("sidebar");
+        openQuery("refs");
         openQuery("find");
-        const seq = [stack.collapseTop()?.layer, stack.collapseTop()?.layer];
-        expect(seq).toEqual(["cite", "find"]);
+        expect([
+            stack.collapseTop()?.layer,
+            stack.collapseTop()?.layer,
+            stack.collapseTop()?.layer,
+            stack.collapseTop()?.layer,
+        ]).toEqual(["find", "refs", "sidebar", "help"]);
+    });
+    it("card+find → [[card],[find]]", () => {
+        const { stack, openQuery } = mk();
+        openQuery("card");
+        openQuery("find");
+        expect([
+            stack.collapseTop()?.layer,
+            stack.collapseTop()?.layer,
+        ]).toEqual(["card", "find"]);
     });
     it("query-model isOpen is live — closed layers are skipped", () => {
         const { stack, layers, openQuery } = mk();
-        openQuery("cite");
+        openQuery("card");
         openQuery("find");
-        layers.set("cite", false); // 宿主自己关了
+        layers.set("card", false);
         expect(stack.top()).toBe("find");
         expect(stack.openLayers()).toEqual(["find"]);
     });
     it("push disposer pops the layer", () => {
         const stack = new EscStack();
-        const d1 = stack.push("menu");
+        const d1 = stack.push("sidebar");
         stack.push("help");
         d1();
         expect(stack.top()).toBe("help");
-        expect(stack.isOpen("menu")).toBe(false);
+        expect(stack.isOpen("sidebar")).toBe(false);
     });
     it("flag-model: collapseTop turns flag off (isOpen false after collapse)", () => {
         const stack = new EscStack();
-        stack.push("cite");
+        stack.push("card");
         stack.collapseTop();
-        expect(stack.isOpen("cite")).toBe(false);
+        expect(stack.isOpen("card")).toBe(false);
         expect(stack.top()).toBeNull();
     });
     it("ESC_ORDER exposes the canonical priority", () => {
         expect([...ESC_ORDER]).toEqual([
             "lightbox",
-            "cite",
+            "card",
             "find",
-            "menu",
+            "refs",
+            "sidebar",
             "help",
             "sel",
             "sent",

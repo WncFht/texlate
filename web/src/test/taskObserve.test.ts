@@ -87,7 +87,7 @@ describe("pollListWanted 整表归并", () => {
             ]),
         );
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-        expect(taskStore.task("x1")?.status).toBe("queued");
+        expect(taskStore.summary("x1")?.status).toBe("queued");
         used.push("x1");
 
         // 已入观测面——后续状态推进靠共享轮询归并（非一次性快照）
@@ -101,7 +101,7 @@ describe("pollListWanted 整表归并", () => {
             ]),
         );
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-        expect(taskStore.task("x1")?.status).toBe("translating");
+        expect(taskStore.summary("x1")?.status).toBe("translating");
     });
 
     it("消失行收敛：非 pin 行即删；pin 行保留（自有通道管 404 生命周期）", async () => {
@@ -128,7 +128,7 @@ describe("pollListWanted 整表归并", () => {
             ]),
         );
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-        expect(taskStore.task("k4")).toBeUndefined();
+        expect(taskStore.summary("k4")).toBeUndefined();
         // pk 的 SSE 通道未被整表归并拆散（pin 的 404 走探活/快照路）
         expect(channelOf(mocks, pkChIdx).close).not.toHaveBeenCalled();
     });
@@ -192,7 +192,7 @@ describe("track / intents / taskByArxiv", () => {
         // 真行压过竞态桥占位；可读终态优先于在跑/败终态
         expect(taskStore.taskByArxiv("2301.00006")?.task_id).toBe("rk-d");
         // done 行转 fault（retry 失败后重列）→ 在跑行顶上
-        taskStore.patch("rk-d", { status: "fault" });
+        taskStore.patchCore("rk-d", { status: "fault" });
         expect(taskStore.taskByArxiv("2301.00006")?.task_id).toBe("rk-a");
     });
 
@@ -334,7 +334,7 @@ describe("完成通知（恰一次）", () => {
             stats: {},
         });
         expect(toast.toasts()).toHaveLength(0);
-        expect(taskStore.task("n5")).toBeUndefined();
+        expect(taskStore.summary("n5")).toBeUndefined();
     });
 
     it("retry 新轮：resetLive 清 done rearm——第二个 done 再报一次", async () => {
@@ -352,7 +352,7 @@ describe("完成通知（恰一次）", () => {
         });
         expect(okSpy).toHaveBeenCalledTimes(1);
         // retry 同款序：patch 回 queued + resetLive（taskActions.retry）
-        taskStore.patch("n6", { status: "queued", progress: 0 });
+        taskStore.patchCore("n6", { status: "queued", progress: 0 });
         taskStore.resetLive("n6");
         // merge 语义不清缺席键——显式清后 live.done 必须不在场（rearm）
         expect(taskStore.live("n6")?.done).toBeUndefined();

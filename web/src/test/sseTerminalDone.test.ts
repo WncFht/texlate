@@ -77,7 +77,7 @@ describe("终态收敛兜底（live.done 合成）", () => {
 
         handlersOf(0).snapshot?.(snap("t1", "done"));
 
-        expect(taskStore.task("t1")!.status).toBe("done");
+        expect(taskStore.detail("t1")!.status).toBe("done");
         const done = taskStore.live("t1")!.done;
         expect(done?.status).toBe("done");
         expect(done?.artifacts.zh_pdf).toBe("/api/files/t1/zh.pdf");

@@ -1,11 +1,6 @@
-// state/commandBus —— 命令总线、单一 EscStack、FloatBar、cite-translate
-// 编排（Strict DAG 第 3 层，仅依赖 readerStore + navController）。
-//
-// 拆分后职责：
-//   - ⌘-Inspect → cmd/inspect.ts (attachInspect)
-//   - copy-latex + 公式卡委托 → state/copyLatexHost.ts (createCopyLatexHost)
-//   - 句游标宿主 → cmd/cursor.ts (createCursorHost)
-//   - 本模块聚焦命令注册、命中快照（复用 store.dualByKey 索引）、EscStack 与键盘分发。
+// state/commandBus —— 命令总线、FloatBar、cite-translate 与快捷键编排
+// （Strict DAG 第 4 层：readerStore → overlayHost → navController → commandBus）。
+// 所有浮层信号与 EscStack 均归 overlayHost 单源托管，本模块零重复弹层信号。
 
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { api, type DualChunk, type KeptRef } from "../../api/client";
@@ -42,22 +37,17 @@ import {
     type HitCtx,
     type PaneSide,
 } from "../cmd/hitContext";
-import { attachReaderKeys, EscStack } from "../cmd/keymap";
+import { attachReaderKeys } from "../cmd/keymap";
 import { createCursorHost } from "../cmd/cursor";
-import { attachInspect, type InspectHandle } from "../cmd/inspect";
+import { attachInspect } from "../cmd/inspect";
 import type { FloatBarItem } from "../chrome/FloatBar";
-import {
-    attachHoverCard,
-    type HoverCardCtl,
-    type RectLike,
-} from "../cards/PopoverCard";
-import type { PaneHandle } from "../pdf/pdfAnchors";
-import type { DomPaneHandle } from "../panes/DomPane";
+import { attachHoverCard, type HoverCardCtl } from "../cards/PopoverCard";
 import {
     setPdfFindScrollSuppressed,
     type FindQuerySeed,
 } from "../panes/PdfChrome";
-import { createCopyLatexHost, type LatexCardState } from "./copyLatexHost";
+import { createCopyLatexHost } from "./copyLatexHost";
+import type { OverlayHost } from "./overlayHost";
 import type { ReaderStore } from "./readerStore";
 import type { NavController } from "./navController";
 
@@ -75,82 +65,20 @@ export { resolveZoomPercent, stepZoomPercent, ZOOM_MAX, ZOOM_MIN, ZOOM_STEPS };
 export function createCommandBus(
     store: ReaderStore,
     nav: NavController,
+    overlay: OverlayHost,
     refs: {
         panesEl(): HTMLDivElement | undefined;
         liveEl(): HTMLDivElement | undefined;
-        shareBtnEl(): HTMLButtonElement | undefined;
-        statsBtnEl?(): HTMLButtonElement | undefined;
     },
 ) {
-    // ---------- 浮层状态（全部接入下方单一 EscStack） ----------
-    const [helpOpen, setHelpOpen] = createSignal(false);
-    const [rawShareOpen, setRawShareOpen] = createSignal(false);
-    const [rawStatsOpen, setRawStatsOpen] = createSignal(false);
-    const shareOpen = rawShareOpen;
-    const statsOpen = rawStatsOpen;
-    // 分享与统计弹层共用右上角锚位，打开其一时自动收起另一弹层
-    const setShareOpen = (v: boolean | ((prev: boolean) => boolean)) => {
-        const next = typeof v === "function" ? v(rawShareOpen()) : v;
-        if (next) setRawStatsOpen(false);
-        setRawShareOpen(next);
-    };
-    const setStatsOpen = (v: boolean | ((prev: boolean) => boolean)) => {
-        const next = typeof v === "function" ? v(rawStatsOpen()) : v;
-        if (next) setRawShareOpen(false);
-        setRawStatsOpen(next);
-    };
-    const [refsOpen, setRawRefsOpen] = createSignal(false);
-    const setRefsOpen = (v: boolean | ((prev: boolean) => boolean)) => {
-        const next = typeof v === "function" ? v(refsOpen()) : v;
-        if (next) store.setWantSecondary(true);
-        setRawRefsOpen(next);
-    };
-    const [findOpen, setFindOpen] = createSignal(false);
     const [findSeed, setFindSeed] = createSignal<FindQuerySeed | null>(null);
     let findSeedSeq = 0;
     let findInputEl: HTMLInputElement | undefined;
     let findReturnFocus: HTMLElement | null = null;
-    const [menuCard, setRawMenuCard] = createSignal<{
-        rect: DOMRect;
-        hit: HitCtx;
-    } | null>(null);
-    const [latexCard, setRawLatexCard] = createSignal<LatexCardState | null>(
-        null,
-    );
-    const [arxivCard, setRawArxivCard] = createSignal<{
-        id: string;
-        rect: RectLike;
-    } | null>(null);
     let arxivHoverCtl: HoverCardCtl | null = null;
+
     const closeArxivCard = () => {
-        if (arxivHoverCtl) arxivHoverCtl.close(false);
-        else setRawArxivCard(null);
-    };
-    // 三类弹层卡统一互斥：打开任一时自动收起另外两张
-    const setMenuCard = (v: { rect: DOMRect; hit: HitCtx } | null) => {
-        if (v != null) {
-            setRawLatexCard(null);
-            closeArxivCard();
-        }
-        setRawMenuCard(v);
-    };
-    const setLatexCard = (v: LatexCardState | null) => {
-        if (v != null) {
-            setRawMenuCard(null);
-            closeArxivCard();
-        }
-        setRawLatexCard(v);
-    };
-    const setArxivCard = (v: { id: string; rect: RectLike } | null) => {
-        if (v != null) {
-            setRawMenuCard(null);
-            setRawLatexCard(null);
-        }
-        setRawArxivCard(v);
-    };
-    let refsDismiss: (() => void) | null = null;
-    const setRefsDismiss = (fn: (() => void) | null) => {
-        refsDismiss = fn;
+        overlay.closeCardIf("arxiv", false);
     };
 
     // ---------- 命令注册表 ----------
@@ -198,14 +126,16 @@ export function createCommandBus(
         const h = store.handles()[side];
         const id = hit.cite.targetId;
         if (!h || !id) return;
-        if ("jumpAnchor" in h && typeof h.jumpAnchor === "function") {
+        if (h.kind === "dom") {
             h.jumpAnchor(id);
             return;
         }
-        const ls = (h as PaneHandle).session?.linkService;
-        if (ls) {
-            void ls.goToDestination(id);
-            return;
+        if (h.kind === "pdf") {
+            const ls = h.session?.linkService;
+            if (ls) {
+                void ls.goToDestination(id);
+                return;
+            }
         }
         const tel = hit.cite.targetEl;
         if (tel instanceof HTMLElement) {
@@ -220,10 +150,31 @@ export function createCommandBus(
         const a = hit.cite.anchorEl;
         if (!a) return;
         const rect = a.getClientRects()[0] ?? a.getBoundingClientRect();
-        setMenuCard({ rect, hit });
+        const key = citeKeyOf(hit.cite);
+        const base = citeEntryOf(hit.cite);
+        const entry: BibEntry = citeLookup(hit.cite.bibkey) ?? {
+            key,
+            order: 0,
+            label: base.label,
+            text: base.text,
+            arxivId: base.arxivId,
+            doi: base.doi,
+        };
+        overlay.setCard({
+            kind: "cite",
+            side: store.sideOfHit(hit),
+            rect,
+            dest: hit.cite.targetId ?? undefined,
+            entry,
+            keepKey: key,
+            onJump: () => {
+                overlay.closeCard();
+                jumpToCite(hit);
+            },
+        });
     };
 
-    // ---------- cite-translate 编排（内置 pendingAuth，零 monkeypatch） ----------
+    // ---------- cite-translate 编排 ----------
     const ct = createCiteTranslate({
         body: () => {
             const s = store.task();
@@ -307,7 +258,7 @@ export function createCommandBus(
             } else if (v.phase === "failed" && v.taskId) {
                 const res = await api.retry(v.taskId);
                 taskStore.resetLive(v.taskId, { pin: false });
-                taskStore.patch(v.taskId, {
+                taskStore.patchCore(v.taskId, {
                     status: res.status,
                     stage: undefined,
                     message: undefined,
@@ -324,13 +275,58 @@ export function createCommandBus(
     const copyLatex = createCopyLatexHost({
         store,
         reg,
-        setLatexCard,
+        setLatexCard: (v) =>
+            v
+                ? overlay.setCard({ kind: "latex", ...v })
+                : overlay.closeCardIf("latex"),
         chunkOf: (key) => store.dualByKey().get(key),
-        hasOpenCard: () =>
-            menuCard() != null ||
-            latexCard() != null ||
-            arxivCard() != null ||
-            forEachEsc("escOpen", "cite"),
+        hasOpenCard: () => overlay.hasOpenCard(),
+    });
+
+    // ---------- 查找开关 ----------
+    const openFind = (query?: string) => {
+        if (store.mode() === "guide") return;
+        store.setWantSecondary(true);
+        const curActive = document.activeElement;
+        if (
+            curActive instanceof HTMLElement &&
+            !curActive.closest(".findbar")
+        ) {
+            findReturnFocus = curActive;
+        }
+        if (query != null) {
+            setFindSeed({ text: query, seq: ++findSeedSeq });
+        }
+        overlay.setFindOpen(true);
+        queueMicrotask(() => {
+            findInputEl?.focus();
+            if (query != null || (findInputEl && findInputEl.value)) {
+                findInputEl?.select();
+            }
+        });
+    };
+
+    const closeFind = () => {
+        if (!overlay.findOpen()) return;
+        overlay.setFindOpen(false);
+        for (const side of ["original", "translated"] as const) {
+            const h = store.handles()[side];
+            if (h?.kind !== "pdf" || !h.session) continue;
+            h.session.eventBus.dispatch("findbarclose", {});
+            setPdfFindScrollSuppressed(h.session.findController, false);
+        }
+        const back = findReturnFocus;
+        findReturnFocus = null;
+        if (back && back !== document.body && back.isConnected) {
+            back.focus();
+        } else {
+            store.handles()[store.active()]?.el?.focus();
+        }
+    };
+
+    overlay.setHooks({
+        onOpenRefs: () => store.setWantSecondary(true),
+        onCloseFind: closeFind,
     });
 
     // ---------- 命中快照 + 依赖面 ----------
@@ -347,50 +343,6 @@ export function createCommandBus(
         const sel = `[data-chunk="${key.replace(/(["\\])/g, "\\$1")}"]`;
         const el = body?.querySelector(sel);
         return el ? cleanChunkElText(el) : null;
-    };
-
-    const openFind = (query?: string) => {
-        if (store.mode() === "guide") return;
-        store.setWantSecondary(true);
-        const curActive = document.activeElement;
-        if (
-            curActive instanceof HTMLElement &&
-            !curActive.closest(".findbar")
-        ) {
-            findReturnFocus = curActive;
-        }
-        if (query != null) {
-            setFindSeed({ text: query, seq: ++findSeedSeq });
-        }
-        setFindOpen(true);
-        queueMicrotask(() => {
-            findInputEl?.focus();
-            if (query != null || (findInputEl && findInputEl.value)) {
-                findInputEl?.select();
-            }
-        });
-    };
-
-    const closeFind = () => {
-        if (!findOpen()) return;
-        setFindOpen(false);
-        for (const side of ["original", "translated"] as const) {
-            const h = store.handles()[side];
-            if (!h || !("session" in h) || !h.session) continue;
-            h.session.eventBus.dispatch("findbarclose", {});
-            setPdfFindScrollSuppressed(h.session.findController, false);
-        }
-        const back = findReturnFocus;
-        findReturnFocus = null;
-        if (back && back !== document.body && back.isConnected) {
-            back.focus();
-        } else {
-            try {
-                store.handles()[store.active()]?.el?.focus();
-            } catch {
-                /* 窗格已卸载 */
-            }
-        }
     };
 
     const snap = (
@@ -412,7 +364,7 @@ export function createCommandBus(
             store.handles()[
                 rawSide === "translated" ? "translated" : "original"
             ];
-        const pdf = handle && "session" in handle ? handle : undefined;
+        const pdf = handle?.kind === "pdf" ? handle : undefined;
         const seqIndex =
             rawSide === "translated"
                 ? store.seqIndexZh()
@@ -427,8 +379,8 @@ export function createCommandBus(
             pending: store.retxPending,
             chunkText,
             citeIndex: store.citeIndex(),
-            currentArxivId: store.task()?.arxiv_id ?? null,
-            dests: pdf?.dests?.(),
+            currentArxivId: store.core()?.arxiv_id ?? null,
+            dests: pdf?.dests(),
             normalizePdfText: pdf?.session
                 ? (raw) =>
                       cleanPdfCopyText(pdf.session!.normalizeSelectionText(raw))
@@ -464,19 +416,17 @@ export function createCommandBus(
         return hit;
     };
 
-    const depsFor = (hit: HitCtx): CmdDeps => {
-        return {
-            openFind: (q) => openFind(q),
-            citeCard: () => openMenuCard(hit),
-            citeJump: () => jumpToCite(hit),
-            retranslate: (seq) => {
-                void store.retranslateChunk(seq);
-            },
-            chunkText,
-            toastOk: (m) => toast.ok(m),
-            toastErr: (m) => toast.err(m),
-        };
-    };
+    const depsFor = (hit: HitCtx): CmdDeps => ({
+        openFind: (q) => openFind(q),
+        citeCard: () => openMenuCard(hit),
+        citeJump: () => jumpToCite(hit),
+        retranslate: (seq) => {
+            void store.retranslateChunk(seq);
+        },
+        chunkText,
+        toastOk: (m) => toast.ok(m),
+        toastErr: (m) => toast.err(m),
+    });
 
     const selAnchorEl = (): Element | null => {
         const n = document.getSelection()?.anchorNode ?? null;
@@ -541,17 +491,11 @@ export function createCommandBus(
             .catch(() => toast.err(t.menu.actionFailed));
     };
 
-    const barObserveEls = () => {
-        const out: (Element | null)[] = [refs.panesEl() ?? null];
-        for (const s of ["original", "translated"] as const) {
-            try {
-                out.push(store.handles()[s]?.el ?? null);
-            } catch {
-                out.push(null);
-            }
-        }
-        return out;
-    };
+    const barObserveEls = () => [
+        refs.panesEl() ?? null,
+        store.handles().original?.el ?? null,
+        store.handles().translated?.el ?? null,
+    ];
 
     const runKeyCmd = (id: string) => {
         const hit = snap(selAnchorEl() ?? document.body);
@@ -567,129 +511,36 @@ export function createCommandBus(
         else void reg.run("cite.jump", cmd);
     };
 
-    // ---------- 统一 EscStack（editor > cite > find > menu > info > help > sel） ----------
-    const forEachEsc = (m: "escOpen" | "escClose", layer: string): boolean => {
-        let any = false;
-        for (const s of ["original", "translated"] as const) {
-            if (!store.paneVisible(s)) continue;
-            const h = store.handles()[s] as
-                PaneHandle | DomPaneHandle | undefined;
-            const fn = h?.[m];
-            if (typeof fn !== "function") continue;
-            const r = (fn as (layer: string) => unknown).call(h, layer);
-            if (m === "escOpen") any = !!r || any;
-        }
-        return any;
-    };
-
-    const escStack = new EscStack();
-    escStack.bind("lightbox", {
-        isOpen: () =>
-            forEachEsc("escOpen", "lightbox") ||
-            document.querySelector(".fig-lightbox") != null,
-        close: () => {
-            forEachEsc("escClose", "lightbox");
-        },
-    });
-    escStack.bind("cite", {
-        isOpen: () =>
-            menuCard() != null ||
-            latexCard() != null ||
-            arxivCard() != null ||
-            refsOpen() ||
-            forEachEsc("escOpen", "cite"),
-        close: () => {
-            if (menuCard() != null) {
-                setMenuCard(null);
-                return;
-            }
-            if (latexCard() != null) {
-                setLatexCard(null);
-                return;
-            }
-            if (arxivCard() != null) {
-                arxivHoverCtl?.close(true);
-                return;
-            }
-            if (refsOpen()) {
-                if (refsDismiss) refsDismiss();
-                else setRefsOpen(false);
-                return;
-            }
-            forEachEsc("escClose", "cite");
-        },
-    });
-    escStack.bind("find", {
-        isOpen: () => findOpen(),
-        close: () => {
-            if (findOpen()) closeFind();
-        },
-    });
-    escStack.bind("menu", {
-        isOpen: () => shareOpen() || statsOpen(),
-        close: () => {
-            if (shareOpen()) {
-                setShareOpen(false);
-                refs.shareBtnEl()?.focus();
-            } else {
-                setStatsOpen(false);
-                refs.statsBtnEl?.()?.focus();
-            }
-        },
-    });
-    escStack.bind("help", {
-        isOpen: () => helpOpen(),
-        close: () => setHelpOpen(false),
-    });
-    escStack.bind("sel", {
+    // sel 层在命令总线绑定到同一 overlay.escStack
+    const unbindSel = overlay.escStack.bind("sel", {
         isOpen: () => hasLiveSelection(document),
         close: () => collapseSelection(document),
     });
 
     const barSuppressed = () =>
-        escStack.isOpen("lightbox") ||
-        escStack.isOpen("menu") ||
-        escStack.isOpen("cite") ||
-        escStack.isOpen("help");
+        overlay.escStack.isOpen("lightbox") ||
+        overlay.escStack.isOpen("card") ||
+        overlay.escStack.isOpen("refs") ||
+        overlay.escStack.isOpen("help");
 
-    const cursorSuppressed = () =>
-        escStack.isOpen("lightbox") ||
-        escStack.isOpen("menu") ||
-        escStack.isOpen("cite") ||
-        escStack.isOpen("find") ||
-        escStack.isOpen("help");
+    const cursorSuppressed = () => overlay.hasBlockingLayer();
 
-    // ---------- 句游标宿主（DOM 走哨兵分句，PDF 直读 SentMapIndex） ----------
+    // ---------- 句游标宿主（DOM 走哨兵分句，PDF 单轨直读 SentMapIndex） ----------
     const dualChunkOf = (seq: number): DualChunk | undefined =>
         store.dualByKey().get(String(seq));
 
     const cursorHost = createCursorHost({
         bodyOf: store.bodyOf,
-        paneOf: (side) => {
-            try {
-                return store.handles()[side]?.el;
-            } catch {
-                return undefined;
-            }
-        },
+        paneOf: (side) => store.handles()[side]?.el ?? undefined,
         pdfOf: (side) => {
             const h = store.handles()[side];
-            if (!h || ("bodyEl" in h && typeof h.bodyEl === "function")) {
-                return null;
-            }
-            const pdf = h as PaneHandle;
-            if (!pdf.sentOverlay) return null;
-            try {
-                return {
-                    pane: pdf.el,
-                    overlay: pdf.sentOverlay,
-                    destIndex: pdf.destIndex,
-                    pageOf: () => pdf.pageNumber(),
-                    jumpPos: (pos, vf) => pdf.jump(pos, vf),
-                };
-            } catch {
-                return null;
-            }
+            if (h?.kind !== "pdf" || !h.sentOverlay || !h.el) return null;
+            return {
+                pane: h.el,
+                overlay: h.sentOverlay,
+                pageOf: () => h.pageNumber(),
+                jumpPos: (pos, vf) => h.jump(pos, vf),
+            };
         },
         sentmapIndex: () => store.sentmapIndex(),
         dualChunkOf,
@@ -703,12 +554,12 @@ export function createCommandBus(
         if (cursorHost.isActive()) cursorHost.syncSentmap();
     });
 
-    // 外部 arXiv 链接统一悬浮卡（复用 PopoverCard + RefTaskChip）
+    // 外部 arXiv 链接统一悬浮卡（经 overlayHost 渲染）
     createEffect(() => {
         const el = refs.panesEl();
         if (!el) {
             arxivHoverCtl = null;
-            setArxivCard(null);
+            if (overlay.activeCard()?.kind === "arxiv") overlay.closeCard();
             return;
         }
         const openArxivCard = (
@@ -716,17 +567,19 @@ export function createCommandBus(
             trigger: Element,
             via?: "hover" | "tap" | "focus",
         ) => {
-            if (
-                via === "hover" &&
-                (menuCard() != null || latexCard() != null)
-            ) {
+            const cur = overlay.activeCard();
+            if (via === "hover" && cur && cur.kind !== "arxiv") {
                 return;
             }
-            setArxivCard({
+            overlay.setCard({
+                kind: "arxiv",
                 id,
                 rect:
                     trigger.getClientRects()[0] ??
                     trigger.getBoundingClientRect(),
+                onCardEnter: () => arxivHoverCtl?.cardEnter(),
+                onCardLeave: () => arxivHoverCtl?.cardLeave(),
+                onClose: (rf) => arxivHoverCtl?.close(rf),
             });
         };
         const ctl = attachHoverCard<string>({
@@ -735,12 +588,10 @@ export function createCommandBus(
             scrollEl: el,
             cardSel: ".reader-pop",
             focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
-            isOpen: () => arxivCard() != null,
+            isOpen: () => overlay.activeCard()?.kind === "arxiv",
             resolve(target, via) {
-                if (
-                    via === "hover" &&
-                    (menuCard() != null || latexCard() != null)
-                ) {
+                const cur = overlay.activeCard();
+                if (via === "hover" && cur && cur.kind !== "arxiv") {
                     return null;
                 }
                 const a = (target as Element | null)?.closest?.(
@@ -750,11 +601,14 @@ export function createCommandBus(
                 const href = (a.getAttribute("href") ?? "").trim();
                 if (!href || !isArxivHref(href)) return null;
                 const id = parseArxivId(href);
-                if (!id || isSameArxiv(id, store.task()?.arxiv_id)) return null;
+                const curArxiv = store.core()?.arxiv_id;
+                if (!id || isSameArxiv(id, curArxiv)) return null;
                 return { key: a, payload: id };
             },
             onOpen: openArxivCard,
-            onClose: () => setArxivCard(null),
+            onClose: () => {
+                if (overlay.activeCard()?.kind === "arxiv") overlay.closeCard();
+            },
             onClick(e, isTouch, hit) {
                 if (!hit) return false;
                 const plainLeft =
@@ -788,7 +642,7 @@ export function createCommandBus(
                 openFind();
                 return;
             case "ui:help":
-                setHelpOpen((v) => !v);
+                overlay.setHelpOpen((v) => !v);
                 return;
             case "ui:sync":
                 nav.setSync(!store.syncing());
@@ -822,9 +676,7 @@ export function createCommandBus(
                 const activeHandle = store.handles()[store.active()];
                 const cur = resolveZoomPercent(
                     store.zoom(),
-                    activeHandle && "session" in activeHandle
-                        ? activeHandle
-                        : null,
+                    activeHandle?.kind === "pdf" ? activeHandle : null,
                 );
                 const next = stepZoomPercent(cur, action === "zoom:+" ? 1 : -1);
                 if (next != null) nav.applyZoom(`${next}%`);
@@ -862,13 +714,12 @@ export function createCommandBus(
                         "a[href^='#bib.'], a[href^='#cite.'], a.cite-ref, .ltx_cite",
                     ),
             },
-            { stack: escStack },
+            { stack: overlay.escStack },
         );
 
         const insp = attachInspect({
             rootEl: () => refs.panesEl(),
-            handleOf: (side) =>
-                store.handles()[side] as InspectHandle | undefined,
+            handleOf: (side) => store.handles()[side],
             hasLiveSelection: () => hasLiveSelection(document),
             mirror: (dst, dest) =>
                 nav.mirrorTo(dst, dest, 2, {
@@ -889,35 +740,21 @@ export function createCommandBus(
         });
     });
 
-    onCleanup(() => cursorHost.dispose());
+    onCleanup(() => {
+        unbindSel();
+        cursorHost.dispose();
+    });
 
     return {
         reg,
-        escStack,
-        helpOpen,
-        setHelpOpen,
-        shareOpen,
-        setShareOpen,
-        statsOpen,
-        setStatsOpen,
-        refsOpen,
-        setRefsOpen,
-        setRefsDismiss,
-        findOpen,
+        escStack: overlay.escStack,
         findSeed,
         setFindInputRef: (el: HTMLInputElement) => {
             findInputEl = el;
         },
         openFind,
         closeFind,
-        menuCard,
-        setMenuCard,
-        latexCard,
-        setLatexCard,
-        arxivCard,
         closeArxivCard,
-        arxivCardEnter: () => arxivHoverCtl?.cardEnter(),
-        arxivCardLeave: () => arxivHoverCtl?.cardLeave(),
         copiedCharsMsg: copyLatex.copiedCharsMsg,
         citeEntryOf,
         citeKeyOf,
@@ -931,7 +768,7 @@ export function createCommandBus(
             entries: store.citeIndex().entries(),
             meta: store.citeMeta,
             ct,
-            dismissRef: setRefsDismiss,
+            dismissRef: overlay.setRefsDismiss,
         }),
         barItemsFor,
         barAction,

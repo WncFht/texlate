@@ -105,7 +105,7 @@ describe("taskStore 单槽 SSE 策略（MAX_SSE_TASKS = 1）", () => {
         h.done?.({ status: "done", artifacts: {}, stats: { tokens: 5 } });
 
         expect(channelOf(mocks, 0).close).toHaveBeenCalled();
-        expect(taskStore.task("d1")!.status).toBe("done");
+        expect(taskStore.summary("d1")!.status).toBe("done");
         const live = taskStore.live("d1")!;
         expect(live.done?.stats.tokens).toBe(5);
         expect(live.logs).toEqual([]);
@@ -122,7 +122,7 @@ describe("taskStore 单槽 SSE 策略（MAX_SSE_TASKS = 1）", () => {
 
         q4status = "done";
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-        expect(taskStore.task("q4")!.status).toBe("done");
+        expect(taskStore.summary("q4")!.status).toBe("done");
 
         mocks.tasks.mockClear();
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 2);
@@ -140,7 +140,7 @@ describe("taskStore 单槽 SSE 策略（MAX_SSE_TASKS = 1）", () => {
 
         all.length = 1;
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-        expect(taskStore.task("r4")).toBeUndefined();
+        expect(taskStore.summary("r4")).toBeUndefined();
         expect(taskStore.live("r4")).toBeUndefined();
     });
 
@@ -183,7 +183,7 @@ describe("taskStore 单槽 SSE 策略（MAX_SSE_TASKS = 1）", () => {
         ]);
         used.push("g1");
         await taskStore.refresh();
-        expect(taskStore.task("g1")!.progress).toBe(90);
+        expect(taskStore.summary("g1")!.progress).toBe(90);
 
         mocks.tasks.mockResolvedValue([
             {
@@ -193,14 +193,14 @@ describe("taskStore 单槽 SSE 策略（MAX_SSE_TASKS = 1）", () => {
             },
         ]);
         await taskStore.refresh();
-        expect(taskStore.task("g1")!.status).toBe("translating");
-        expect(taskStore.task("g1")!.progress).toBe(90);
+        expect(taskStore.summary("g1")!.status).toBe("translating");
+        expect(taskStore.summary("g1")!.progress).toBe(90);
 
         mocks.tasks.mockResolvedValue([
             { ...snap("g1", "translating", 60), progress: 95, last_seq: 60 },
         ]);
         await taskStore.refresh();
-        expect(taskStore.task("g1")!.progress).toBe(95);
+        expect(taskStore.summary("g1")!.progress).toBe(95);
     });
 });
 
@@ -220,18 +220,18 @@ describe("taskStore ensureFresh / patch", () => {
         mocks.tasks.mockResolvedValue([snap("pt1", "translating", 50)]);
         used.push("pt1");
         await taskStore.refresh();
-        const row = taskStore.task("pt1")!;
+        const row = taskStore.summary("pt1")!;
 
-        taskStore.patch("pt1", { progress: 77, message: "m1" });
+        taskStore.patchCore("pt1", { progress: 77, message: "m1" });
         expect(row.progress).toBe(77);
         expect(row.message).toBe("m1");
-        taskStore.patch("pt1", { message: undefined });
+        taskStore.patchCore("pt1", { message: undefined });
         expect(row.message).toBeUndefined();
         expect(row.progress).toBe(77);
-        expect(taskStore.task("pt1")).toBe(row);
+        expect(taskStore.summary("pt1")).toBe(row);
 
-        taskStore.patch("ghost", { progress: 1 });
-        expect(taskStore.task("ghost")).toBeUndefined();
-        expect(taskStore.state.tasks).toHaveLength(1);
+        taskStore.patchCore("ghost", { progress: 1 });
+        expect(taskStore.summary("ghost")).toBeUndefined();
+        expect(taskStore.tasks()).toHaveLength(1);
     });
 });

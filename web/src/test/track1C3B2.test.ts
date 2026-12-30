@@ -819,7 +819,7 @@ describe("缩放步进、HelpOverlay 句游标按键与阅读器 CSS 契约", ()
             );
         const cite = readCss("cite.css");
         expect(cite).toMatch(
-            /\.cite-card\s*\{[^}]*background:\s*var\(--panel\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
+            /\.reader-pop\s*\{[^}]*background:\s*var\(--panel\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
         );
         expect(cite).toMatch(
             /\.nav-chip\s*\{[^}]*background:\s*var\(--panel\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
@@ -829,10 +829,10 @@ describe("缩放步进、HelpOverlay 句游标按键与阅读器 CSS 契约", ()
             /\.panes:has\(\.nav-chip\) \.pane-slot \.jump-back\s*\{\s*bottom:\s*66px;\s*\}/s,
         );
 
+        // .latex-card 公共卡片壳样式已收敛至 cite.css 的 .reader-pop
         const copyLatex = readCss("copylatex.css");
-        expect(copyLatex).toMatch(
-            /\.latex-card\s*\{[^}]*background:\s*var\(--panel\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
-        );
+        expect(copyLatex).toContain(".latex-card");
+        expect(copyLatex).not.toMatch(/\.latex-card\s*\{[^}]*box-shadow:/s);
 
         const reader = readCss("reader.css");
         expect(reader).toContain(".pane-divider::after");

@@ -7,11 +7,16 @@ import logging
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.core.fs import atomic_json
-from texlate.core.sent_split import TLXS_SEQ_STRIDE
+from texlate.core.sent_split import PROSE_KINDS, TLXS_SEQ_STRIDE
+from texlate.latex.reconstruct.sent_mark import (
+    compute_en_atomic_groups,
+    expand_ph_map,
+    tlxs_id,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -33,7 +38,11 @@ _DESCENT_RATIO: Final = 0.25
 _TWO_COL_HSIZE_RATIO: Final = 0.6
 _MATH_ENTRY_LEN: Final = 5
 _SG_TUPLE_LEN: Final = 4
+_ATOM_TUPLE_LEN: Final = 3
+_SAME_LINE_GAP: Final = 120
 _GEOMAP_META_NAME: Final = "geomap.meta.json"
+#: 译前单句原子标 ``en.pos`` 自描述版本头（旧盘分组 ``en.pos`` 不含此行）。
+POS_EN_ATOMIC_HEADER: Final = "# texlate-pos mode=en-atomic"
 _SINGLE_DISPLAY_RX: Final = re.compile(
     r"^\s*(?:\\\[|\$\$|\\begin\s*\{(?:equation\*?|displaymath)\})"
 )
@@ -124,52 +133,80 @@ def _is_single_display(tex: str) -> bool:
     return _SINGLE_DISPLAY_RX.match(tex) is not None
 
 
-def parse_pos_sidecar(source: Path | str) -> list[PosSample]:
-    """解析固定 10 字段 ``texlate-geomap.pos`` 旁车文本；跳过空行与畸形行。"""
-    if not isinstance(source, str):
+@dataclass(slots=True)
+class PairedPos:
+    """双侧 ``.pos`` 旁车与元数据一次性配对结果（供 ``assemble.py`` 与 ``build_geomap_v2`` 共用）。"""
+
+    en_maths: dict[int, list[list[int]]] = field(default_factory=dict)
+    en_sents: dict[int, list[list[int]]] = field(default_factory=dict)
+    en_sent_pairs: dict[int, tuple[_NormPt, _NormPt]] = field(default_factory=dict)
+    en_layouts: _Layouts | None = None
+    zh_maths: dict[int, list[list[int]]] = field(default_factory=dict)
+    zh_sents: dict[int, list[list[int]]] = field(default_factory=dict)
+    en_atomic: bool = False
+    has_samples: bool = False
+    math_entries: tuple[MathEntry, ...] = ()
+    sent_groups_by_seq: dict[int, list[list[int]]] = field(default_factory=dict)
+    en_atoms_override: dict[int, list[tuple[int, int, int]]] = field(
+        default_factory=dict
+    )
+
+
+def _parse_pos_line(stripped: str) -> PosSample | None:
+    parts = stripped.split()
+    if len(parts) != _POS_FIELDS or parts[0] not in _VALID_KINDS:
+        return None
+    try:
+        item_id, page, x_sp, y_sp, bl_sp, hs_sp, tw_sp, lm_sp, hmode = (
+            int(p) for p in parts[1:]
+        )
+    except ValueError:
+        return None
+    if item_id < 0 or page < 1 or hmode not in (0, 1):
+        return None
+    return PosSample(
+        kind=parts[0],
+        item_id=item_id,
+        page=page,
+        x_sp=x_sp,
+        y_sp=y_sp,
+        baselineskip_sp=max(0, bl_sp),
+        hsize_sp=max(0, hs_sp),
+        textwidth_sp=max(0, tw_sp),
+        leftmargin_sp=lm_sp,
+        hmode=hmode,
+    )
+
+
+def parse_pos_sidecar_with_mode(source: Path | str) -> tuple[list[PosSample], bool]:
+    """解析固定 10 字段 ``.pos`` 旁车并返回 ``(samples, is_en_atomic)``。"""
+    if isinstance(source, str):
+        text = source
+    else:
         try:
             text = source.read_text(encoding="utf-8", errors="replace")
         except OSError:
-            return []
-    else:
-        text = source
+            return [], False
     out: list[PosSample] = []
+    en_atomic = False
+    in_header = True
     for raw_line in text.splitlines():
-        parts = raw_line.split()
-        if len(parts) != _POS_FIELDS:
+        stripped = raw_line.strip()
+        if not stripped:
             continue
-        kind = parts[0]
-        if kind not in _VALID_KINDS:
+        if in_header and stripped.startswith("#"):
+            en_atomic = en_atomic or stripped == POS_EN_ATOMIC_HEADER
             continue
-        try:
-            item_id = int(parts[1])
-            page = int(parts[2])
-            x_sp = int(parts[3])
-            y_sp = int(parts[4])
-            bl_sp = int(parts[5])
-            hs_sp = int(parts[6])
-            tw_sp = int(parts[7])
-            lm_sp = int(parts[8])
-            hmode = int(parts[9])
-        except ValueError:
-            continue
-        if item_id < 0 or page < 1 or hmode not in (0, 1):
-            continue
-        out.append(
-            PosSample(
-                kind=kind,
-                item_id=item_id,
-                page=page,
-                x_sp=x_sp,
-                y_sp=y_sp,
-                baselineskip_sp=max(0, bl_sp),
-                hsize_sp=max(0, hs_sp),
-                textwidth_sp=max(0, tw_sp),
-                leftmargin_sp=lm_sp,
-                hmode=hmode,
-            )
-        )
-    return out
+        in_header = False
+        sample = _parse_pos_line(stripped)
+        if sample is not None:
+            out.append(sample)
+    return out, en_atomic
+
+
+def parse_pos_sidecar(source: Path | str) -> list[PosSample]:
+    """解析固定 10 字段 ``texlate-geomap.pos`` 旁车文本；跳过注释、空行与畸形行。"""
+    return parse_pos_sidecar_with_mode(source)[0]
 
 
 def load_pdf_page_dims(pdf_path: Path | None) -> dict[int, tuple[float, float]]:
@@ -546,16 +583,20 @@ def _pair_events(
     return pairs
 
 
-def pair_pos_rects(
+def _pair_pos_data(
     samples: Sequence[PosSample],
     *,
     page_dims: Mapping[int, tuple[float, float]] | None = None,
     display_ids: AbstractSet[int] = frozenset(),
     single_display_ids: AbstractSet[int] = frozenset(),
-) -> tuple[dict[int, list[list[int]]], dict[int, list[list[int]]]]:
-    """将旁车采样配对为归一化 ``[page, x0, y0, x1, y1]``（``0..10000`` 顶向下）框表。"""
+) -> tuple[
+    dict[int, list[list[int]]],
+    dict[int, list[list[int]]],
+    dict[int, tuple[_NormPt, _NormPt]],
+    _Layouts | None,
+]:
     if not samples:
-        return {}, {}
+        return {}, {}, {}, None
     dims = page_dims or {}
     pts = [_norm_sample(s, dims) for s in samples]
     layouts = _infer_layouts(pts)
@@ -587,6 +628,106 @@ def pair_pos_rects(
     return (
         {k: v for k, v in math_rects.items() if v},
         {k: v for k, v in sent_rects.items() if v},
+        sent_pairs,
+        layouts,
+    )
+
+
+def pair_pos_rects(
+    samples: Sequence[PosSample],
+    *,
+    page_dims: Mapping[int, tuple[float, float]] | None = None,
+    display_ids: AbstractSet[int] = frozenset(),
+    single_display_ids: AbstractSet[int] = frozenset(),
+) -> tuple[dict[int, list[list[int]]], dict[int, list[list[int]]]]:
+    """将旁车采样配对为归一化 ``[page, x0, y0, x1, y1]``（``0..10000`` 顶向下）框表。"""
+    math_rects, sent_rects, _pairs, _layouts = _pair_pos_data(
+        samples,
+        page_dims=page_dims,
+        display_ids=display_ids,
+        single_display_ids=single_display_ids,
+    )
+    return math_rects, sent_rects
+
+
+def _display_id_sets(
+    math_entries: Sequence[MathEntry],
+) -> tuple[set[int], set[int]]:
+    display_ids = {mid for mid, _seq, _tok, d, _tex in math_entries if d}
+    single_display_ids = {
+        mid for mid, _seq, _tok, d, tex in math_entries if d and _is_single_display(tex)
+    }
+    return display_ids, single_display_ids
+
+
+def load_paired_pos(  # noqa: PLR0913 -- 双侧旁车路径与可选元数据覆盖显式传入
+    en_pdf: Path,
+    zh_pdf: Path,
+    en_pos: Path,
+    zh_pos: Path,
+    meta_path: Path,
+    *,
+    math_entries: Sequence[MathEntry] | None = None,
+    sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None = None,
+    en_atoms_override: Mapping[int, Sequence[tuple[int, int, int]]] | None = None,
+) -> PairedPos:
+    """一次性读取双侧 ``.pos`` 旁车与 ``geomap.meta.json`` 并完成坐标配对。"""
+    if (
+        math_entries is not None
+        or sent_groups_by_seq is not None
+        or en_atoms_override is not None
+    ):
+        eff_maths = tuple(math_entries or ())
+        eff_sg = {
+            int(k): [list(g) for g in v] for k, v in (sent_groups_by_seq or {}).items()
+        }
+        eff_atoms = {
+            int(k): [(int(a), int(b), int(c)) for a, b, c in v]
+            for k, v in (en_atoms_override or {}).items()
+        }
+        save_geomap_meta(
+            meta_path, eff_maths, eff_sg, en_atoms_override=eff_atoms or None
+        )
+    else:
+        raw_maths, eff_sg, eff_atoms = load_geomap_meta_full(meta_path)
+        eff_maths = tuple(raw_maths)
+    en_samples, en_atomic = (
+        parse_pos_sidecar_with_mode(en_pos) if en_pos.is_file() else ([], False)
+    )
+    zh_samples = parse_pos_sidecar(zh_pos) if zh_pos.is_file() else []
+    if not (en_samples or zh_samples):
+        return PairedPos(
+            en_atomic=en_atomic,
+            has_samples=False,
+            math_entries=eff_maths,
+            sent_groups_by_seq=eff_sg,
+            en_atoms_override=eff_atoms,
+        )
+    display_ids, single_display_ids = _display_id_sets(eff_maths)
+    en_maths, en_sents, en_sent_pairs, en_layouts = _pair_pos_data(
+        en_samples,
+        page_dims=load_pdf_page_dims(en_pdf) if en_samples else None,
+        display_ids=display_ids,
+        single_display_ids=single_display_ids,
+    )
+    zh_maths, zh_sents, _zh_pairs, _zh_layouts = _pair_pos_data(
+        zh_samples,
+        page_dims=load_pdf_page_dims(zh_pdf) if zh_samples else None,
+        display_ids=display_ids,
+        single_display_ids=single_display_ids,
+    )
+    return PairedPos(
+        en_maths=en_maths,
+        en_sents=en_sents,
+        en_sent_pairs=en_sent_pairs,
+        en_layouts=en_layouts,
+        zh_maths=zh_maths,
+        zh_sents=zh_sents,
+        en_atomic=en_atomic,
+        has_samples=True,
+        math_entries=eff_maths,
+        sent_groups_by_seq=eff_sg,
+        en_atoms_override=eff_atoms,
     )
 
 
@@ -594,8 +735,10 @@ def save_geomap_meta(
     meta_path: Path,
     math_entries: Sequence[MathEntry],
     sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None,
+    *,
+    en_atoms_override: Mapping[int, Sequence[Sequence[int]]] | None = None,
 ) -> None:
-    """持久化五元组公式表与句组偏移，供删除 ``sentmap.json`` 后懒算复原 ``v=2``。"""
+    """持久化五元组公式表、句组偏移与可选嵌套分块原子句覆盖，供删盘重建 ``v=2``。"""
     payload: dict[str, Any] = {
         "maths": [list(row) for row in math_entries],
     }
@@ -605,26 +748,54 @@ def save_geomap_meta(
             for seq, groups in sent_groups_by_seq.items()
             if groups
         }
+    if en_atoms_override:
+        payload["atoms"] = {
+            str(seq): [list(a) for a in atoms]
+            for seq, atoms in en_atoms_override.items()
+            if atoms
+        }
     try:
         atomic_json(meta_path, payload, compact=True)
     except OSError as exc:
         log.debug("geomap meta write failed for %s: %s", meta_path, exc)
 
 
-def load_geomap_meta(
+def _parse_meta_int_rows(raw_map: Any, width: int) -> dict[int, list[list[int]]]:  # noqa: ANN401 -- 校验外部 JSON 字段类型
+    if not isinstance(raw_map, dict):
+        return {}
+    out: dict[int, list[list[int]]] = {}
+    for k, rows in raw_map.items():
+        if not (isinstance(k, str) and k.isdigit() and isinstance(rows, list)):
+            continue
+        valid = [
+            [int(x) for x in r]
+            for r in rows
+            if isinstance(r, list)
+            and len(r) == width
+            and all(isinstance(x, int) and not isinstance(x, bool) for x in r)
+        ]
+        if valid:
+            out[int(k)] = valid
+    return out
+
+
+def load_geomap_meta_full(
     meta_path: Path,
-) -> tuple[list[MathEntry], dict[int, list[list[int]]]]:
-    """读取五元组 ``geomap.meta.json``；缺失或损坏时返回空表。"""
+) -> tuple[
+    list[MathEntry],
+    dict[int, list[list[int]]],
+    dict[int, list[tuple[int, int, int]]],
+]:
+    """读取五元组 ``geomap.meta.json``（含可选嵌套分块 ``atoms`` 覆盖）；损坏返回空表。"""
     try:
         raw = json.loads(meta_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return [], {}
+        return [], {}, {}
     if not isinstance(raw, dict):
-        return [], {}
-    maths: list[MathEntry] = []
+        return [], {}, {}
     raw_maths = raw.get("maths")
-    if isinstance(raw_maths, list):
-        maths.extend(
+    maths: list[MathEntry] = (
+        [
             (row[0], row[1], row[2], row[3], row[4])
             for row in raw_maths
             if isinstance(row, list)
@@ -634,22 +805,23 @@ def load_geomap_meta(
             and isinstance(row[2], str)
             and isinstance(row[3], int)
             and isinstance(row[4], str)
-        )
-    sg: dict[int, list[list[int]]] = {}
-    raw_sg = raw.get("sg")
-    if isinstance(raw_sg, dict):
-        for k, groups in raw_sg.items():
-            if not (isinstance(k, str) and k.isdigit() and isinstance(groups, list)):
-                continue
-            valid = [
-                [int(x) for x in g]
-                for g in groups
-                if isinstance(g, list)
-                and len(g) == _SG_TUPLE_LEN
-                and all(isinstance(x, int) and not isinstance(x, bool) for x in g)
-            ]
-            if valid:
-                sg[int(k)] = valid
+        ]
+        if isinstance(raw_maths, list)
+        else []
+    )
+    sg = _parse_meta_int_rows(raw.get("sg"), _SG_TUPLE_LEN)
+    atoms = {
+        k: [(r[0], r[1], r[2]) for r in rows]
+        for k, rows in _parse_meta_int_rows(raw.get("atoms"), _ATOM_TUPLE_LEN).items()
+    }
+    return maths, sg, atoms
+
+
+def load_geomap_meta(
+    meta_path: Path,
+) -> tuple[list[MathEntry], dict[int, list[list[int]]]]:
+    """读取五元组 ``geomap.meta.json``；缺失或损坏时返回空表。"""
+    maths, sg, _atoms = load_geomap_meta_full(meta_path)
     return maths, sg
 
 
@@ -687,23 +859,224 @@ def _attach_offsets(
             row["zo"] = list(fallback["zo"])
 
 
-def _merge_sents(
+def _can_merge_same_line(a: list[int], b: list[int]) -> bool:
+    if a[0] != b[0]:
+        return False
+    ha, hb = a[4] - a[2], b[4] - b[2]
+    ov_y = min(a[4], b[4]) - max(a[2], b[2])
+    gap_x = max(a[1], b[1]) - min(a[3], b[3])
+    return ov_y * 2 > max(ha, hb) and gap_x <= _SAME_LINE_GAP
+
+
+def merge_sent_rects(rects: Sequence[Sequence[int]]) -> list[list[int]]:
+    """不动点合并同页同高同行极邻句框（严禁跨栏桥接），跨行保持多框精确并集。"""
+    cur: list[list[int]] = [
+        [int(r[0]), int(r[1]), int(r[2]), int(r[3]), int(r[4])]
+        for r in rects
+        if len(r) == _MATH_ENTRY_LEN and r[3] > r[1] and r[4] > r[2]
+    ]
+    if len(cur) <= 1:
+        return cur
+    changed = True
+    while changed:
+        changed = False
+        cur.sort(key=lambda r: (r[0], r[2], r[1]))
+        nxt: list[list[int]] = []
+        for rect in cur:
+            hit = next((p for p in nxt if _can_merge_same_line(p, rect)), None)
+            if hit is not None:
+                hit[1] = min(hit[1], rect[1])
+                hit[2] = min(hit[2], rect[2])
+                hit[3] = max(hit[3], rect[3])
+                hit[4] = max(hit[4], rect[4])
+                changed = True
+            else:
+                nxt.append(rect)
+        cur = nxt
+    cur.sort(key=lambda r: (r[0], r[2], r[1]))
+    return cur
+
+
+def pos_covers_chunks(
     en_sents: Mapping[int, list[list[int]]],
     zh_sents: Mapping[int, list[list[int]]],
-    base_sentmap: Mapping[str, Any] | None,
-    sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None,
-) -> list[dict[str, Any]]:
-    base_by_seq = _index_base_beads(base_sentmap)
-    sg_map = sent_groups_by_seq or {}
-    pos_sids = sorted(en_sents.keys() | zh_sents.keys())
-    pos_seqs: set[int] = set()
-    pos_rows: list[dict[str, Any]] = []
+    chunks: Sequence[Mapping[str, Any]],
+) -> bool:
+    """双侧 ``.pos`` 句框共享分块是否覆盖 ≥50% 已译散文块。"""
+    if not en_sents or not zh_sents:
+        return False
+    shared = {sid // TLXS_SEQ_STRIDE for sid in en_sents} & {
+        sid // TLXS_SEQ_STRIDE for sid in zh_sents
+    }
+    if not shared:
+        return False
+    prose_seqs = {
+        int(c["seq"])
+        for c in chunks
+        if isinstance(c.get("seq"), int)
+        and c.get("zh")
+        and str(c.get("kind") or "para") in PROSE_KINDS
+    }
+    if not prose_seqs:
+        return False
+    return len(shared & prose_seqs) * 2 >= len(prose_seqs)
 
-    for sid in pos_sids:
+
+def _first_pos_by_seq(
+    sents: Mapping[int, list[list[int]]],
+) -> dict[int, dict[str, Any]]:
+    by_seq: dict[int, tuple[int, list[int]]] = {}
+    for sid, rects in sents.items():
+        if not rects:
+            continue
         seq = sid // TLXS_SEQ_STRIDE
+        prev = by_seq.get(seq)
+        if prev is None or sid < prev[0]:
+            by_seq[seq] = (sid, rects[0])
+    return {
+        seq: {
+            "page": int(r[0]),
+            "fraction": round(int(r[2]) / POS_SCALE, 5),
+            "x": round(int(r[1]) / POS_SCALE, 5),
+        }
+        for seq, (_sid, r) in by_seq.items()
+    }
+
+
+def seqpos_from_pos(
+    en_sents: Mapping[int, list[list[int]]],
+    zh_sents: Mapping[int, list[list[int]]],
+    chunks: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """直接从双侧 ``.pos`` 归一化句框构造 ``seqpos`` 映射（打通 XeTeX 快路径）。"""
+    en_by_seq = _first_pos_by_seq(en_sents)
+    zh_by_seq = _first_pos_by_seq(zh_sents)
+    valid_seqs = {
+        int(c["seq"])
+        for c in chunks
+        if isinstance(c.get("seq"), int) and (c.get("en") or c.get("zh"))
+    }
+    out: dict[str, Any] = {}
+    for seq in sorted((en_by_seq.keys() | zh_by_seq.keys()) & valid_seqs):
+        entry: dict[str, Any] = {}
+        if seq in en_by_seq:
+            entry["o"] = en_by_seq[seq]
+        if seq in zh_by_seq:
+            entry["t"] = zh_by_seq[seq]
+        if entry:
+            out[str(seq)] = entry
+    return out
+
+
+def _en_atoms_by_seq(
+    chunks: Sequence[Mapping[str, Any]] | None,
+    target_seqs: AbstractSet[int],
+) -> dict[int, list[tuple[int, int, int]]]:
+    if not chunks or not target_seqs:
+        return {}
+    out: dict[int, list[tuple[int, int, int]]] = {}
+    for c in chunks:
+        seq = c.get("seq")
+        if not isinstance(seq, int) or seq not in target_seqs:
+            continue
+        en_txt = c.get("en")
+        if not isinstance(en_txt, str) or not en_txt:
+            continue
+        kind = str(c.get("kind") or "para")
+        raw_ph = c.get("ph")
+        ph_map = raw_ph if isinstance(raw_ph, Mapping) else {}
+        atoms = compute_en_atomic_groups(
+            en_txt,
+            kind,
+            seq,
+            lambda s, _ph=ph_map: expand_ph_map(s, _ph),
+        )
+        if atoms:
+            out[seq] = atoms
+    return out
+
+
+def _merge_grouped_sents(  # noqa: PLR0913, PLR0917 -- 分块原子英文句首尾采样点直接构框，与 TeX 原生跨句逐像素等价
+    seq: int,
+    atoms: Sequence[tuple[int, int, int]],
+    sg_seq: Sequence[Sequence[int]],
+    en_sent_pairs: Mapping[int, tuple[_NormPt, _NormPt]],
+    en_layouts: _Layouts | None,
+    zh_sents: Mapping[int, list[list[int]]],
+    base_list: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for gidx, g in enumerate(sg_seq):
+        if len(g) != _SG_TUPLE_LEN:
+            continue
+        ea, eb, za, zb = g
+        fb = base_list[gidx] if 0 <= gidx < len(base_list) else None
+        matched_sids = [
+            en_sid
+            for en_sid, a_lo, a_hi in atoms
+            if min(a_hi, eb) > max(a_lo, ea) and en_sid in en_sent_pairs
+        ]
+        if matched_sids and en_layouts is not None:
+            er = _inline_rects(
+                en_sent_pairs[matched_sids[0]][0],
+                en_sent_pairs[matched_sids[-1]][1],
+                en_layouts,
+            )
+        else:
+            er = list(fb["e"]) if fb and isinstance(fb.get("e"), list) else []
+        zr = zh_sents.get(tlxs_id(seq, gidx + 1)) or (
+            list(fb["z"]) if fb and isinstance(fb.get("z"), list) else []
+        )
+        if not er and not zr:
+            continue
+        row: dict[str, Any] = {"s": seq, "e": er, "z": zr}
+        if eb > ea:
+            row["eo"] = [ea, eb]
+        if zb > za:
+            row["zo"] = [za, zb]
+        rows.append(row)
+    return rows
+
+
+def _sent_sort_key(row: Mapping[str, Any]) -> tuple[int, int, int]:
+    eo = row.get("eo")
+    zo = row.get("zo")
+    return (
+        int(row["s"]),
+        int(eo[0]) if isinstance(eo, list) and eo else 0,
+        int(zo[0]) if isinstance(zo, list) and zo else 0,
+    )
+
+
+def _collect_en_atoms(
+    chunks: Sequence[Mapping[str, Any]] | None,
+    eligible: AbstractSet[int],
+    en_atoms_override: Mapping[int, Sequence[tuple[int, int, int]]] | None,
+) -> dict[int, list[tuple[int, int, int]]]:
+    atoms_by_seq = _en_atoms_by_seq(chunks, eligible)
+    for seq, ov in (en_atoms_override or {}).items():
+        if seq in eligible and ov:
+            atoms_by_seq[seq] = list(ov)
+    return atoms_by_seq
+
+
+def _merge_ungrouped_pos_sents(  # noqa: PLR0913, PLR0917 -- 双侧句框、过滤集合与回退表显式传入
+    en_sents: Mapping[int, list[list[int]]],
+    zh_sents: Mapping[int, list[list[int]]],
+    base_by_seq: Mapping[int, Sequence[Mapping[str, Any]]],
+    sg_map: Mapping[int, Sequence[Sequence[int]]],
+    zh_seqs: AbstractSet[int],
+    grouped_seqs: AbstractSet[int],
+    pos_seqs: set[int],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for sid in sorted(en_sents.keys() | zh_sents.keys()):
+        seq = sid // TLXS_SEQ_STRIDE
+        if seq in grouped_seqs or (seq not in zh_seqs and seq in base_by_seq):
+            continue
         gidx = (sid % TLXS_SEQ_STRIDE) - 1
         pos_seqs.add(seq)
-        base_list = base_by_seq.get(seq, [])
+        base_list = base_by_seq.get(seq, ())
         fb = base_list[gidx] if 0 <= gidx < len(base_list) else None
         er = en_sents.get(sid) or (
             list(fb["e"]) if fb and isinstance(fb.get("e"), list) else []
@@ -715,68 +1088,94 @@ def _merge_sents(
             continue
         row: dict[str, Any] = {"s": seq, "e": er, "z": zr}
         _attach_offsets(row, sg_map.get(seq), gidx, fb)
-        pos_rows.append(row)
+        rows.append(row)
+    return rows
 
-    merged: list[dict[str, Any]] = list(pos_rows)
+
+def _merge_sents(  # noqa: PLR0913 -- 双侧旁车、模式标志与覆盖表显式传入
+    en_sents: Mapping[int, list[list[int]]],
+    zh_sents: Mapping[int, list[list[int]]],
+    base_sentmap: Mapping[str, Any] | None,
+    sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None,
+    *,
+    en_atomic: bool = False,
+    en_sent_pairs: Mapping[int, tuple[_NormPt, _NormPt]] | None = None,
+    en_layouts: _Layouts | None = None,
+    en_atoms_override: Mapping[int, Sequence[tuple[int, int, int]]] | None = None,
+    chunks: Sequence[Mapping[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    base_by_seq = _index_base_beads(base_sentmap)
+    sg_map = sent_groups_by_seq or {}
+    zh_seqs = {sid // TLXS_SEQ_STRIDE for sid in zh_sents}
+    pos_seqs: set[int] = set()
+    grouped_seqs: set[int] = set()
+    merged: list[dict[str, Any]] = []
+
+    if en_atomic:
+        atoms_by_seq = _collect_en_atoms(
+            chunks, sg_map.keys() & zh_seqs, en_atoms_override
+        )
+        for seq, sg_seq in sg_map.items():
+            atoms = atoms_by_seq.get(seq)
+            if seq not in zh_seqs or not atoms or not sg_seq:
+                continue
+            grouped_seqs.add(seq)
+            pos_seqs.add(seq)
+            merged.extend(
+                _merge_grouped_sents(
+                    seq,
+                    atoms,
+                    sg_seq,
+                    en_sent_pairs or {},
+                    en_layouts,
+                    zh_sents,
+                    base_by_seq.get(seq, ()),
+                )
+            )
+
+    merged.extend(
+        _merge_ungrouped_pos_sents(
+            en_sents, zh_sents, base_by_seq, sg_map, zh_seqs, grouped_seqs, pos_seqs
+        )
+    )
     for seq, rows in base_by_seq.items():
         if seq in pos_seqs:
             continue
-        sg_seq = sg_map.get(seq)
         for gidx, b in enumerate(rows):
-            row = {
-                "s": seq,
-                "e": list(b.get("e") or []),
-                "z": list(b.get("z") or []),
-            }
-            _attach_offsets(row, sg_seq, gidx, b)
+            row = {"s": seq, "e": list(b.get("e") or []), "z": list(b.get("z") or [])}
+            _attach_offsets(row, None, gidx, b)
             merged.append(row)
 
-    merged.sort(
-        key=lambda r: (
-            int(r["s"]),
-            int(r["eo"][0]) if isinstance(r.get("eo"), list) and r["eo"] else 0,
-            int(r["zo"][0]) if isinstance(r.get("zo"), list) and r["zo"] else 0,
-        )
-    )
+    merged.sort(key=_sent_sort_key)
     return merged
 
 
-def build_geomap_v2(  # noqa: PLR0913 -- 双侧旁车、PDF 摘要与元数据显式传入
+def assemble_geomap_v2(  # noqa: PLR0913 -- 已配对矩形表与元数据显式传入
+    paired: PairedPos,
     *,
-    en_samples: Sequence[PosSample] = (),
-    zh_samples: Sequence[PosSample] = (),
-    en_page_dims: Mapping[int, tuple[float, float]] | None = None,
-    zh_page_dims: Mapping[int, tuple[float, float]] | None = None,
     en_sha: str = "",
     zh_sha: str = "",
     dual_sha: str = "",
-    math_entries: Sequence[MathEntry] = (),
     base_sentmap: Mapping[str, Any] | None = None,
-    sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None = None,
+    chunks: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """装配 ``sentmap.json`` ``v=2`` 载荷（含 ``pdf_sha``、``dual_sha``、``sents``、``maths``）。"""
-    display_ids = {mid for mid, _seq, _tok, d, _tex in math_entries if d}
-    single_display_ids = {
-        mid for mid, _seq, _tok, d, tex in math_entries if d and _is_single_display(tex)
-    }
-    en_maths, en_sents = pair_pos_rects(
-        en_samples,
-        page_dims=en_page_dims,
-        display_ids=display_ids,
-        single_display_ids=single_display_ids,
+    """从 ``PairedPos`` 装配 ``sentmap.json`` ``v=2`` 载荷。"""
+    sents = _merge_sents(
+        paired.en_sents,
+        paired.zh_sents,
+        base_sentmap,
+        paired.sent_groups_by_seq,
+        en_atomic=paired.en_atomic,
+        en_sent_pairs=paired.en_sent_pairs,
+        en_layouts=paired.en_layouts,
+        en_atoms_override=paired.en_atoms_override,
+        chunks=chunks,
     )
-    zh_maths, zh_sents = pair_pos_rects(
-        zh_samples,
-        page_dims=zh_page_dims,
-        display_ids=display_ids,
-        single_display_ids=single_display_ids,
-    )
-    sents = _merge_sents(en_sents, zh_sents, base_sentmap, sent_groups_by_seq)
 
     maths: list[dict[str, Any]] = []
-    for mid, seq, tok, d, tex in math_entries:
-        er = en_maths.get(mid, [])
-        zr = zh_maths.get(mid, [])
+    for mid, seq, tok, d, tex in paired.math_entries:
+        er = paired.en_maths.get(mid, [])
+        zr = paired.zh_maths.get(mid, [])
         if not er and not zr:
             continue
         maths.append(
@@ -797,6 +1196,64 @@ def build_geomap_v2(  # noqa: PLR0913 -- 双侧旁车、PDF 摘要与元数据�
     }
 
 
+def build_geomap_v2(  # noqa: PLR0913 -- 双侧旁车、PDF 摘要与元数据显式传入
+    *,
+    en_samples: Sequence[PosSample] = (),
+    zh_samples: Sequence[PosSample] = (),
+    en_page_dims: Mapping[int, tuple[float, float]] | None = None,
+    zh_page_dims: Mapping[int, tuple[float, float]] | None = None,
+    en_sha: str = "",
+    zh_sha: str = "",
+    dual_sha: str = "",
+    math_entries: Sequence[MathEntry] = (),
+    base_sentmap: Mapping[str, Any] | None = None,
+    sent_groups_by_seq: Mapping[int, Sequence[Sequence[int]]] | None = None,
+    en_atomic: bool = False,
+    en_atoms_override: Mapping[int, Sequence[tuple[int, int, int]]] | None = None,
+    chunks: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """装配 ``sentmap.json`` ``v=2`` 载荷（含 ``pdf_sha``、``dual_sha``、``sents``、``maths``）。"""
+    display_ids, single_display_ids = _display_id_sets(math_entries)
+    en_maths, en_sents, en_sent_pairs, en_layouts = _pair_pos_data(
+        en_samples,
+        page_dims=en_page_dims,
+        display_ids=display_ids,
+        single_display_ids=single_display_ids,
+    )
+    zh_maths, zh_sents, _zh_pairs, _zh_layouts = _pair_pos_data(
+        zh_samples,
+        page_dims=zh_page_dims,
+        display_ids=display_ids,
+        single_display_ids=single_display_ids,
+    )
+    paired = PairedPos(
+        en_maths=en_maths,
+        en_sents=en_sents,
+        en_sent_pairs=en_sent_pairs,
+        en_layouts=en_layouts,
+        zh_maths=zh_maths,
+        zh_sents=zh_sents,
+        en_atomic=en_atomic,
+        has_samples=bool(en_samples or zh_samples),
+        math_entries=tuple(math_entries),
+        sent_groups_by_seq={
+            int(k): [list(g) for g in v] for k, v in (sent_groups_by_seq or {}).items()
+        },
+        en_atoms_override={
+            int(k): [(int(a), int(b), int(c)) for a, b, c in v]
+            for k, v in (en_atoms_override or {}).items()
+        },
+    )
+    return assemble_geomap_v2(
+        paired,
+        en_sha=en_sha,
+        zh_sha=zh_sha,
+        dual_sha=dual_sha,
+        base_sentmap=base_sentmap,
+        chunks=chunks,
+    )
+
+
 def geomap_meta_name() -> str:
     """返回 ``geomap.meta.json`` 旁车文件名。"""
     return _GEOMAP_META_NAME
@@ -804,15 +1261,24 @@ def geomap_meta_name() -> str:
 
 __all__ = [
     "GEOMAP_VERSION",
+    "POS_EN_ATOMIC_HEADER",
     "POS_SCALE",
     "SP_PER_BP",
     "MathEntry",
+    "PairedPos",
     "PosSample",
+    "assemble_geomap_v2",
     "build_geomap_v2",
     "geomap_meta_name",
     "load_geomap_meta",
+    "load_geomap_meta_full",
+    "load_paired_pos",
     "load_pdf_page_dims",
+    "merge_sent_rects",
     "pair_pos_rects",
     "parse_pos_sidecar",
+    "parse_pos_sidecar_with_mode",
+    "pos_covers_chunks",
     "save_geomap_meta",
+    "seqpos_from_pos",
 ]

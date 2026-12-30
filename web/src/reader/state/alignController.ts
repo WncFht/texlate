@@ -1,5 +1,5 @@
-// state/alignController —— 句级对位控制器（依赖 readerStore、navController、commandBus）。
-// DOM/HTML 窗格委托 SentAlignSession；PDF 窗格经 PdfSentProvider + PdfSentOverlay 执行悬停、跨跳与坐标兜底。
+// state/alignController —— 句级对位控制器（Strict DAG：readerStore → overlayHost → navController → alignController）。
+// DOM/HTML 窗格委托 SentAlignSession；PDF 窗格直连单一只读 SentMapIndex（已退役 tlxs.* 双轨）。
 
 import { createEffect, onCleanup, untrack } from "solid-js";
 import { settingsStore } from "../../stores/settings";
@@ -30,16 +30,10 @@ import type {
     SentMapIndex,
     SentRect,
 } from "../pdf/pdfSentOverlay";
-import {
-    createPdfSentProvider,
-    type PdfSentClickLookup,
-    type PdfSentHit,
-    type PdfSentPeerTarget,
-} from "../pdf/pdfSentProvider";
-import type { PaneHandle } from "../pdf/pdfAnchors";
+import type { PdfPaneHandle } from "../panes/handles";
 import type { ReaderStore } from "./readerStore";
 import type { NavController } from "./navController";
-import type { CommandBus } from "./commandBus";
+import type { OverlayHost } from "./overlayHost";
 import type { DocId, Pos } from "../logic/alignment";
 
 const DRAG_GUARD_PX = 5;
@@ -56,7 +50,7 @@ const waitDoubleRaf = (): Promise<void> =>
 
 export interface PdfAlignHost {
     sentmapIndex(): SentMapIndex | null;
-    handleOf(side: SaSide): PaneHandle | null;
+    handleOf(side: SaSide): PdfPaneHandle | null;
     ensureDstVisible(dst: SaSide): Promise<void> | void;
     onNavBegin(): void;
     onJumpSettled(): void;
@@ -81,15 +75,11 @@ export interface PdfAlignBinding {
     dispose(): void;
 }
 
-/** PDF↔PDF 对位接线器：经 PdfSentProvider 统一调度原生句框、sentmap 与坐标兜底。 */
+/** PDF↔PDF 对位接线器：单轨消费 SentMapIndex，未命中回落 mapPos。 */
 export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
-    const provider = createPdfSentProvider({
-        destIndexOf: (s) => host.handleOf(s)?.destIndex,
-        sentmapIndex: () => host.sentmapIndex(),
-    });
     const detachMap = new Map<SaSide, () => void>();
     let hoverSide: SaSide | null = null;
-    let hoverKey: string | null = null;
+    let hoverKey: number | null = null;
     let jumpGen = 0;
 
     const overlayOf = (side: SaSide): PdfSentOverlay | undefined =>
@@ -131,18 +121,13 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
 
     const jumpPane = (
         dst: SaSide,
-        dstHandle: PaneHandle,
+        dstHandle: PdfPaneHandle,
         dstPos: Pos,
         viewportFrac: number,
     ): { scrollEl?: HTMLElement; targetTop: number | null } => {
         host.onNavBegin();
         const pre = capturePos(dstHandle);
-        let scrollEl: HTMLElement | undefined;
-        try {
-            scrollEl = dstHandle.el;
-        } catch {
-            scrollEl = undefined;
-        }
+        const scrollEl = dstHandle.el ?? undefined;
         const wanted = scrollTopFor(dstHandle, {
             ...dstPos,
             viewport: clamp(viewportFrac, 0.12, 0.78),
@@ -190,13 +175,19 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
         const dst = otherSide(side);
         let downPt: { x: number; y: number } | null = null;
         let lastMoveAt = 0;
-        let pend: { x: number; y: number; t: EventTarget | null } | null = null;
+        let pend: {
+            x: number;
+            y: number;
+            t: EventTarget | null;
+            ts: number;
+        } | null = null;
         let pendT = 0;
 
         const resolveHover = (
             x: number,
             y: number,
             target: EventTarget | null,
+            timeStamp: number,
         ) => {
             lastMoveAt = Date.now();
             if (target instanceof Element && target.closest(INTERACTIVE_SEL)) {
@@ -204,11 +195,13 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
                 return;
             }
             const srcOv = overlayOf(side);
-            const pt = srcOv?.pointFromClient(x, y, target);
             const sm = host.sentmapIndex();
+            const pt = srcOv?.pointFromClient(x, y, target, timeStamp);
+            if (!srcOv || !sm || !pt) {
+                if (hoverKey !== null) clearHover();
+                return;
+            }
             if (
-                sm &&
-                pt &&
                 sm.hitMathAt(side, pt.page, pt.nx, pt.ny, {
                     displayOnly: true,
                 }) != null
@@ -216,21 +209,21 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
                 clearHover();
                 return;
             }
-            const match = srcOv && pt ? provider.hitHover(side, pt) : null;
-            if (!srcOv || !match) {
+            const hit = sm.hitAt(side, pt.page, pt.nx, pt.ny);
+            if (!hit) {
                 if (hoverKey !== null) clearHover();
                 return;
             }
-            if (hoverSide === side && hoverKey === match.key) return;
+            if (hoverSide === side && hoverKey === hit.beadId) return;
             if (hoverSide && hoverSide !== side) clearHover();
             hoverSide = side;
-            hoverKey = match.key;
-            srcOv.setSlot("hot", match.srcRects);
-            overlayOf(dst)?.setSlot("peer", match.peerRects);
+            hoverKey = hit.beadId;
+            srcOv.setSlot("hot", sm.rectsOf(side, hit.beadId));
+            overlayOf(dst)?.setSlot("peer", sm.rectsOf(dst, hit.beadId));
         };
 
         const runMapPosFallback = (
-            srcHandle: PaneHandle,
+            srcHandle: PdfPaneHandle,
             pt: PagePoint | null,
             from: { x: number; y: number },
             sr: DOMRect,
@@ -241,7 +234,7 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
             },
         ) => {
             const srcPos =
-                srcHandle.posAtPoint?.(from.x, from.y) ??
+                srcHandle.posAtPoint(from.x, from.y) ??
                 (pt
                     ? {
                           page: pt.page,
@@ -268,7 +261,7 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
                 if (opts?.srcActiveRects) {
                     overlayOf(side)?.setSlot("active", opts.srcActiveRects);
                 }
-                dstHandle.flashAtPos?.(dstPos);
+                dstHandle.flashAtPos(dstPos);
             };
             const wait = waitDstVisible(dst);
             if (wait) {
@@ -280,174 +273,21 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
             execute();
         };
 
-        const applyPeerJump = (
-            gen: number,
-            dstHandle: PaneHandle,
-            peer: PdfSentPeerTarget,
-            viewportFrac: number,
-            from: { x: number; y: number },
-        ) => {
-            host.clearDomActive?.();
-            if (peer.loadDstRects) {
-                // Keep source active while destination rects load so Esc stays armed and avoids flicker.
-                overlayOf(dst)?.clearActive();
-                overlayOf(side)?.setSlot("active", peer.srcRects);
-            } else {
-                clearActiveSlots();
-            }
-            const jumpMeta = jumpPane(
-                dst,
-                dstHandle,
-                peer.dstPos,
-                viewportFrac,
-            );
-
-            const paint = (
-                liveDstHandle: PaneHandle,
-                dstRects: readonly SentRect[],
-                requireNonEmpty: boolean,
-            ) => {
-                // 异步分栏或补扫后重新读取源侧 overlay，避免写回重挂前的旧实例
-                const liveSrcOv = overlayOf(side);
-                const dstOv = liveDstHandle.sentOverlay;
-                liveSrcOv?.setSlot("active", peer.srcRects);
-                dstOv?.setSlot("active", dstRects);
-                dstOv?.setSlot("flash", dstRects);
-                if (dstOv && (!requireNonEmpty || dstRects.length > 0)) {
-                    const smooth = jumpMeta.targetTop !== null;
-                    const shiftY =
-                        smooth &&
-                        jumpMeta.scrollEl &&
-                        liveDstHandle === dstHandle
-                            ? jumpMeta.scrollEl.scrollTop - jumpMeta.targetTop!
-                            : 0;
-                    host.landRects?.(from, dstOv.clientRectsOf(dstRects), {
-                        scrollEl: jumpMeta.scrollEl,
-                        smooth,
-                        shiftY,
-                    });
-                }
-            };
-
-            if (!peer.loadDstRects) {
-                paint(dstHandle, peer.dstRects, false);
-                return;
-            }
-            void peer.loadDstRects().then((dstRects) => {
-                if (gen !== jumpGen) return;
-                const liveDst = host.handleOf(dst);
-                if (liveDst) paint(liveDst, dstRects, true);
-            });
-        };
-
-        const runHit = (
-            gen: number,
-            hit: PdfSentHit,
-            pt: PagePoint | null,
-            from: { x: number; y: number },
-            sr: DOMRect,
-        ) => {
-            const viewportFrac = viewportFracOf(
-                overlayOf(side),
-                hit.srcRects,
-                sr,
-                from.y,
-            );
-            let syncPeer: PdfSentPeerTarget | null | undefined;
-            if (hit.asyncPeer) {
-                host.clearDomActive?.();
-                clearActiveSlots();
-                overlayOf(side)?.setSlot("active", hit.srcRects);
-            } else {
-                const resolved = provider.resolvePeer(side, hit, pt);
-                syncPeer = isPromise(resolved) ? null : resolved;
-                if (!syncPeer) {
-                    clearActive();
-                    host.clearDomActive?.();
-                    return;
-                }
-            }
-            host.press?.(from.x, from.y);
-
-            const finishWithPeer = (peer: PdfSentPeerTarget | null) => {
-                if (gen !== jumpGen) return;
-                const liveDst = host.handleOf(dst);
-                if (!liveDst) {
-                    clearActiveSlots();
-                    return;
-                }
-                if (!peer) {
-                    const liveSrc = host.handleOf(side);
-                    if (!liveSrc) {
-                        clearActiveSlots();
-                        return;
-                    }
-                    runMapPosFallback(liveSrc, pt, from, sr, {
-                        gen,
-                        pressed: true,
-                        srcActiveRects: hit.srcRects,
-                    });
-                    return;
-                }
-                applyPeerJump(gen, liveDst, peer, viewportFrac, from);
-            };
-
-            const afterVisible = () => {
-                if (gen !== jumpGen) return;
-                if (!host.handleOf(dst)) {
-                    clearActiveSlots();
-                    return;
-                }
-                if (syncPeer !== undefined) {
-                    finishWithPeer(syncPeer);
-                    return;
-                }
-                const resolved = provider.resolvePeer(side, hit, pt);
-                if (isPromise(resolved)) void resolved.then(finishWithPeer);
-                else finishWithPeer(resolved);
-            };
-
-            const wait = waitDstVisible(dst);
-            if (wait) {
-                void wait.then(afterVisible);
-                return;
-            }
-            afterVisible();
-        };
-
-        const handleLookup = (
-            gen: number,
-            lookup: PdfSentClickLookup,
-            srcHandle: PaneHandle,
-            pt: PagePoint | null,
-            from: { x: number; y: number },
-            sr: DOMRect,
-        ) => {
-            if (lookup.kind === "hit") {
-                runHit(gen, lookup.hit, pt, from, sr);
-            } else if (lookup.kind === "fallback") {
-                runMapPosFallback(srcHandle, pt, from, sr, { gen });
-            } else {
-                clearActive();
-                host.clearDomActive?.();
-            }
-        };
-
         const onPointerMove = (e: PointerEvent) => {
             if (e.buttons !== 0) return;
             const wait = HOVER_THROTTLE_MS - (Date.now() - lastMoveAt);
             if (wait <= 0) {
                 pend = null;
-                resolveHover(e.clientX, e.clientY, e.target);
+                resolveHover(e.clientX, e.clientY, e.target, e.timeStamp);
                 return;
             }
-            pend = { x: e.clientX, y: e.clientY, t: e.target };
+            pend = { x: e.clientX, y: e.clientY, t: e.target, ts: e.timeStamp };
             if (!pendT) {
                 pendT = window.setTimeout(() => {
                     pendT = 0;
                     const p = pend;
                     pend = null;
-                    if (p) resolveHover(p.x, p.y, p.t);
+                    if (p) resolveHover(p.x, p.y, p.t, p.ts);
                 }, wait);
             }
         };
@@ -490,18 +330,80 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
                     from.x,
                     from.y,
                     target,
+                    e.timeStamp,
                 ) ?? null;
+            const sm = host.sentmapIndex();
             const gen = ++jumpGen;
-            const lookup = provider.lookupClick(side, pt);
-            if (isPromise(lookup)) {
-                void lookup.then((res) => {
-                    if (gen !== jumpGen) return;
-                    const liveSrc = host.handleOf(side);
-                    if (liveSrc) handleLookup(gen, res, liveSrc, pt, from, sr);
-                });
+
+            if (!sm) {
+                runMapPosFallback(srcHandle, pt, from, sr, { gen });
                 return;
             }
-            handleLookup(gen, lookup, srcHandle, pt, from, sr);
+            const hit = pt ? sm.hitAt(side, pt.page, pt.nx, pt.ny) : null;
+            if (!hit) {
+                clearActive();
+                host.clearDomActive?.();
+                return;
+            }
+            const srcRects = sm.rectsOf(side, hit.beadId);
+            const dstRects = sm.rectsOf(dst, hit.beadId);
+            const dstPos = sm.anchorPosOf(dst, hit.beadId);
+            const viewportFrac = viewportFracOf(
+                overlayOf(side),
+                srcRects,
+                sr,
+                from.y,
+            );
+            host.press?.(from.x, from.y);
+
+            const execute = () => {
+                if (gen !== jumpGen) return;
+                const liveDst = host.handleOf(dst);
+                if (!liveDst) {
+                    clearActiveSlots();
+                    return;
+                }
+                if (!dstPos) {
+                    const liveSrc = host.handleOf(side);
+                    if (!liveSrc) {
+                        clearActiveSlots();
+                        return;
+                    }
+                    runMapPosFallback(liveSrc, pt, from, sr, {
+                        gen,
+                        pressed: true,
+                        srcActiveRects: srcRects,
+                    });
+                    return;
+                }
+                host.clearDomActive?.();
+                clearActiveSlots();
+                const jumpMeta = jumpPane(dst, liveDst, dstPos, viewportFrac);
+                const liveSrcOv = overlayOf(side);
+                const dstOv = liveDst.sentOverlay;
+                liveSrcOv?.setSlot("active", srcRects);
+                dstOv?.setSlot("active", dstRects);
+                dstOv?.setSlot("flash", dstRects);
+                if (dstOv) {
+                    const smooth = jumpMeta.targetTop !== null;
+                    const shiftY =
+                        smooth && jumpMeta.scrollEl
+                            ? jumpMeta.scrollEl.scrollTop - jumpMeta.targetTop!
+                            : 0;
+                    host.landRects?.(from, dstOv.clientRectsOf(dstRects), {
+                        scrollEl: jumpMeta.scrollEl,
+                        smooth,
+                        shiftY,
+                    });
+                }
+            };
+
+            const wait = waitDstVisible(dst);
+            if (wait) {
+                void wait.then(execute);
+                return;
+            }
+            execute();
         };
 
         el.addEventListener("pointermove", onPointerMove);
@@ -548,16 +450,16 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
 interface AlignPaneDesc {
     kind: string;
     side: SaSide;
-    bodyEl?: HTMLElement;
-    scroller?: HTMLElement;
+    bodyEl?: HTMLElement | null;
+    scroller?: HTMLElement | null;
     capture?(scrollTop?: number): Pos;
-    clickEl?: HTMLElement;
+    clickEl?: HTMLElement | null;
 }
 
 export function createAlignController(
     store: ReaderStore,
     nav: NavController,
-    cmd: CommandBus,
+    overlay: OverlayHost,
 ) {
     const ensureDstVisible = (dst: SaSide) => {
         if (store.paneVisible(docIdOf(dst))) return;
@@ -570,12 +472,9 @@ export function createAlignController(
         nav.recordJump(docIdOf(dst), pre, post, "sentence");
     };
 
-    const pdfHandleOf = (side: SaSide): PaneHandle | null => {
+    const pdfHandleOf = (side: SaSide): PdfPaneHandle | null => {
         const h = store.handles()[docIdOf(side)];
-        if (!h || ("bodyEl" in h && typeof h.bodyEl === "function")) {
-            return null;
-        }
-        return h as PaneHandle;
+        return h?.kind === "pdf" ? h : null;
     };
 
     const domDeps: SentAlignDeps = {
@@ -603,7 +502,7 @@ export function createAlignController(
         landRects: (from, rects, opts) => saLandRects(from, rects, opts),
     });
 
-    const unbindEsc = cmd.escStack.bind("sent", {
+    const unbindEsc = overlay.escStack.bind("sent", {
         isOpen: () => session.hasActive() || pdfAlign.hasActive(),
         close: () => {
             session.clearActive();
@@ -619,22 +518,16 @@ export function createAlignController(
             const h = store.handles()[side];
             if (!h) continue;
             const saSide: SaSide = side === "translated" ? "zh" : "en";
-            if ("bodyEl" in h && typeof h.bodyEl === "function") {
+            if (h.kind !== "pdf") {
                 out.push({
                     kind: store.view(),
                     side: saSide,
-                    bodyEl: h.bodyEl(),
+                    bodyEl: h.bodyEl,
                     scroller: h.el,
                     capture: (scrollTop?: number) => capturePos(h, scrollTop),
                 });
             } else {
-                let clickEl: HTMLElement | undefined;
-                try {
-                    clickEl = h.el;
-                } catch {
-                    clickEl = undefined;
-                }
-                out.push({ kind: "pdf", side: saSide, clickEl });
+                out.push({ kind: "pdf", side: saSide, clickEl: h.el });
             }
         }
         return out;
@@ -661,7 +554,7 @@ export function createAlignController(
                 if (mountedDom.get(side) === body) continue;
                 mountedDom.set(side, body);
                 void session.mountSide(side, body, {
-                    scroller: p.scroller,
+                    scroller: p.scroller ?? undefined,
                     kind: p.kind,
                     capture: p.capture,
                 });
@@ -683,7 +576,6 @@ export function createAlignController(
     createEffect(() => {
         const next = store.sentmapIndex();
         if (prevSentmapIndex !== undefined && next !== prevSentmapIndex) {
-            // 仅追踪 sentmapIndex 变化；preserveReading 重载更新索引时清空陈旧叠加框与悬停状态
             untrack(() => pdfAlign.clearAll());
         }
         prevSentmapIndex = next;

@@ -34,8 +34,8 @@ import {
     type SlimReport,
     type TaskChunksPage,
     type TaskListResponse,
-    type TaskRow,
     type TaskSnapshot,
+    type TaskSummary,
     type TranslateOptions,
     type TranslateResponse,
     type UploadProgress,
@@ -236,11 +236,11 @@ export const api = {
      * 任务列表全量拉取——服务端 ``limit`` 默认 100（上限 1000），裸调
      * 会静默截断长列表；按 ``{tasks,total}`` 信封 offset 翻页收全。
      */
-    tasks: async (status?: string): Promise<TaskRow[]> => {
+    tasks: async (status?: string): Promise<TaskSummary[]> => {
         const PAGE = 1000;
         // 防御页数上限：无 total 且对端无视 offset（恒回满页）时防无限翻页
         const MAX_PAGES = 100;
-        const out: TaskRow[] = [];
+        const out: TaskSummary[] = [];
         for (let i = 0; i < MAX_PAGES; i++) {
             const q = new URLSearchParams({
                 limit: String(PAGE),

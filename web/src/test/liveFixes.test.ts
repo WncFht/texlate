@@ -111,7 +111,7 @@ describe("M6：SSE 服务端终结 → 探活定去留，不复活", () => {
 
         handlersOf(mocks, 0).transport?.("closed", "remote");
         await vi.advanceTimersByTimeAsync(0);
-        expect(taskStore.task("g1")).toBeUndefined();
+        expect(taskStore.summary("g1")).toBeUndefined();
         expect(taskStore.live("g1")).toBeUndefined();
         expect(openedFor(mocks)).toEqual(["g1"]);
 
@@ -142,7 +142,7 @@ describe("M6：SSE 服务端终结 → 探活定去留，不复活", () => {
         mocks.snapshot.mockResolvedValue(snap("f1", "done"));
         handlersOf(mocks, 0).transport?.("closed", "remote");
         await vi.advanceTimersByTimeAsync(0);
-        expect(taskStore.task("f1")!.status).toBe("done");
+        expect(taskStore.detail("f1")!.status).toBe("done");
         mocks.snapshot.mockClear();
         await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 2);
         expect(mocks.snapshot).not.toHaveBeenCalled();
@@ -192,7 +192,7 @@ describe("resync 帧：重放缺口 → 清派生态 + 拉快照对齐", () => {
         mocks.snapshot.mockRejectedValue(new ApiError(404, "gone"));
         handlersOf(mocks, 0).resync?.();
         await vi.advanceTimersByTimeAsync(0);
-        expect(taskStore.task("r9")).toBeUndefined();
+        expect(taskStore.summary("r9")).toBeUndefined();
     });
 });
 
@@ -244,7 +244,7 @@ describe("同一任务重试和重连", () => {
         async (result) => {
             const id = "retry-" + result;
             used.push(id);
-            taskStore.upsert(snap(id, "translating"));
+            taskStore.upsertDetail(snap(id, "translating"));
             const old = taskStore.watch(id);
             if (result === "404")
                 mocks.snapshot.mockRejectedValueOnce(new ApiError(404, "gone"));
@@ -255,7 +255,7 @@ describe("同一任务重试和重连", () => {
             await vi.advanceTimersByTimeAsync(0);
             expect(old.closed).toBe(true);
             expect(channelOf(mocks, 1).closed).toBe(false);
-            expect(taskStore.task(id)?.status).toBe("translating");
+            expect(taskStore.detail(id)?.status).toBe("translating");
             expect(taskStore.live(id)?.done).toBeUndefined();
         },
     );
@@ -263,7 +263,9 @@ describe("同一任务重试和重连", () => {
     it("重试前的列表不得覆盖新轮，其他行仍合并且翻页重复只接收一次", async () => {
         const id = "retry-list";
         used.push(id);
-        taskStore.upsert(snap(id, "queued"));
+        mocks.tasks.mockResolvedValueOnce([snap(id, "queued")]);
+        await taskStore.refresh();
+        taskStore.upsertDetail(snap(id, "queued"));
         mocks.tasks.mockResolvedValueOnce([
             snap(id, "done"),
             snap("other", "done"),
@@ -272,10 +274,11 @@ describe("同一任务重试和重连", () => {
         const pending = taskStore.refresh();
         taskStore.resetLive(id);
         await pending;
-        expect(taskStore.task(id)?.status).toBe("queued");
+        expect(taskStore.summary(id)?.status).toBe("queued");
+        expect(taskStore.detail(id)?.status).toBe("queued");
         expect(taskStore.live(id)?.done).toBeUndefined();
-        expect(taskStore.task("other")?.status).toBe("done");
-        expect(taskStore.state.tasks).toHaveLength(2);
+        expect(taskStore.summary("other")?.status).toBe("done");
+        expect(taskStore.tasks()).toHaveLength(2);
     });
 
     it("补快照期间 SSE 已前进，较旧的终态快照不得倒退状态", async () => {
@@ -290,7 +293,7 @@ describe("同一任务重试和重连", () => {
         h.resync?.();
         h.snapshot?.({ ...snap(id, "compiling"), last_seq: 8 });
         await vi.advanceTimersByTimeAsync(0);
-        expect(taskStore.task(id)?.status).toBe("compiling");
+        expect(taskStore.detail(id)?.status).toBe("compiling");
         expect(taskStore.live(id)?.done).toBeUndefined();
     });
 });

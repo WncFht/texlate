@@ -6,7 +6,7 @@ import type { BibEntry, RefMeta } from "../cite/citations";
 import { copyText } from "../cite/copyLatex";
 import { RefTaskChip } from "../../components/RefTaskChip";
 import { PopoverCard, type RectLike } from "./PopoverCard";
-import type { TaskSnapshot } from "../../api/client";
+import type { TaskRow } from "../../api/client";
 import { toast } from "../../stores/toastStore";
 import { fmt, t } from "../../i18n";
 
@@ -46,7 +46,7 @@ interface BodyProps {
     onToggleKeep?(): void;
     onTranslate?(): void | Promise<unknown>;
     onTranslateAuth?(taskId: string): void;
-    refTask?(arxivId: string): TaskSnapshot | undefined;
+    refTask?(arxivId: string): TaskRow | undefined;
     children?: JSX.Element;
 }
 

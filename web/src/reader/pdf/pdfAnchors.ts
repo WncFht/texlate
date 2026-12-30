@@ -4,21 +4,22 @@
 
 import { createEffect, onCleanup } from "solid-js";
 import { colOf, COL_X_SPLIT, type DocId, type Pos } from "../logic/alignment";
-import { capturePos, type NavJumpSource, type PaneLike } from "../logic/sync";
+import { capturePos, type NavJumpSource } from "../logic/sync";
 import { classifyDestName } from "../logic/paneUtils";
 import {
     destPointOf,
-    type BibEntry,
     type CiteIndex,
     type PdfDocLike,
-    type RefMeta,
+    type PdfPageLike,
 } from "../cite/citations";
 import { pdfCiteDests } from "../cite/usages";
 import type { PdfDestIndex } from "./pdfDestIndex";
 import type { PdfSession } from "./pdfSession";
-import type { PdfSentOverlay } from "./pdfSentOverlay";
+import type { PdfPaneHandle } from "../panes/handles";
 import { toNormPoint } from "./pdfTextContext";
-import type { KeptRef, TaskSnapshot } from "../../api/client";
+import type { OverlayHost } from "../state/overlayHost";
+
+export type { PdfPaneHandle as PaneHandle };
 
 // ================================================================ 契约类型
 
@@ -29,70 +30,21 @@ export interface LinkServiceLike {
     _ignoreDestinationZoom?: boolean;
 }
 
-export interface PaneHandle extends PaneLike {
-    readonly session: PdfSession | null;
-    readonly sentOverlay?: PdfSentOverlay;
-    readonly destIndex?: PdfDestIndex;
-    numPages(): number;
-    pageNumber(): number;
-    gotoPage(n: number): void;
-    setScaleValue(v: string): void;
-    setScale(v: number): void;
-    capture(): Pos;
-    jump(pos: Pos, viewportFrac?: number): void;
-    scrollTopFor(pos: Pos): number | null;
-    syncLayout?(targetPos?: Pos, scaleOverride?: string): boolean;
-    goToDest?(dest: unknown, source?: NavJumpSource): void;
-    mirrorDest?(dest: unknown): Promise<{ pre: Pos; post: Pos } | null>;
-    resolveDestPos?(dest: unknown): Promise<Pos | null>;
-    dests?(): ReadonlySet<string>;
-    escOpen?(layer: string): boolean;
-    escClose?(layer: string): void;
-    seqPage?(seq: number): number | null;
-    posAtPoint?(x: number, y: number): Pos | null;
-    flashAtPos?(pos: Pos): HTMLElement[];
-    flashDest?(dest: unknown): void;
-    destHotAt?(
-        x: number,
-        y: number,
-    ): { dest: string; els: HTMLElement[] } | null;
-    destAtPoint?(
-        x: number,
-        y: number,
-        tol?: number,
-        opts?: { kinds?: ReadonlySet<string>; maxDx?: number },
-    ): string | null;
-    openUsagesFor?(
-        target: Element | string | null,
-        anchor: Element | null,
-        at?: Pick<DOMRect, "left" | "right" | "top" | "bottom">,
-    ): boolean;
-    inspectAt?(x: number, y: number): boolean;
-    inspectDestAt?(x: number, y: number): { dest: unknown } | null;
-    /** 按需预热全文档 dest 点（⌘-Inspect 武装时由 commandBus 调用） */
-    armInspect?(): void;
-}
-
 export interface PdfPaneProps {
     url: string;
     side: DocId;
     active?: boolean;
     visible?: boolean;
     dividerDragging?: boolean;
-    hasSentmap?: boolean;
     takeTargetPos?: () => Pos | undefined;
     /** 当前缩放值（例如 "page-width"、"page-fit"、"150%"），由 syncLayout 统一落地 */
     scaleValue?: string;
     onZoom?(zoom: string): void;
     currentArxivId?: string | null;
     citeIndex?: CiteIndex;
-    citeMeta?(key: string): RefMeta | undefined;
-    citeKept?(key: string): boolean;
-    onToggleKeep?(key: string, payload: KeptRef): void;
-    onTranslateRef?(entry: BibEntry): void | Promise<unknown>;
-    refStatusOf?(arxivId: string): TaskSnapshot | undefined;
-    onReady?(h: PaneHandle): void;
-    onDispose?(h: PaneHandle): void;
+    overlay?: OverlayHost;
+    onReady?(h: PdfPaneHandle): void;
+    onDispose?(h: PdfPaneHandle): void;
     onPageChange?(page: number, numPages: number): void;
     onActivate?(): void;
     onScroll?(): void;
@@ -281,7 +233,7 @@ export async function resolveExplicitDestPos(
                 : (await doc.getPageIndex(pt.ref)) + 1;
         if (!Number.isFinite(pnum) || pnum < 1) return null;
         const pg = await doc.getPage(pnum);
-        const view = (pg as unknown as { view?: number[] }).view;
+        const view = (pg as PdfPageLike & { view?: number[] }).view;
         const vp = pg.getViewport({ scale: 1 });
         if (pt.x == null && pt.y == null) {
             return { page: pnum, fraction: nullYFrac, x: undefined };
@@ -549,7 +501,7 @@ export const createPdfInspect = (deps: {
 export const createPdfNav = (deps: {
     session(): PdfSession | null;
     pdfDoc(): PdfDocLike | null;
-    getHandle(): PaneHandle;
+    getHandle(): PdfPaneHandle;
     destNames: ReadonlySet<string>;
     closeAll(): void;
     onNavBegin(): void;
@@ -652,7 +604,7 @@ export const createPdfNav = (deps: {
     createEffect(() => {
         const s = deps.session();
         if (!s || !s.loaded()) return;
-        const ls = s.linkService as unknown as LinkServiceLike;
+        const ls = s.linkService as LinkServiceLike;
         if (wrappedLs === ls) return;
         wrappedLs = ls;
         ls._ignoreDestinationZoom = true;
