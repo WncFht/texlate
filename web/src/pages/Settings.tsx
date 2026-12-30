@@ -14,6 +14,7 @@ import {
 } from "../options";
 import {
     colonJoin,
+    fmt,
     langChoice,
     listJoin,
     setLang,
@@ -181,10 +182,11 @@ export default function Settings() {
                 {/* 后端回执 ignored：白名单外字段被静默丢弃——明示防「存了没生效」 */}
                 <Show when={settingsStore.settings()?.ignored?.length}>
                     <p class="form-warn" role="status">
-                        {t.settings.ignoredWarn.replace(
-                            "{names}",
-                            listJoin(settingsStore.settings()?.ignored ?? []),
-                        )}
+                        {fmt(t.settings.ignoredWarn, {
+                            names: listJoin(
+                                settingsStore.settings()?.ignored ?? [],
+                            ),
+                        })}
                     </p>
                 </Show>
                 <fieldset

@@ -155,7 +155,7 @@ export function createCommandBus(
 
     // ---------- 命令注册表 ----------
     const reg = new Registry<CmdCtx>();
-    registerCommands(reg, {});
+    registerCommands(reg);
 
     // ---------- 引用条目解析与跳链 ----------
     const citeLookup = (bibkey: string | null): BibEntry | undefined =>
@@ -330,8 +330,7 @@ export function createCommandBus(
             menuCard() != null ||
             latexCard() != null ||
             arxivCard() != null ||
-            forEachEsc("escOpen", "cite") ||
-            forEachEsc("escOpen", "info"),
+            forEachEsc("escOpen", "cite"),
     });
 
     // ---------- 命中快照 + 依赖面 ----------
@@ -434,7 +433,7 @@ export function createCommandBus(
                 ? (raw) =>
                       cleanPdfCopyText(pdf.session!.normalizeSelectionText(raw))
                 : cleanPdfCopyText,
-            caps: { discover: true, linkScheme: true },
+            caps: { discover: true },
         });
         if (hit.view === "pdf" && pdfPoint) {
             const gm = resolveGeomapMath(
@@ -583,22 +582,6 @@ export function createCommandBus(
         return any;
     };
 
-    const pdfjsAgg = () => {
-        let armed = false;
-        let selected = false;
-        for (const s of ["original", "translated"] as const) {
-            if (!store.paneVisible(s)) continue;
-            const st = (
-                store.handles()[s] as PaneHandle | undefined
-            )?.pdfjsState?.();
-            if (st) {
-                armed = armed || st.armed;
-                selected = selected || st.selected;
-            }
-        }
-        return { armed, selected };
-    };
-
     const escStack = new EscStack();
     escStack.bind("lightbox", {
         isOpen: () =>
@@ -607,10 +590,6 @@ export function createCommandBus(
         close: () => {
             forEachEsc("escClose", "lightbox");
         },
-    });
-    escStack.bind("editor", {
-        isOpen: () => pdfjsAgg().selected,
-        passive: true,
     });
     escStack.bind("cite", {
         isOpen: () =>
@@ -641,13 +620,9 @@ export function createCommandBus(
         },
     });
     escStack.bind("find", {
-        isOpen: () => findOpen() || forEachEsc("escOpen", "find"),
+        isOpen: () => findOpen(),
         close: () => {
-            if (findOpen()) {
-                closeFind();
-                return;
-            }
-            forEachEsc("escClose", "find");
+            if (findOpen()) closeFind();
         },
     });
     escStack.bind("menu", {
@@ -661,10 +636,6 @@ export function createCommandBus(
                 refs.statsBtnEl?.()?.focus();
             }
         },
-    });
-    escStack.bind("info", {
-        isOpen: () => forEachEsc("escOpen", "info"),
-        close: () => forEachEsc("escClose", "info"),
     });
     escStack.bind("help", {
         isOpen: () => helpOpen(),
@@ -686,7 +657,6 @@ export function createCommandBus(
         escStack.isOpen("menu") ||
         escStack.isOpen("cite") ||
         escStack.isOpen("find") ||
-        escStack.isOpen("info") ||
         escStack.isOpen("help");
 
     // ---------- 句游标宿主（DOM 走哨兵分句，PDF 直读 SentMapIndex） ----------
@@ -891,7 +861,6 @@ export function createCommandBus(
                     !!(tgt as Element | null)?.closest?.(
                         "a[href^='#bib.'], a[href^='#cite.'], a.cite-ref, .ltx_cite",
                     ),
-                pdfjs: pdfjsAgg,
             },
             { stack: escStack },
         );
@@ -900,11 +869,6 @@ export function createCommandBus(
             rootEl: () => refs.panesEl(),
             handleOf: (side) =>
                 store.handles()[side] as InspectHandle | undefined,
-            pdfjsArmed: (side) =>
-                (
-                    store.handles()[side] as PaneHandle | undefined
-                )?.pdfjsState?.().armed ?? false,
-            anyPdfjsArmed: () => pdfjsAgg().armed,
             hasLiveSelection: () => hasLiveSelection(document),
             mirror: (dst, dest) =>
                 nav.mirrorTo(dst, dest, 2, {

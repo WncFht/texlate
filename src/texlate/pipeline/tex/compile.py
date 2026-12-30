@@ -19,7 +19,6 @@ from texlate.compile.engine import (
 )
 from texlate.compile.fix.fixloop import FixOutcome, precheck_pass, run_fixloop
 from texlate.compile.log.judge import Verdict, judge
-from texlate.compile.log.texlog import log_text_of
 from texlate.core.config import (
     ENV_NO_SEQ_MARKS,
     env_flag,
@@ -173,6 +172,13 @@ def _should_fallback_to_xelatex(
     )
 
 
+def expects_cjk(
+    translations: Mapping[str, str], chunk_rows: Sequence[Mapping[str, Any]]
+) -> bool:
+    """判定当前构建是否期望输出含 CJK 字符（与 ``_build_single_engine`` 同源）。"""
+    return bool(translations) and len(chunk_rows) > 0
+
+
 def _sent_groups_by_cid(
     chunk_rows: Sequence[Mapping[str, Any]],
 ) -> dict[str, list[list[int]]]:
@@ -262,7 +268,7 @@ def _compile_and_judge(  # noqa: PLR0913 -- 显式传入编译与判定参数
         should_cancel=callbacks.should_cancel,
     )
     callbacks.check_cancelled()
-    v = judge(r, expect_cjk=expect_cjk, log_text=log_text_of(r))
+    v = judge(r, expect_cjk=expect_cjk)
     return r, v
 
 
@@ -307,7 +313,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
     cur_trans = dict(translations)
     sg_by_cid = _sent_groups_by_cid(chunk_rows)
 
-    expect_cjk = bool(cur_trans) and len(chunk_rows) > 0
+    expect_cjk = expects_cjk(cur_trans, chunk_rows)
     leftover_ph, rejected = await _prepare_candidate(
         base_dir,
         zh_dir,
@@ -451,7 +457,6 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
             eng,
             main_rel=main_rel,
             src_dir=base_dir,
-            expect_cjk=expect_cjk,
             compile_timeout=config.compile_timeout,
             llm_hook=llm_hook if not config.share_sourced else None,
             should_cancel=callbacks.should_cancel,
@@ -476,7 +481,7 @@ async def _build_single_engine(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 单�
         final_flags = merge_flags(probe_flags, fix_outcome.engine_flags) or []
         if fix_outcome.res is not None:
             res = fix_outcome.res
-            verdict = judge(res, expect_cjk=expect_cjk, log_text=log_text_of(res))
+            verdict = judge(res, expect_cjk=expect_cjk)
 
     overlay_dir = await candidate_write(
         capture_fix_overlay,

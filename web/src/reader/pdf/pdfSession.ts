@@ -46,11 +46,6 @@ export interface PdfOutlineNode {
     items?: PdfOutlineNode[];
 }
 
-export interface PdfAttachmentItem {
-    filename: string;
-    content: Uint8Array;
-}
-
 export interface PdfDocMeta {
     filename?: string;
     title?: string;
@@ -91,18 +86,12 @@ export interface PdfSession {
     /** 懒加载 PDF 文件字节数并写入 meta().filesize，避免打开文档时挂起下载承诺 */
     ensureDownloadInfo(): Promise<number | undefined>;
     outline(): PdfOutlineNode[] | null;
-    attachments(): PdfAttachmentItem[];
-    annotationEditorMode(): number;
-    setAnnotationEditorMode(mode: number): void;
-    hasAnnot(): boolean;
     /** 每次主题重渲递增，供缩略图条等订阅重绘 */
     themeEpoch(): number;
     gotoPage(n: number): void;
     applyScale(v: string): void;
     setScaleValue(v: string): void;
     setScale(v: number): void;
-    openOrDownloadData(data: Uint8Array, filename: string): void;
-    saveAnnotated(filename: string): Promise<void>;
     applyTheme(): void;
     pageDiv(page: number): HTMLElement | undefined;
     pageViews(): PdfPageViewLike[];
@@ -197,20 +186,11 @@ export function createPdfSession(opts: {
         filename: filenameFromUrl(opts.url),
     });
     const [outline, setOutline] = createSignal<PdfOutlineNode[] | null>(null);
-    const [attachments, setAttachments] = createSignal<PdfAttachmentItem[]>([]);
-    const [editorMode, setEditorMode] = createSignal<number>(
-        AnnotationEditorType.NONE,
-    );
-    const [hasAnnot, setHasAnnot] = createSignal(false);
     const [themeEpoch, setThemeEpoch] = createSignal(0);
 
     let disposed = false;
     let loadingTask: PDFDocumentLoadingTask | null = null;
     let downloadInfoPromise: Promise<number | undefined> | null = null;
-    let annotStorageRef:
-        | { onAnnotationEditor: ((type: string | null) => void) | null }
-        | undefined;
-    let annotCb: ((type: string | null) => void) | null = null;
 
     const pageViews = (): PdfPageViewLike[] =>
         ((viewer as unknown as { _pages?: PdfPageViewLike[] })._pages ??
@@ -233,13 +213,9 @@ export function createPdfSession(opts: {
     const onPageChanging = (e: { pageNumber?: number }) => {
         if (typeof e?.pageNumber === "number") setPageNumber(e.pageNumber);
     };
-    const onEditorModeChanged = (e: { mode?: number }) => {
-        if (typeof e?.mode === "number") setEditorMode(e.mode);
-    };
 
     eventBus.on("pagesinit", onPagesInit);
     eventBus.on("pagechanging", onPageChanging);
-    eventBus.on("annotationeditormodechanged", onEditorModeChanged);
 
     const onLoadError = (err: unknown) => {
         if (!disposed)
@@ -273,42 +249,17 @@ export function createPdfSession(opts: {
                 if (v?.pdfPage) patchPdfPage(v.pdfPage);
             }
 
-            // 监听批注存储状态（保存带批注副本按钮开关）
-            const storage = pdfDocument.annotationStorage as unknown as
-                | {
-                      onAnnotationEditor:
-                          ((type: string | null) => void) | null;
-                  }
-                | undefined;
-            if (storage) {
-                annotStorageRef = storage;
-                annotCb = (type: string | null) => setHasAnnot(type !== null);
-                storage.onAnnotationEditor = annotCb;
-            }
-
-            // 大纲/附件/元数据延后至首屏第 1 页渲染完成后再拉取，避免抢占首屏解码与绘制
+            // 大纲/元数据延后至首屏第 1 页渲染完成后再拉取，避免抢占首屏解码与绘制
             const loadDeferredMeta = () => {
                 if (disposed) return;
                 void Promise.allSettled([
                     pdfDocument.getOutline(),
-                    pdfDocument.getAttachments(),
                     pdfDocument.getMetadata(),
                     pdfDocument.getPage(1),
-                ]).then(([olRes, attRes, metaRes, p1Res]) => {
+                ]).then(([olRes, metaRes, p1Res]) => {
                     if (disposed) return;
                     if (olRes.status === "fulfilled" && olRes.value) {
                         setOutline(olRes.value as unknown as PdfOutlineNode[]);
-                    }
-                    if (attRes.status === "fulfilled" && attRes.value) {
-                        const raw = attRes.value as unknown;
-                        const list = (
-                            raw instanceof Map
-                                ? [...raw.values()]
-                                : Object.values(
-                                      raw as Record<string, PdfAttachmentItem>,
-                                  )
-                        ) as PdfAttachmentItem[];
-                        setAttachments(list);
                     }
                     const nextMeta: PdfDocMeta = {
                         filename: filenameFromUrl(opts.url),
@@ -410,23 +361,6 @@ export function createPdfSession(opts: {
         meta,
         ensureDownloadInfo,
         outline,
-        attachments,
-        annotationEditorMode: editorMode,
-        setAnnotationEditorMode(mode: number) {
-            if (!docSig()) return;
-            try {
-                // pdfjs-dist@6.3 setter 接收对象 { mode }
-                (
-                    viewer as unknown as {
-                        annotationEditorMode: { mode: number };
-                    }
-                ).annotationEditorMode = { mode };
-                setEditorMode(mode);
-            } catch {
-                /* 编辑器未启用时忽略 */
-            }
-        },
-        hasAnnot,
         themeEpoch,
         gotoPage(n: number) {
             const total = numPages();
@@ -454,15 +388,6 @@ export function createPdfSession(opts: {
             if (!loaded() || !(v > 0)) return;
             viewer.currentScale = v;
         },
-        openOrDownloadData(data: Uint8Array, filename: string) {
-            downloadManager.openOrDownloadData(data, filename);
-        },
-        async saveAnnotated(filename: string) {
-            const d = docSig();
-            if (!d) return;
-            const data = (await d.saveDocument()).slice(0);
-            downloadManager.downloadData(data, filename, "application/pdf");
-        },
         applyTheme() {
             applyPdfTheme(themeTarget);
         },
@@ -475,14 +400,6 @@ export function createPdfSession(opts: {
             ac.abort();
             eventBus.off("pagesinit", onPagesInit);
             eventBus.off("pagechanging", onPageChanging);
-            eventBus.off("annotationeditormodechanged", onEditorModeChanged);
-            if (
-                annotStorageRef &&
-                annotCb &&
-                annotStorageRef.onAnnotationEditor === annotCb
-            ) {
-                annotStorageRef.onAnnotationEditor = null;
-            }
             try {
                 viewer.setDocument(null as unknown as PDFDocumentProxy);
             } catch {

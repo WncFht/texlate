@@ -148,9 +148,9 @@ def test_unmarked_page_skips_extract_text_and_marked_page_extracts(
     monkeypatch.setattr(pdf_ops_mod, "_walk_page_stream", spy_walk)
     monkeypatch.setattr(PageObject, "extract_text", fail_extract)
 
-    # 1) Direct _marks_layer (pypdf raw-stream pre-check path)
-    marks_direct = stream_mod._marks_layer(  # noqa: SLF001
-        pdf, [(612.0, 792.0)] * 3
+    # 1) Direct scan_pdf_ops (pypdf raw-stream pre-check path)
+    _excl, marks_direct = pdf_ops_mod.scan_pdf_ops(
+        pdf, [(612.0, 792.0)] * 3, xobj_pages=set(), collect_marks=True
     )
     assert called_pages == ["p2"]
     assert _DIRECT_SEQ in marks_direct
@@ -241,8 +241,8 @@ def test_nested_form_xobject_tlxc_is_not_skipped(
     monkeypatch.setattr(pdf_ops_mod, "_walk_page_stream", spy_walk)
     monkeypatch.setattr(PageObject, "extract_text", fail_extract)
 
-    marks_direct = stream_mod._marks_layer(  # noqa: SLF001
-        pdf, [(612.0, 792.0)] * 2
+    _excl, marks_direct = pdf_ops_mod.scan_pdf_ops(
+        pdf, [(612.0, 792.0)] * 2, xobj_pages=set(), collect_marks=True
     )
     assert called_pages == [1]
     assert _NESTED_SEQ in marks_direct

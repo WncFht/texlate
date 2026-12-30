@@ -238,8 +238,6 @@ export default function PdfPane(props: PdfPaneProps) {
         return true;
     };
 
-    let edSelected = false;
-
     const handle: PaneHandle = {
         side: untrack(() => props.side),
         get el() {
@@ -309,10 +307,6 @@ export default function PdfPane(props: PdfPaneProps) {
             if (l === "lightbox") closeLightbox();
             else if (l === "cite") cards.closeAll();
         },
-        pdfjsState: () => ({
-            armed: (session()?.annotationEditorMode() ?? 0) !== 0,
-            selected: edSelected,
-        }),
         seqPage: (seq) => {
             const hit = destIndex.seqPageMap.get(seq);
             if (hit) return hit.page;
@@ -1018,7 +1012,7 @@ export default function PdfPane(props: PdfPaneProps) {
         }
     });
 
-    // 几何缓存失效 + editingstateschanged + 翻页滑窗扫
+    // 几何缓存失效 + 翻页滑窗扫
     createEffect(() => {
         const s = session();
         if (!s) return;
@@ -1032,21 +1026,11 @@ export default function PdfPane(props: PdfPaneProps) {
         ]) {
             bus.on(ev, invalidateGeom);
         }
-        const onEdState = (e: object) => {
-            const d = e as {
-                details?: { hasSelectedEditor?: boolean };
-                hasSelectedEditor?: boolean;
-            };
-            edSelected = !!(
-                d.details?.hasSelectedEditor ?? d.hasSelectedEditor
-            );
-        };
         const onPageChange = (e: { pageNumber?: number }) => {
             if (typeof e?.pageNumber === "number") {
                 destIndex.scanWindow(e.pageNumber);
             }
         };
-        bus.on("editingstateschanged", onEdState);
         bus.on("pagechanging", onPageChange);
 
         // 容器宽度变化（分栏拖条 / 侧栏展开）：仅在已可见且宽度变化 ≥2px 时防抖 80ms 重算相对缩放；
@@ -1112,7 +1096,6 @@ export default function PdfPane(props: PdfPaneProps) {
             ]) {
                 bus.off(ev, invalidateGeom);
             }
-            bus.off("editingstateschanged", onEdState);
             bus.off("pagechanging", onPageChange);
             if (fitTimer !== undefined) {
                 window.clearTimeout(fitTimer);

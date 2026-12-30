@@ -25,8 +25,9 @@ from texlate.pipeline.tex.compile import (
     _seq_marks_enabled,
     build_revision,
     drop_sent_groups_for,
+    expects_cjk,
 )
-from texlate.pipeline.tex.logfix import TreeRun, alogfix_round
+from texlate.pipeline.tex.logfix import TreeRun, alogfix_round, logfix_event_summary
 
 if TYPE_CHECKING:
     import asyncio
@@ -182,6 +183,7 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
             chunk_ins=chunk_ins,
             pipe=lf_pipe,
             engine_name=engine_name,
+            expect_cjk=expects_cjk(cur_trans, eff_rows),
             sent_groups=sg_by_fidx,
         )
         logfix_rep, res, v_lf = await alogfix_round(
@@ -196,7 +198,9 @@ async def compile_and_align_revision(  # noqa: C901, PLR0913, PLR0915 -- 编排�
             seq_marks=_seq_marks_enabled(config),
         )
         callbacks.logfix(logfix_rep)
-        callbacks.sink_event("logfix", {"phase": "done", **logfix_rep})
+        callbacks.sink_event(
+            "logfix", {"phase": "done", **logfix_event_summary(logfix_rep)}
+        )
         # 将 logfix 重译或回退的分块同步回 cur_trans
         for (fidx, ccid), db_cid in db_of.items():
             new_zh = trun.trans[fidx].get(ccid)

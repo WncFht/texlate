@@ -157,8 +157,6 @@ export function anchorAfterFocus(
         return r.collapsed;
     } catch {
         return false;
-    } finally {
-        r.detach();
     }
 }
 
@@ -241,12 +239,10 @@ export interface HitChunk {
 
 export interface Caps {
     findInPane: boolean;
-    assist: boolean;
     retx: boolean;
     discover: boolean;
     navBack: boolean;
     navFwd: boolean;
-    linkScheme: boolean;
 }
 
 export interface HitCtx {
@@ -622,12 +618,10 @@ export function snapshotHit(
 
     const caps: Caps = {
         findInPane: false,
-        assist: false,
         retx: false,
         discover: false,
         navBack: false,
         navFwd: false,
-        linkScheme: false,
         ...deps.caps,
     };
 

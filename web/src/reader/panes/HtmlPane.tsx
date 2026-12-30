@@ -23,7 +23,6 @@ import {
     escapeHtml,
     finishChunk,
     loadMdLibs,
-    PH_TOKEN_RX,
     type MdLibs,
 } from "../logic/markdown";
 import {
@@ -35,13 +34,9 @@ import {
 } from "../logic/sync";
 import {
     attachUsages,
-    citeKeys,
-    maskedSentenceAt,
+    buildCiteUsageMap,
     usageDestOf,
     usageEntryFromCiteMap,
-    zhTokenSentence,
-    type CiteOccurrence,
-    type CiteUsageMap,
     type UsageDest,
     type UsageEntry,
     type UsageSite,
@@ -52,135 +47,6 @@ import {
 import UsagesCard from "../cards/UsagesCard";
 import type { DualChunk } from "../../api/client";
 import { t } from "../../i18n";
-
-const BIBITEM_VAL_RX = /^\\bibitem\b/;
-const BIBITEM_KEY_RX = /\\bibitem\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}/;
-
-interface ChunkCiteEntry {
-    bucket: string;
-    citeNums: number[];
-    hasTokens: boolean;
-    occs: CiteOccurrence[];
-    bibs: Array<{
-        key: string;
-        at: { seq: number; charOff: number; enLen: number };
-    }>;
-}
-
-const chunkCiteCache = new WeakMap<DualChunk, ChunkCiteEntry>();
-
-function parseChunkCite(c: DualChunk): ChunkCiteEntry {
-    const ph = c.ph ?? {};
-    const en = c.en ?? "";
-    const seq = Number(c.seq);
-    const bucket = c.src_file ?? "";
-    const citeNums: number[] = [];
-    const occs: CiteOccurrence[] = [];
-    const bibs: ChunkCiteEntry["bibs"] = [];
-    let hasTokens = false;
-
-    for (const m of en.matchAll(PH_TOKEN_RX)) {
-        const tokName = `[[${m[1]}_${m[2]}]]`;
-        const body = ph[tokName];
-        if (m[1] === "CITE") {
-            hasTokens = true;
-            citeNums.push(Number(m[2]));
-            const keys = body != null ? citeKeys(body) : [];
-            const sent = maskedSentenceAt(
-                en,
-                ph,
-                m.index,
-                m.index + m[0].length,
-            );
-            occs.push({
-                seq,
-                charOff: m.index,
-                enLen: en.length,
-                keys,
-                text: sent?.text ?? null,
-                zhText: zhTokenSentence(c.zh, ph, tokName),
-                chunk: c,
-            });
-        } else if (m[1] === "BIB" && body != null) {
-            if (!BIBITEM_VAL_RX.test(body.trim())) continue;
-            const km = BIBITEM_KEY_RX.exec(body.trim());
-            if (km) {
-                bibs.push({
-                    key: km[1]!.trim(),
-                    at: { seq, charOff: m.index, enLen: en.length },
-                });
-            }
-        }
-    }
-
-    return { bucket, citeNums, hasTokens, occs, bibs };
-}
-
-/**
- * 基于 WeakMap<DualChunk, ChunkCiteEntry> 的引用位点索引构建：
- * 单段重译仅替换变动段对象引用，未变动段直接命中缓存，避免整本 500 段重复正则扫描。
- */
-export function buildCiteUsageMapCached(
-    chunks: readonly DualChunk[],
-    parser: (c: DualChunk) => ChunkCiteEntry = parseChunkCite,
-): CiteUsageMap {
-    const byKey = new Map<string, CiteOccurrence[]>();
-    const bibAt = new Map<
-        string,
-        { seq: number; charOff: number; enLen: number }
-    >();
-    const buckets = new Map<string, number[]>();
-    let hasTokens = false;
-
-    for (const c of chunks) {
-        let entry = chunkCiteCache.get(c);
-        if (!entry) {
-            entry = parser(c);
-            chunkCiteCache.set(c, entry);
-        }
-        if (entry.hasTokens) hasTokens = true;
-        if (entry.citeNums.length) {
-            let ns = buckets.get(entry.bucket);
-            if (!ns) {
-                ns = [];
-                buckets.set(entry.bucket, ns);
-            }
-            ns.push(...entry.citeNums);
-        }
-        for (const occ of entry.occs) {
-            for (const k of occ.keys) {
-                let arr = byKey.get(k);
-                if (!arr) {
-                    arr = [];
-                    byKey.set(k, arr);
-                }
-                if (
-                    !arr.some(
-                        (o) => o.seq === occ.seq && o.charOff === occ.charOff,
-                    )
-                ) {
-                    arr.push(occ);
-                }
-            }
-        }
-        for (const b of entry.bibs) {
-            bibAt.set(b.key, b.at);
-        }
-    }
-
-    let keyReliable = true;
-    for (const ns of buckets.values()) {
-        for (let i = 1; i < ns.length; i++) {
-            if (ns[i]! <= ns[i - 1]!) {
-                keyReliable = false;
-                break;
-            }
-        }
-        if (!keyReliable) break;
-    }
-
-    return { byKey, bibAt, keyReliable, hasTokens };
-}
 
 export interface HtmlPaneHandle extends ChunkPaneHandle {
     bodyEl(): HTMLElement;
@@ -236,7 +102,9 @@ export default function HtmlPane(props: HtmlPaneProps) {
 
     const [ucard, setUcard] = createSignal<UsagesOpen | null>(null);
     let usagesCtl: UsagesCtl | null = null;
-    const citeMap = createMemo(() => buildCiteUsageMapCached(props.chunks));
+    const citeMap = createMemo(() =>
+        buildCiteUsageMap({ chunks: props.chunks }),
+    );
     const seqIndex = new Map<number, number>();
 
     const bareKey = (id: string): string => id.replace(/^(?:cite|bib)\./, "");

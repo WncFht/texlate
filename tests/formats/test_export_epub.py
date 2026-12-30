@@ -70,11 +70,9 @@ class _EchoTranslator:
     """原样回显（剥掉 ``<untrusted_source>`` 外壳与批行 ``[n]`` 前缀）——译文 == 原文走 unchanged 分支。"""
 
     async def translate(self, **_kw: object) -> str:
-        from texlate.llm.mock import _UNTRUSTED_RX  # noqa: PLC0415
+        from texlate.llm.mock import unwrap_untrusted  # noqa: PLC0415
 
-        user = str(_kw["user"])
-        m = _UNTRUSTED_RX.search(user)
-        body = m.group(1) if m is not None else user
+        body = unwrap_untrusted(str(_kw["user"]))
         return "\n".join(re.sub(r"^\[\d+\]\s?", "", ln) for ln in body.split("\n"))
 
 

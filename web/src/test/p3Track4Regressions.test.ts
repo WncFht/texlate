@@ -373,7 +373,7 @@ describe("P0 #19: PDF view chunk hitContext, retx capability & ?seq=N deep link"
         sel.removeAllRanges();
         sel.addRange(range);
         const hit = snapshotHit(leaf, sel, {
-            caps: { retx: true, linkScheme: true },
+            caps: { retx: true },
         });
         expect(hit.view).toBe("pdf");
         expect(hit.chunk.intSeq).toBe(7);

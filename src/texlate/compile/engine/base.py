@@ -137,6 +137,10 @@ class Engine(Protocol):
         """重建用户级字体映射。"""
         ...
 
+    def env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        """构造引擎子进程环境变量（合并 ``texmfhome`` 与可选增量项）。"""
+        ...
+
     def filemap(self, fname: str) -> list[str]:
         """查询文件名对应的 TeX Live 包候选表。"""
         ...
@@ -445,7 +449,8 @@ class _TeXLiveBase:
         return {}
 
     # ── 共享执行内核 ──
-    def _env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+    def env(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        """构造 TeX Live 子进程环境变量（合并 ``texmfhome`` 与可选增量项）。"""
         add = dict(extra or {})
         add.setdefault("buf_size", "8000000")
         for k, v in self._extra_env().items():
@@ -466,7 +471,7 @@ class _TeXLiveBase:
         return child_env(add)
 
     def _usertree_env(self) -> dict[str, str]:
-        env = self._env(None)
+        env = self.env(None)
         home = env.get("TEXMFHOME")
         if home and os.pathsep in home:
             env["TEXMFHOME"] = home.split(os.pathsep, 1)[0]
@@ -484,7 +489,7 @@ class _TeXLiveBase:
             cwd=cwd,
             texmfhome=self.texmfhome,
             probe_cache=self._probe_cache,
-            env_fn=lambda: self._env(None),
+            env_fn=lambda: self.env(None),
         )
 
     def filemap(self, fname: str) -> list[str]:
@@ -595,7 +600,7 @@ class _TeXLiveBase:
         )
         pre_env, extra_read = self._pre_compile(binary, wdir, out)
         merged_extra = {**pre_env, **(env_extra or {})}
-        env = self._env(merged_extra)
+        env = self.env(merged_extra)
         cmd = self._cmd(
             binary,
             out,
@@ -742,7 +747,7 @@ class _TeXLiveBase:
         ran: list[str] = []
         bib_env = dict(env)
         for key in ("BIBINPUTS", "BSTINPUTS"):
-            bib_env[key] = f"{wdir}:{out}:{bib_env.get(key, '')}"
+            bib_env[key] = os.pathsep.join((str(wdir), str(out), bib_env.get(key, "")))
         budget = min(_BIB_TOOL_TIMEOUT_MAX, per_pass)
         extra_rw = [self.texmfhome] if self.texmfhome else []
         extra_ro = list(extra_read)

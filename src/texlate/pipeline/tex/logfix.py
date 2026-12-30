@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 import re
-from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -27,6 +26,7 @@ from texlate.core.config import (
 )
 from texlate.latex.reconstruct import (
     SEQ_MARK_RX,
+    collect_math_marks,
     reconstruct_with_spans,
     seq_mark_issues,
     strip_seq_marks,
@@ -37,7 +37,7 @@ from texlate.pipeline.tex.candidate import candidate_write
 from texlate.pipeline.tex.llmfix import LlmFixer, Patch, make_llm_hook
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from texlate.compile.engine import CompRes
     from texlate.compile.log.judge import Verdict
@@ -86,6 +86,7 @@ class TreeRun:
     chunk_ins: dict[str, ChunkIn]
     pipe: XlatPipeline
     engine_name: str = "hjfy-pdflatex"
+    expect_cjk: bool = True
     spans: dict[int, dict[int, tuple[int, int]]] = field(default_factory=dict)
     sent_groups: dict[int, dict[int, list[list[int]]]] = field(default_factory=dict)
 
@@ -419,6 +420,55 @@ async def retranslate_hits(
     return rep
 
 
+def logfix_event_summary(rep: Mapping[str, Any]) -> dict[str, Any]:
+    """将 logfix 完整报告投影为事件/SSE 强校验计数摘要。"""
+    retranslated = rep.get("retranslated")
+    fallback_ids: set[str] = set()
+    has_fallback_list = False
+    for key in ("fallback_src", "reverted_rules"):
+        val = rep.get(key)
+        if isinstance(val, (list, tuple, set)):
+            fallback_ids.update(str(x) for x in val)
+            has_fallback_list = True
+    out: dict[str, Any] = {
+        "errors": int(rep.get("errors") or 0),
+        "retranslated": (
+            len(retranslated)
+            if isinstance(retranslated, (list, tuple, set))
+            else int(retranslated or 0)
+        ),
+        "fallback": (
+            len(fallback_ids) if has_fallback_list else int(rep.get("fallback") or 0)
+        ),
+    }
+    if (enabled := rep.get("enabled")) is not None:
+        out["enabled"] = bool(enabled)
+    if (cap := rep.get("cap")) is not None:
+        out["cap"] = int(cap)
+    if (note := rep.get("note")) is not None:
+        out["note"] = str(note)
+    return out
+
+
+def _seq_and_math_offsets(
+    scans: Sequence[tuple[Path, ScanResult]], max_fidx: int
+) -> tuple[dict[int, int], dict[int, int]]:
+    seq0_by_fidx: dict[int, int] = {}
+    mid_by_fidx: dict[int, int] = {}
+    seq0 = 0
+    next_mid = 1
+    for i, (_scan_f, scan_res) in enumerate(scans):
+        if i > max_fidx:
+            break
+        seq0_by_fidx[i] = seq0
+        mid_by_fidx[i] = next_mid
+        _m_entries, _m_map, next_mid = collect_math_marks(
+            scan_res, mark_seq0=seq0, start_id=next_mid
+        )
+        seq0 += len(scan_res.chunks)
+    return seq0_by_fidx, mid_by_fidx
+
+
 def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
     run: TreeRun,
     work: Path,
@@ -430,6 +480,8 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
     seq_marks: bool | None = None,
 ) -> tuple[list[str], dict[str, list[str]]]:
     """按引擎无关安全锚点重建受影响文件，并在改动主文件时刷新构建导言区。"""
+    if not fidxs:
+        return [], {}
     marks_on = (
         not env_flag(ENV_NO_SEQ_MARKS, default=False)
         if seq_marks is None
@@ -437,18 +489,21 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
     )
     eng_name = engine_name or run.engine_name or "hjfy-pdflatex"
     main_path = work / main_rel
+    seq0_by_fidx, mid_by_fidx = (
+        _seq_and_math_offsets(run.scans, max(fidxs)) if marks_on else ({}, {})
+    )
     rewritten: list[str] = []
     diff_map: dict[str, list[str]] = {}
     touched_main = False
     for fidx in sorted(fidxs):
         f, res = run.scans[fidx]
-        seq0 = sum(len(run.scans[j][1].chunks) for j in range(fidx))
         zh, spans = reconstruct_with_spans(
             res,
             run.trans.get(fidx) or {},
-            mark_seq0=seq0 if marks_on else None,
+            mark_seq0=seq0_by_fidx[fidx] if marks_on else None,
             mark_moving=False,
             sent_groups=(run.sent_groups.get(fidx) or None) if marks_on else None,
+            math_id_start=mid_by_fidx[fidx] if marks_on else None,
         )
         if marks_on and (issues := seq_mark_issues(zh)):
             log.warning(
@@ -464,12 +519,19 @@ def resplice_files(  # noqa: PLR0913 -- 显式入参，无隐式全局状态
             diff_map[rel] = notes
         touched_main = touched_main or f == main_path
     if touched_main:
-        with suppress(InjectRejectError):
-            prepare_build(work, main_rel, eng_name, seq_marks=marks_on)
-        # prepare_build 注入导言区后主文件字节区间失效。
-        for fidx in fidxs:
-            if run.scans[fidx][0] == main_path:
-                run.spans.pop(fidx, None)
+        try:
+            prepare_build(
+                work,
+                main_rel,
+                eng_name,
+                expect_cjk=run.expect_cjk and any(run.trans.values()),
+                seq_marks=marks_on,
+            )
+        finally:
+            # 无论 prepare_build 是否拒绝注入，均失效主文件旧字节区间。
+            for fidx in fidxs:
+                if run.scans[fidx][0] == main_path:
+                    run.spans.pop(fidx, None)
     return rewritten, diff_map
 
 
@@ -507,14 +569,19 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
         return rep, last_res, None
 
     fidxs = {split_cid(c)[0] for c in changed}
-    rep["rewritten"], diffs = resplice_files(
-        run,
-        work,
-        main_rel,
-        fidxs,
-        engine_name=run.engine_name,
-        seq_marks=seq_marks,
-    )
+    try:
+        rep["rewritten"], diffs = await candidate_write(
+            resplice_files,
+            run,
+            work,
+            main_rel,
+            fidxs,
+            engine_name=run.engine_name,
+            seq_marks=seq_marks,
+        )
+    except InjectRejectError as exc:
+        rep["note"] = f"inject rejected: {exc.reason}"
+        return rep, last_res, None
     if diffs:
         rep["slot_diffs"] = diffs
     res2, v2 = await candidate_write(recompile)
@@ -535,14 +602,19 @@ async def alogfix_round(  # noqa: C901, PLR0913 -- 显式传入依赖回调
             run.trans.get(fidx, {}).pop(ccid, None)
             run.sent_groups.get(fidx, {}).pop(ccid, None)
         fb_fidxs = {split_cid(c)[0] for c in still_bad}
-        rep["fallback_rewritten"], fb_diffs = resplice_files(
-            run,
-            work,
-            main_rel,
-            fb_fidxs,
-            engine_name=run.engine_name,
-            seq_marks=seq_marks,
-        )
+        try:
+            rep["fallback_rewritten"], fb_diffs = await candidate_write(
+                resplice_files,
+                run,
+                work,
+                main_rel,
+                fb_fidxs,
+                engine_name=run.engine_name,
+                seq_marks=seq_marks,
+            )
+        except InjectRejectError as exc:
+            rep["note"] = f"fallback inject rejected: {exc.reason}"
+            return rep, last_res, v2
         if fb_diffs:
             rep["fallback_slot_diffs"] = fb_diffs
         res3, v3 = await candidate_write(recompile)
@@ -661,6 +733,7 @@ __all__ = [
     "err_signatures_text",
     "fixloop_cell_parts",
     "judge_unknown_envs",
+    "logfix_event_summary",
     "make_llm_hook",
     "merge_flags",
     "resplice_files",

@@ -61,8 +61,6 @@ describe("Registry", () => {
             "v1",
             "v3",
         ]);
-        // eval() = 可见集别名
-        expect(r.eval(ctx).map((c) => c.id)).toEqual(["v1", "v3"]);
     });
     it("run() refuses invisible/disabled; runUnchecked bypasses gates", async () => {
         const log: string[] = [];
@@ -195,12 +193,10 @@ describe("registerCommands (floatbar + cite focus)", () => {
             paneSide: "en",
             caps: {
                 findInPane: false,
-                assist: false,
                 retx: true,
                 discover: false,
                 navBack: false,
                 navFwd: false,
-                linkScheme: false,
             },
             target: null,
         };

@@ -254,9 +254,7 @@ export interface components {
     };
     FixloopEventData: {
       cell?: components["schemas"]["FixloopCell"];
-      phase?: "round" | "done";
-      round?: components["schemas"]["FixloopRound"];
-      [key: string]: unknown;
+      phase?: "done";
     };
     FixloopEventFrame: {
       data: components["schemas"]["FixloopEventData"];
@@ -315,6 +313,7 @@ export interface components {
       commit: string;
       compilers: components["schemas"]["CompilerAvailability"];
       data_dir: string;
+      mode: "local";
       ok: boolean;
       started_at: string;
       version: string;
@@ -335,7 +334,6 @@ export interface components {
       note?: string;
       phase?: "start" | "progress" | "done";
       retranslated?: number;
-      [key: string]: unknown;
     };
     LogfixEventFrame: {
       data: components["schemas"]["LogfixEventData"];
@@ -490,6 +488,7 @@ export interface components {
     };
     ServerHealthResponse: {
       db: boolean;
+      mode: "server";
       ok: boolean;
       queue_depth?: number;
     };

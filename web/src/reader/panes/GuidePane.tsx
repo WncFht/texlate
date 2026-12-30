@@ -3,7 +3,14 @@
 // 节锚 mini-TOC、citations 页脚——消灭 scroll-in-scroll 与字段浪费。
 // available:false/错误/无 arxivId → empty 态（alphaXiv 外链仍在，不整块消失）。
 
-import { createEffect, createSignal, For, onCleanup, Show } from "solid-js";
+import {
+    batch,
+    createEffect,
+    createSignal,
+    For,
+    onCleanup,
+    Show,
+} from "solid-js";
 import { api, type AxOverview } from "../../api/client";
 import { t } from "../../i18n";
 import { loadMdLibs, type MdLibs } from "../logic/markdown";
@@ -30,35 +37,41 @@ export default function GuidePane(props: { arxivId?: string }) {
     const [toc, setToc] = createSignal<{ el: HTMLElement; text: string }[]>([]);
     // article 随 content Show 挂/卸——信号化让渲染 effect 在重挂载时重跑
     const [bodyEl, setBodyEl] = createSignal<HTMLElement>();
-    let alive = true;
-    onCleanup(() => {
-        alive = false;
-    });
 
     createEffect(() => {
         const id = props.arxivId;
-        if (!id) {
-            setState("empty");
-            return;
-        }
-        setState("loading");
+        let cancelled = false;
+        onCleanup(() => {
+            cancelled = true;
+        });
+        batch(() => {
+            setOv(null);
+            setToc([]);
+            setBodyEl(undefined);
+            setState(id ? "loading" : "empty");
+        });
+        if (!id) return;
         api.discoverOverview(id)
             .then((res) => {
-                if (!alive) return;
+                if (cancelled) return;
                 if (!res.available) {
                     setState("empty");
                     return;
                 }
-                setOv(res);
-                setState("content");
+                batch(() => {
+                    setOv(res);
+                    setState("content");
+                });
                 // 卡片/lead/feed 纯文本字段也带 $...$——available 即加载，
                 // 无 overview 时靠根级 auto-render 救卡片公式
-                void loadMdLibs().then((l) => {
-                    if (alive) setLibs(l);
-                });
+                void loadMdLibs()
+                    .then((l) => {
+                        if (!cancelled) setLibs(l);
+                    })
+                    .catch(() => undefined);
             })
             .catch(() => {
-                if (alive) setState("empty");
+                if (!cancelled) setState("empty");
             });
     });
 
@@ -135,14 +148,14 @@ export default function GuidePane(props: { arxivId?: string }) {
                     </div>
                 </Show>
 
-                <Show when={state() === "content" && ov()}>
+                <Show when={state() === "content" ? ov() : null} keyed>
                     {(o) => (
                         <>
                             <header class="guide-head">
                                 <span class="guide-badge">
                                     {t.reader.axDigest}
-                                    <Show when={o().lang && o().lang !== "zh"}>
-                                        {` · ${o().lang!.toUpperCase()}`}
+                                    <Show when={o.lang && o.lang !== "zh"}>
+                                        {` · ${o.lang!.toUpperCase()}`}
                                     </Show>
                                 </span>
                                 <a
@@ -154,12 +167,12 @@ export default function GuidePane(props: { arxivId?: string }) {
                                     {t.reader.guideOpen} ↗
                                 </a>
                             </header>
-                            <Show when={o().title}>
-                                <h1 class="guide-title">{o().title}</h1>
+                            <Show when={o.title}>
+                                <h1 class="guide-title">{o.title}</h1>
                             </Show>
-                            <Show when={o().summary?.feedDescription}>
+                            <Show when={o.summary?.feedDescription}>
                                 <p class="guide-feed">
-                                    {o().summary!.feedDescription}
+                                    {o.summary!.feedDescription}
                                 </p>
                             </Show>
                             <div class="guide-cards">
@@ -180,8 +193,8 @@ export default function GuidePane(props: { arxivId?: string }) {
                                     )}
                                 </For>
                             </div>
-                            <Show when={o().summary?.summary}>
-                                <p class="guide-lead">{o().summary!.summary}</p>
+                            <Show when={o.summary?.summary}>
+                                <p class="guide-lead">{o.summary!.summary}</p>
                             </Show>
                             <div class="guide-cols">
                                 <Show when={toc().length > 0}>
@@ -193,15 +206,21 @@ export default function GuidePane(props: { arxivId?: string }) {
                                                     <li>
                                                         <button
                                                             type="button"
-                                                            onClick={() =>
+                                                            onClick={() => {
+                                                                const reduced =
+                                                                    window.matchMedia?.(
+                                                                        "(prefers-reduced-motion: reduce)",
+                                                                    ).matches;
                                                                 s.el.scrollIntoView(
                                                                     {
                                                                         behavior:
-                                                                            "smooth",
+                                                                            reduced
+                                                                                ? "auto"
+                                                                                : "smooth",
                                                                         block: "start",
                                                                     },
-                                                                )
-                                                            }
+                                                                );
+                                                            }}
                                                         >
                                                             {s.text}
                                                         </button>
@@ -213,11 +232,11 @@ export default function GuidePane(props: { arxivId?: string }) {
                                 </Show>
                                 <article class="guide-body" ref={setBodyEl} />
                             </div>
-                            <Show when={(o().citations?.length ?? 0) > 0}>
+                            <Show when={(o.citations?.length ?? 0) > 0}>
                                 <footer class="guide-cites">
                                     <h2>{t.reader.guideCites}</h2>
                                     <ul>
-                                        <For each={o().citations ?? []}>
+                                        <For each={o.citations ?? []}>
                                             {(ci) => (
                                                 <li>
                                                     <Show

@@ -7,13 +7,10 @@ from enum import Enum, auto
 from typing import TYPE_CHECKING
 
 from texlate.latex.chars import (  # noqa: F401 -- re-export
-    env_name_at,
     has_par_break,
     match_brace,
     match_bracket,
     read_cmd_name,
-    skip_verb_at,
-    unescaped_dollar_odd,
     ws_skip,
     ws_skip_arg,
 )

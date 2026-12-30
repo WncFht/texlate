@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request
 from texlate.core.config import ENV_TRANSLATOR, env_str
 from texlate.llm.channels.validate import validate_model
 from texlate.llm.gateway.client import AuthError
+from texlate.llm.types import DEFAULT_CONCURRENCY
 from texlate.server.auth import (
     AuthContext,
     env_base_url,
@@ -54,7 +55,8 @@ class AppDeps:
     salt: str
     spool_dir: Path
     babeldoc: str | None
-    ip_quota: OrderedDict[str, list[int]] = field(default_factory=OrderedDict)
+    ip_quota: OrderedDict[str, dict[str, int]] = field(default_factory=OrderedDict)
+    task_peer: dict[str, str] = field(default_factory=dict)
 
     def auth(self, request: Request) -> AuthContext:
         """解析并按请求缓存 ``AuthContext``（失败不缓存）；local 非 header 且无 env 覆盖时走渠道路由。"""
@@ -156,6 +158,15 @@ class AppDeps:
             task_id, artifacts=artifact_urls(self.store, task_id)
         )
 
+    def _prune_stale_ip_quota(self, peer: str, bucket: dict[str, int]) -> None:
+        """命中超限慢路径时对照数据库清除已不存在的任务条目。"""
+        stale = [tid for tid in bucket if self.store.get(tid) is None]
+        for tid in stale:
+            bucket.pop(tid, None)
+            self.task_peer.pop(tid, None)
+        if not bucket:
+            self.ip_quota.pop(peer, None)
+
     def check_quota(
         self, auth: AuthContext, incoming_bytes: int, peer: str = ""
     ) -> None:
@@ -178,21 +189,51 @@ class AppDeps:
             return
         bucket = self.ip_quota.get(peer)
         if bucket is None:
-            if len(self.ip_quota) >= _IP_QUOTA_MAX_PEERS:
-                self.ip_quota.popitem(last=False)  # LRU 逐出
-            bucket = [0, 0]
-            self.ip_quota[peer] = bucket
-        else:
-            self.ip_quota.move_to_end(peer)
-        if q_tasks and bucket[0] >= q_tasks:
+            return
+        self.ip_quota.move_to_end(peer)
+        tasks_over = bool(q_tasks and len(bucket) >= q_tasks)
+        bytes_over = bool(q_bytes and sum(bucket.values()) + incoming_bytes > q_bytes)
+        if tasks_over or bytes_over:
+            self._prune_stale_ip_quota(peer, bucket)
+            tasks_over = bool(q_tasks and len(bucket) >= q_tasks)
+            bytes_over = bool(
+                q_bytes and sum(bucket.values()) + incoming_bytes > q_bytes
+            )
+        if tasks_over:
             raise _api_error(
                 429, f"同 IP 任务配额已用尽（{q_tasks}）", "quota_exceeded"
             )
-        if q_bytes and bucket[1] + incoming_bytes > q_bytes:
+        if bytes_over:
             raise _api_error(429, f"同 IP 字节配额超限（{q_bytes}B）", "quota_exceeded")
-        # 校验通过后再累加，避免被拒请求占桶
-        bucket[0] += 1
-        bucket[1] += incoming_bytes
+
+    def record_ip_quota(self, peer: str, task_id: str, incoming_bytes: int) -> None:
+        """在任务落库后登记 per-IP 配额占用，避免被拒或失败建行泄漏配额。"""
+        if not peer:
+            return
+        bucket = self.ip_quota.get(peer)
+        if bucket is None:
+            if len(self.ip_quota) >= _IP_QUOTA_MAX_PEERS:
+                _old_peer, old_bucket = self.ip_quota.popitem(last=False)
+                for old_tid in old_bucket:
+                    self.task_peer.pop(old_tid, None)
+            bucket = {}
+            self.ip_quota[peer] = bucket
+        else:
+            self.ip_quota.move_to_end(peer)
+        bucket[task_id] = incoming_bytes
+        self.task_peer[task_id] = peer
+
+    def release_ip_quota(self, task_id: str) -> None:
+        """任务删除后释放其占用的 per-IP 配额桶条目。"""
+        peer = self.task_peer.pop(task_id, None)
+        if peer is None:
+            return
+        bucket = self.ip_quota.get(peer)
+        if bucket is None:
+            return
+        bucket.pop(task_id, None)
+        if not bucket:
+            self.ip_quota.pop(peer, None)
 
     def create_and_enqueue(  # noqa: C901, PLR0912, PLR0913 -- dedup/reuse/建行阶梯 + 参数面平铺
         self,
@@ -241,11 +282,8 @@ class AppDeps:
             )
             if needs is not None:
                 return needs, 200, {"reused": True}
-        self.check_quota(
-            auth,
-            incoming_bytes,
-            request.client.host if request.client is not None else "",
-        )
+        peer = request.client.host if request.client is not None else ""
+        self.check_quota(auth, incoming_bytes, peer)
         if mock_env and kind != "share":
             # share 包是真实译文，不可标 mock_run 否则会被踢出 reuse
             options = {**options, "mock_run": 1}
@@ -261,7 +299,9 @@ class AppDeps:
             "engine": str(options.get("engine") or "auto"),
             "context_guidance": auth.settings.get("context_guidance", True),
             "concurrency": int(
-                options.get("concurrency") or auth.settings.get("concurrency") or 3
+                options.get("concurrency")
+                or auth.settings.get("concurrency")
+                or DEFAULT_CONCURRENCY
             ),
         }
         if auth.pinned is not None:
@@ -307,6 +347,11 @@ class AppDeps:
             else:
                 kw["cache_key"] = None
                 row = store.create_task(**kw)
+        if peer and (
+            int(auth.settings.get("quota_max_tasks") or 0)
+            or (int(auth.settings.get("quota_max_bytes") or 0) and incoming_bytes > 0)
+        ):
+            self.record_ip_quota(peer, str(row["id"]), incoming_bytes)
         if auth.source == "none" and not explicit_mock and kind != "share":
             # 缺 key 且非 mock/share 时直接落 needs_auth，防静默回落 mock
             row = store.transition(

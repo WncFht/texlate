@@ -53,6 +53,7 @@ beforeEach(() => {
     resetHomeMocks(mocks);
     mocks.health.mockResolvedValue({
         ok: true,
+        mode: "local",
         version: "1.0",
         commit: "abc",
         started_at: "2026-01-01T00:00:00Z",

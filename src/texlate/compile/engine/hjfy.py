@@ -705,7 +705,7 @@ class HjfyPdflatexEngine(_TeXLiveBase):
                 rc, out_s, _sec, to = run_process(
                     cmd,
                     cwd=tmp_dir,
-                    env=self._env({"HJFY_NO_AUTO_FMT": "1"}),
+                    env=self.env({"HJFY_NO_AUTO_FMT": "1"}),
                     timeout=90.0,
                 )
                 built = tmp_dir / "pdflatex.fmt"
@@ -746,7 +746,7 @@ class HjfyPdflatexEngine(_TeXLiveBase):
     ) -> dict[str, object]:
         """沙箱外用宿主机 Ghostscript 预转工程内 ``.eps/.ps/.epsf/.epsi`` → 同目录 ``.pdf``。"""
         return preconvert_eps_ps(
-            root, env=self._env(None), timeout_per_file=timeout_per_file
+            root, env=self.env(None), timeout_per_file=timeout_per_file
         )
 
     @staticmethod

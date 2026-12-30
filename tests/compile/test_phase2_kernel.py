@@ -350,7 +350,7 @@ def test_toolchain_hjfy_env_override_and_refuses_unhashed_download(
         "github.com/nwind/hjfy-pdflatex/" in toolchain.HJFY_PDFLATEX_SPEC.url_template
     )
     sha256_hex_len = 64
-    for arch in ("x86_64", "aarch64"):
+    for arch in ("x86_64", "arm64"):
         _, sha = toolchain.HJFY_PDFLATEX_SPEC.assets[("Linux", arch)]
         assert len(sha) == sha256_hex_len
 

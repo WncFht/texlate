@@ -767,7 +767,12 @@ class ChatClient:
     async def get_json(self, path: str) -> tuple[Any, str]:
         """``GET {base_url}{path}`` → (parsed JSON, 脱敏摘要)。"""
         return await get_json(
-            self._http, self.base_url, self.api_key, path, self._status_gate
+            self._http,
+            self.base_url,
+            self.api_key,
+            path,
+            self._status_gate,
+            dialect=self.dialect,
         )
 
     async def list_models(self) -> list[str]:

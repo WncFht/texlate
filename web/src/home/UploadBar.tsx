@@ -2,7 +2,7 @@
 // 服务端建单中）回不定态扫条——防「卡 100%」错觉；aria progressbar 语义。
 
 import { Show } from "solid-js";
-import { t } from "../i18n";
+import { fmt, t } from "../i18n";
 
 export default function UploadBar(props: {
     uploading(): boolean;
@@ -15,7 +15,7 @@ export default function UploadBar(props: {
         props.upPct() >= 100
             ? t.home.processing
             : props.upPct() >= 0
-              ? t.home.uploadPct.replace("{n}", String(props.upPct()))
+              ? fmt(t.home.uploadPct, { n: props.upPct() })
               : t.home.uploading;
     const labelText = () => {
         const prefix = props.batchLabel?.();

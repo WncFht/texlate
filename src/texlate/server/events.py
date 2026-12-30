@@ -102,6 +102,10 @@ class EventBus:
         if not subs:
             self._subs.pop(task_id, None)
 
+    def _is_terminal_row(self, task_id: str) -> bool:
+        row = self._store.get(task_id)
+        return row is None or row["status"] in TERMINAL_STATUSES
+
     async def stream(  # noqa: C901 -- 订阅+重放+轮次过滤+实时循环单一路径
         self, task_id: str, *, last_event_id: int = 0
     ) -> AsyncIterator[dict[str, Any]]:
@@ -119,15 +123,12 @@ class EventBus:
                 if ev["type"] == "round":
                     continue
                 if ev["type"] == "done":
-                    row = self._store.get(task_id)
-                    terminal = row is None or row["status"] in TERMINAL_STATUSES
-                    if terminal and i == len(replay) - 1:
+                    if i == len(replay) - 1 and self._is_terminal_row(task_id):
                         yield ev
                         return  # 终态已落盘：重放即终，不进实时等待
                     continue  # 旧轮 done 帧（retry 复活/后又有新终态）——跳过
                 yield ev
-            row = self._store.get(task_id)
-            if row is None or row["status"] in TERMINAL_STATUSES:
+            if self._is_terminal_row(task_id):
                 # 终态但缺 done 事件（或行已删）时不空等
                 return
             while True:

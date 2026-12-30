@@ -243,7 +243,7 @@ describe("U8：行内快捷臂", () => {
         expect(mocks.resetLive).toHaveBeenCalledWith("a3", { pin: false });
     });
 
-    it("↻ 菜单引擎子项 → api.retry 带 options.engine（auto 不带 engine 键）", async () => {
+    it("↻ 菜单引擎子项 → api.retry 带 options.engine（含 auto）", async () => {
         renderList();
         const row = [...root.querySelectorAll(".task-wrap")].find((w) =>
             w.textContent?.includes("fault gamma"),
@@ -257,13 +257,15 @@ describe("U8：行内快捷臂", () => {
         expect(mocks.retry).toHaveBeenCalledWith("a3", {
             options: { engine: "xelatex" },
         });
-        // 自动路由 → {options:{}}（不带 engine 键，后端按已存决议）
+        // 自动路由 → 显式发送 {options:{engine:"auto"}}，覆盖已存 engine_resolved
         mocks.retry.mockClear();
         click(row.querySelector(".task-act") as HTMLButtonElement);
         await flush();
         click(row.querySelectorAll(".retry-item")[1] as HTMLElement);
         await flush();
-        expect(mocks.retry).toHaveBeenCalledWith("a3", { options: {} });
+        expect(mocks.retry).toHaveBeenCalledWith("a3", {
+            options: { engine: "auto" },
+        });
     });
 
     it("needs_auth 行在本地跳 #/settings，在 serverMode 跳 #/reader/:id", async () => {

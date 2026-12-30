@@ -22,7 +22,7 @@ import {
 } from "../discover/feed";
 import { parseArxivId } from "../arxivId";
 import { RefTaskChip } from "../components/RefTaskChip";
-import { t } from "../i18n";
+import { fmt, t } from "../i18n";
 
 const PAGE_SIZE = 24;
 
@@ -66,13 +66,7 @@ let feedSeq = 0;
 
 const feedCacheKey = () => `${sort()}|${interval()}`;
 
-const cardDesc = (p: DiscoverPaper): string => {
-    const summary = p.paper_summary as
-        { feedDescription?: string; summary?: string } | undefined;
-    return (
-        p.feed_description || summary?.feedDescription || summary?.summary || ""
-    );
-};
+const cardDesc = (p: DiscoverPaper): string => p.feed_description || "";
 
 /** meta 行：浏览数 · 发表日期 · GitHub stars（有啥出啥，拼一行） */
 const cardMeta = (p: DiscoverPaper): string => {
@@ -81,7 +75,7 @@ const cardMeta = (p: DiscoverPaper): string => {
         { last_7_days?: number; all?: number } | undefined;
     const visits = v?.last_7_days ?? v?.all;
     if (visits != null) {
-        parts.push(t.discover.views.replace("{n}", String(visits)));
+        parts.push(fmt(t.discover.views, { n: visits }));
     }
     const date = p.publication_date?.slice(0, 10);
     if (date) parts.push(date);

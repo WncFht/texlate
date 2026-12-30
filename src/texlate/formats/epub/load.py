@@ -11,7 +11,7 @@ from urllib.parse import unquote
 import defusedxml.ElementTree
 from defusedxml.common import DefusedXmlException
 
-from texlate.core.fs import ZipCapError, bounded_zip_read
+from texlate.core.archive import ZipCapError, bounded_zip_read
 from texlate.formats.common import (
     DrmError,
     FixedLayoutError,

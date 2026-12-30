@@ -650,12 +650,20 @@ class TestSseBoundary:
     def test_unparseable_last_event_id_replays_all(
         self, client: TestClient, leid: str
     ) -> None:
-        """解析失败/负值 → last_id=0 → 全量重放含 done 帧收尾。"""
+        """解析失败/负值 → last_id=0；终态任务 HTTP 首帧 snapshot 即闭，总线层全量重放含 done。"""
         tid = mk_api_task(client, ARXIV)
         _publish_done(client, tid)
         force_status(client, tid, "done")
         events = self._sse_events(client, tid, leid)
-        assert events == ["snapshot", "stage", "done"]
+        assert events == ["snapshot"]
+
+        async def _replay() -> list[str]:
+            return [
+                str(ev["type"])
+                async for ev in client.app.state.bus.stream(tid, last_event_id=0)
+            ]
+
+        assert client.portal.call(_replay) == ["stage", "done"]
 
     def test_accept_media_type_case(self, client: TestClient) -> None:
         tid = mk_api_task(client, ARXIV)

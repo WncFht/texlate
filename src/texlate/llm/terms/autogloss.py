@@ -8,7 +8,7 @@ import json
 import logging
 import re
 from collections import Counter
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 from texlate.core.text import JSON_FENCE_RX
 from texlate.llm.gateway.client import (
@@ -46,8 +46,16 @@ _PLURAL_SAFE_TAILS = ("ss", "us", "is")
 #: 单测与 SYSTEM_PROMPT 共用此关键词防条款漂移
 MASK_CLAUSE_KEYWORD = "opaque"
 
-SYSTEM_PROMPT = """\
-You are an expert multilingual terminologist. Extract key terms from the text and translate them into Simplified Chinese.
+
+def _build_system_prompt(target_lang: str = "Simplified Chinese") -> str:
+    lang = target_lang.strip() or "Simplified Chinese"
+    llm_tgt = (
+        "大语言模型"
+        if lang.lower() == "simplified chinese"
+        else f"<translation of LLM in {lang}>"
+    )
+    return f"""\
+You are an expert multilingual terminologist. Extract key terms from the text and translate them into {lang}.
 
 ### Extraction Rules
 1. Include only: named entities (people, orgs, locations, theorem/algorithm names, dates) and domain-specific nouns/noun phrases essential to meaning.
@@ -58,27 +66,32 @@ You are an expert multilingual terminologist. Extract key terms from the text an
 6. Return at most 24 terms. Prioritize recurring technical phrases from the title and abstract. Extract each term once, in order of first appearance.
 
 ### Translation Rules
-1. Translate each term into Simplified Chinese.
+1. Translate each term into {lang}.
 2. Keep proper names in original language unless a well-known translation exists.
 3. Ensure consistent translations.
 
 ### Output Format
 - Return ONLY a valid JSON array.
-- Each element: {"src": "...", "tgt": "..."}.
+- Each element: {{"src": "...", "tgt": "..."}}.
 - No comments, no backticks, no extra text.
 - If no terms: [].
 
 ### Example
 For terms "LLM", "GPT":
 [
-  {"src": "LLM", "tgt": "大语言模型"},
-  {"src": "GPT", "tgt": "GPT"}
+  {{"src": "LLM", "tgt": "{llm_tgt}"}},
+  {{"src": "GPT", "tgt": "GPT"}}
 ]"""
 
-_AUTOGLOSS_CACHE_KEY: Final = (
-    "texlate:autogloss:"
-    + hashlib.sha256(SYSTEM_PROMPT.encode("utf-8")).hexdigest()[:16]
-)
+
+SYSTEM_PROMPT = _build_system_prompt()
+
+
+def _prompt_cache_key(prompt: str) -> str:
+    return (
+        "texlate:autogloss:" + hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+    )
+
 
 _USER_TEMPLATE = """\
 Input Text:
@@ -212,26 +225,29 @@ async def _ask(
     model: str,
     batch: str,
     reasoning_effort: str = "",
+    *,
+    target_lang: str = "Simplified Chinese",
 ) -> ChatResult:
     """单批一次抽取调用（静态 system 指令 + 动态 user 文本）。"""
+    prompt = _build_system_prompt(target_lang)
     user_msg = _USER_TEMPLATE.replace("{text_to_process}", batch)
     with usage_stage("autogloss"):
         return await client.chat(
             model,
             [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": prompt},
                 {"role": "user", "content": user_msg},
             ],
             options=ChatOptions(
                 temperature=EXTRACT_TEMPERATURE,
                 max_tokens=EXTRACT_MAX_TOKENS,
                 reasoning_effort=reasoning_effort,
-                prompt_cache_key=_AUTOGLOSS_CACHE_KEY,
+                prompt_cache_key=_prompt_cache_key(prompt),
             ),
         )
 
 
-async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独立旋钮
+async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort/target_lang 独立旋钮
     texts: Iterable[str],
     client: ChatClient,
     *,
@@ -239,6 +255,7 @@ async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独
     batch_chars: int = EXTRACT_BATCH_CHARS,
     max_batches: int = EXTRACT_MAX_BATCHES,
     reasoning_effort: str = "",
+    target_lang: str = "Simplified Chinese",
 ) -> dict[str, str]:
     """并发多批抽取双语术语并按确定性多数表决返回 ``{en: zh}``。"""
     if batch_chars < 1 or max_batches < 1:
@@ -255,7 +272,9 @@ async def extract_terms(  # noqa: PLR0913 -- corpus + model/batch cap/effort 独
 
     async def _run_batch(i: int, batch: str) -> list[tuple[str, str]]:
         try:
-            r = await _ask(client, model, batch, reasoning_effort)
+            r = await _ask(
+                client, model, batch, reasoning_effort, target_lang=target_lang
+            )
             return _parse_pairs(r.content)
         except (ChatError, TermParseError) as e:
             errors.append(e)

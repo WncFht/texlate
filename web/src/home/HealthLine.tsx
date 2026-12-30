@@ -3,7 +3,7 @@
 
 import { Show } from "solid-js";
 import { isLocalHealth } from "../api/client";
-import { t } from "../i18n";
+import { fmt, t } from "../i18n";
 import type { HomeHealth } from "./health";
 
 export default function HealthLine(props: { hh: HomeHealth }) {
@@ -43,10 +43,7 @@ export default function HealthLine(props: { hh: HomeHealth }) {
                 </Show>
                 <Show when={!local() && serverQueue() != null}>
                     <span class="muted">
-                        {t.home.serverQueue.replace(
-                            "{n}",
-                            String(serverQueue()),
-                        )}
+                        {fmt(t.home.serverQueue, { n: serverQueue()! })}
                     </span>
                 </Show>
             </Show>

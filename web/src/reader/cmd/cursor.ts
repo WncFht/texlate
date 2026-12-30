@@ -184,7 +184,6 @@ export function sentenceText(
     const frag = r.cloneContents();
     for (const el of frag.querySelectorAll(SKIP_SEL)) el.remove();
     const txt = frag.textContent ?? "";
-    r.detach();
     return txt.replace(/^\s+/, "").replace(/\s+$/, "");
 }
 
@@ -202,7 +201,6 @@ export interface CursorDeps {
     otherSents?: SentMark[];
     live?: HTMLElement | null;
     hooks?: CursorHooks;
-    variant?: "roving" | "ad";
     doc?: Document;
     /** 捕获期挂点与浮层让路判定（缺省自动挂 document bubble） */
     capture?: boolean;
@@ -232,7 +230,6 @@ interface CursorBackend {
     readonly body: Element;
     readonly doc: Document;
     readonly side: string | null;
-    readonly variant: "roving" | "ad";
     readonly capture: boolean;
     readonly live: HTMLElement | null;
     readonly hooks?: CursorHooks;
@@ -255,8 +252,7 @@ const paneSideAttr = (el: HTMLElement): string | null =>
     null;
 
 function createCursorModal(backend: CursorBackend): Cursor {
-    const { count, pane, body, doc, side, variant, capture, live, hooks } =
-        backend;
+    const { count, pane, body, doc, side, capture, live, hooks } = backend;
 
     const state: CursorState = {
         mode: "idle",
@@ -321,7 +317,7 @@ function createCursorModal(backend: CursorBackend): Cursor {
         state.selected = -1;
         pane.classList.remove("cursor-on");
         backend.clearHighlight();
-        if (refocus && variant === "roving") pane.focus();
+        if (refocus) pane.focus();
         hooks?.act?.("mode", { mode: "idle" });
     };
 
@@ -492,15 +488,7 @@ function createCursorModal(backend: CursorBackend): Cursor {
 }
 
 export function makeCursor(deps: CursorDeps): Cursor {
-    const {
-        pane,
-        body,
-        otherSents = [],
-        sents,
-        live = null,
-        hooks,
-        variant = "roving",
-    } = deps;
+    const { pane, body, otherSents = [], sents, live = null, hooks } = deps;
     const doc = deps.doc ?? pane.ownerDocument!;
 
     const rangeOf = (idx: number): Range => {
@@ -526,7 +514,6 @@ export function makeCursor(deps: CursorDeps): Cursor {
             const prev = sents[prevCurIdx]?.marker;
             if (prev) {
                 prev.classList.remove("cur", "sel");
-                if (variant === "ad") prev.removeAttribute("aria-selected");
             }
         }
         if (prevSelIdx >= 0 && prevSelIdx !== prevCurIdx) {
@@ -542,7 +529,6 @@ export function makeCursor(deps: CursorDeps): Cursor {
         body,
         doc,
         side: paneSideAttr(pane),
-        variant,
         capture: !!deps.capture,
         live,
         hooks,
@@ -562,7 +548,6 @@ export function makeCursor(deps: CursorDeps): Cursor {
             if (nx && nx.chunkEl === hit.chunkEl) r.setEndBefore(nx.marker);
             else r.setEndAfter(hit.chunkEl.lastChild ?? hit.chunkEl);
             const alt = r.toString().replace(/^\s+|\s+$/g, "");
-            r.detach();
             return {
                 text: alt,
                 side:
@@ -586,18 +571,10 @@ export function makeCursor(deps: CursorDeps): Cursor {
             if (selected) m.marker.classList.add("sel");
             prevCurIdx = idx;
             prevSelIdx = selected ? idx : -1;
-            if (variant === "ad") {
-                pane.setAttribute("aria-activedescendant", m.marker.id);
-                m.marker.setAttribute("aria-selected", "true");
-            }
         },
         scrollTo: (idx) => {
             const m = sents[idx]!;
-            if (variant === "roving") {
-                m.marker.focus({ preventScroll: false });
-            } else {
-                m.marker.scrollIntoView({ block: "nearest" });
-            }
+            m.marker.focus({ preventScroll: false });
         },
         toggleSelect: (idx) => {
             const sel = doc.getSelection?.();
@@ -613,7 +590,6 @@ export function makeCursor(deps: CursorDeps): Cursor {
                 r.endContainer,
                 r.endOffset,
             );
-            r.detach();
             selectedIdx = idx;
             return true;
         },
@@ -621,7 +597,6 @@ export function makeCursor(deps: CursorDeps): Cursor {
             selectedIdx = -1;
             clearPainted();
             doc.getSelection?.()?.removeAllRanges();
-            if (variant === "ad") pane.removeAttribute("aria-activedescendant");
         },
     });
 }
@@ -686,7 +661,6 @@ const createPdfCursorFromSource = (
         body: pane,
         doc,
         side,
-        variant: "roving",
         capture: !!deps.capture,
         live,
         hooks,
@@ -896,7 +870,6 @@ export function createCursorHost(deps: CursorHostDeps): CursorHost {
             sents: sents[side],
             otherSents: sents[other(side)],
             live: deps.liveEl(),
-            variant: "roving",
             capture: true,
             suppressed: deps.suppressed,
             onNotify: notifyToast,

@@ -204,11 +204,12 @@ class TestB3HealthBuildStamp:
 
     def test_health_stamp_keys(self, client: TestClient) -> None:
         body = client.get("/api/health").json()
+        assert body["mode"] == "local"
         assert body["ok"] is True
         # 仓内测试必得非空短哈希——非 git 部署面由
         # test_probe_git_commit_tolerates_non_git 钉 ``""``
         assert body["commit"]
-        assert body["commit"] == http_mod._BUILD_COMMIT  # noqa: SLF001
+        assert body["commit"] == http_mod._probe_git_commit()  # noqa: SLF001
         assert body["started_at"] == http_mod._STARTED_AT  # noqa: SLF001
         # ISO 可解析 + 时区已钉（astimezone 不炸即 aware）
         dt = datetime.fromisoformat(body["started_at"])
@@ -219,12 +220,19 @@ class TestB3HealthBuildStamp:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """无 git/非仓路径 → ``""``（源码树外安装不炸）。"""
-        monkeypatch.setattr("texlate.server.http.errors.shutil.which", lambda _n: None)
-        assert http_mod._probe_git_commit() == ""  # noqa: SLF001
+        http_mod._probe_git_commit.cache_clear()  # noqa: SLF001
+        try:
+            monkeypatch.setattr(
+                "texlate.server.http.errors.shutil.which", lambda _n: None
+            )
+            assert http_mod._probe_git_commit() == ""  # noqa: SLF001
+        finally:
+            http_mod._probe_git_commit.cache_clear()  # noqa: SLF001
 
     def test_server_mode_health_minimal(self, server_client: TestClient) -> None:
-        """server 模式 health = ``{ok, db, queue_depth}`` 深度探活——部署拓扑键仍摘。"""
+        """server 模式 health = ``{mode, ok, db, queue_depth}`` 深度探活——部署拓扑键仍摘。"""
         assert server_client.get("/api/health").json() == {
+            "mode": "server",
             "ok": True,
             "db": True,
             "queue_depth": 0,

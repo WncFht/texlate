@@ -111,7 +111,7 @@ export type Health = LocalHealthResponse | ServerHealthResponse;
 export function isLocalHealth(
     h: Health | null | undefined,
 ): h is LocalHealthResponse {
-    return h != null && "compilers" in h && h.compilers != null;
+    return h != null && h.mode === "local";
 }
 
 // ---------- Discover & Refs ----------

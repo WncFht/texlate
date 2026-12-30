@@ -1,5 +1,5 @@
 // liveFrames —— SSE 帧 → TaskLive 派生态的纯归约件。
-// 自 tasks.ts 拆出：帧折叠（chunk delta 合并 / fixloop 轮次 upsert /
+// 自 tasks.ts 拆出：帧折叠（chunk delta 合并 / fixloop 终态折叠 /
 // logfix 归一）与传输编排无相互依赖，vitest 可绕开 store 直测归约层。
 
 import type {
@@ -16,7 +16,7 @@ import type {
     WarningEvent,
 } from "../api/client";
 
-/** fixloop 修复循环 live 面：round 帧逐轮累积，done 帧落定 verdict/floor_restored */
+/** fixloop 修复循环 live 面：done 帧由 cell 落定 verdict/floor_restored/rounds */
 export interface FixloopLive {
     rounds: FixloopRound[];
     verdict?: string;
@@ -95,24 +95,13 @@ export function mergeChunkItems(
 }
 
 /**
- * fixloop 帧折叠：round 帧按 round.round upsert 进 rounds；done 帧由 e.cell 落定
- * verdict/floor_restored。非法 round 帧（phase="round" 却无 round 载荷）返回 null，
- * 调用方跳过写入。
+ * fixloop 帧折叠：后端 SSE 仅发射 done 帧，由 e.cell 落定
+ * rounds/verdict/floor_restored。
  */
 export function foldFixloop(
     prev: FixloopLive | undefined,
     e: FixloopEvent,
-): FixloopLive | null {
-    if (e.phase === "round") {
-        const r = e.round;
-        if (!r) return null;
-        const cur = prev ?? { rounds: [], done: false };
-        const rounds = cur.rounds.slice();
-        const i = rounds.findIndex((x) => x.round === r.round);
-        if (i >= 0) rounds[i] = r;
-        else rounds.push(r);
-        return { ...cur, rounds };
-    }
+): FixloopLive {
     const cell = e.cell;
     return {
         rounds: cell?.rounds ?? prev?.rounds ?? [],

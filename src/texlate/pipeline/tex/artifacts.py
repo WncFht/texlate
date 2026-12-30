@@ -40,6 +40,7 @@ from texlate.pipeline.tex.pdf_refs import copy_build_pdf, pdf_labels
 from texlate.pipeline.tex.revision import save_revision
 
 if TYPE_CHECKING:
+    import re
     from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
@@ -250,7 +251,6 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
             eng,
             main_rel=main_rel,
             src_dir=base_dir,
-            expect_cjk=False,
             compile_timeout=timeout,
             should_cancel=callbacks.should_cancel,
         )
@@ -317,7 +317,20 @@ def _build_tlxs_sent_groups(
         ph_map = frag_of.get(str(r["chunk_id"])) or {}
 
         def _expand(seg: str, _ph: Mapping[str, str] = ph_map) -> str:
-            return PH_RX.sub(lambda m: _ph.get(m.group(0), m.group(0)), seg)
+            rem = len(_ph) * 2 + 16
+
+            def _sub(text: str, seen: frozenset[str]) -> str:
+                def _repl(m: re.Match[str]) -> str:
+                    nonlocal rem
+                    tok = m.group(0)
+                    if rem <= 0 or tok in seen or tok not in _ph:
+                        return tok
+                    rem -= 1
+                    return _sub(_ph[tok], seen | {tok})
+
+                return PH_RX.sub(_repl, text)
+
+            return _sub(seg, frozenset())
 
         groups = compute_tlxs_groups(
             en_s, zh_s, r.get("sent_groups"), seq_val, _expand, _expand

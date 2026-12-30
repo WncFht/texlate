@@ -2,7 +2,7 @@
 // Track 2B 回归与性能契约测试：
 //   1. readerStore.loadReader() 双流并行无瀑布（info 不等 files/dual.json；preserveReading 不闪 dual；boot 命中缓存终态并行）
 //   2. readerStore refsSig 稳定性（单段重译不清空 refMeta、不重打 POST /api/refs/lookup）
-//   3. HtmlPane buildCiteUsageMapCached WeakMap 缓存（500 段仅重解析变动 1 段）
+//   3. usagesIndex buildCiteUsageMap WeakMap 缓存（500 段仅重解析变动 1 段）
 //   4. taskStore / mergeRichTask：error.message 防截断保护、pollListWanted 单批归并保引用、taskByArxiv O(1) 索引
 //   5. home/health fetchHealthShared 并发去重（finally 释放，绝不永久缓存失败）
 //   6. App.tsx prefetchReader 幂等按需预取
@@ -18,7 +18,8 @@ import {
     type TaskSnapshot,
 } from "../api/client";
 import { createHomeHealth, fetchHealthShared } from "../home/health";
-import { buildCiteUsageMapCached } from "../reader/panes/HtmlPane";
+import { buildCiteUsageMap } from "../reader/cite/usages";
+import { PH_TOKEN_RX } from "../reader/logic/markdown";
 import { createReaderStore, mergeRichTask } from "../reader/state/readerStore";
 import { settingsStore } from "../stores/settings";
 import { mergeTaskError, POLL_INTERVAL_MS, taskStore } from "../stores/tasks";
@@ -594,7 +595,7 @@ describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
     });
 });
 
-describe("3. HtmlPane WeakMap<DualChunk> 缓存", () => {
+describe("3. usagesIndex buildCiteUsageMap WeakMap<DualChunk> 缓存", () => {
     it("500 段中仅替换 1 段对象引用时，只重解析该 1 段", () => {
         const chunks: DualChunk[] = Array.from({ length: 500 }, (_, i) => ({
             seq: i,
@@ -603,43 +604,28 @@ describe("3. HtmlPane WeakMap<DualChunk> 缓存", () => {
             status: "ok",
             ph: i === 10 ? { "[[CITE_0]]": "\\cite{k1}" } : undefined,
         }));
-        const calls: number[] = [];
-        const spyParser = (c: DualChunk) => {
-            calls.push(c.seq);
-            return {
-                bucket: c.src_file ?? "",
-                citeNums: c.seq === 10 ? [0] : [],
-                hasTokens: c.seq === 10,
-                occs:
-                    c.seq === 10
-                        ? [
-                              {
-                                  seq: 10,
-                                  charOff: 4,
-                                  enLen: 26,
-                                  keys: ["k1"],
-                                  text: "See k1.",
-                                  zhText: "见 k1。",
-                                  chunk: c,
-                              },
-                          ]
-                        : [],
-                bibs: [],
-            };
-        };
+        const spy = vi.spyOn(String.prototype, "matchAll");
 
-        const map1 = buildCiteUsageMapCached(chunks, spyParser);
-        expect(calls).toHaveLength(500);
+        const scanned = () =>
+            spy.mock.calls
+                .map(([rx], i) =>
+                    rx === PH_TOKEN_RX ? spy.mock.contexts[i] : null,
+                )
+                .filter((s): s is string => s !== null);
+
+        const enSet = new Set(chunks.map((c) => c.en));
+        const map1 = buildCiteUsageMap({ chunks });
+        expect(new Set(scanned().filter((s) => enSet.has(s))).size).toBe(500);
         expect(map1.hasTokens).toBe(true);
         expect(map1.byKey.get("k1")?.length).toBe(1);
 
-        calls.length = 0;
+        spy.mockClear();
         // 单段重译：仅 seq=42 生成新对象，其余 499 段引用原样复用
         const nextChunks = chunks.map((c) =>
             c.seq === 42 ? { ...c, zh: "重译后的第 42 段" } : c,
         );
-        const map2 = buildCiteUsageMapCached(nextChunks, spyParser);
-        expect(calls).toEqual([42]);
+        const map2 = buildCiteUsageMap({ chunks: nextChunks });
+        expect(scanned()).toEqual(["Paragraph 42."]);
         expect(map2.hasTokens).toBe(true);
         expect(map2.byKey.get("k1")?.length).toBe(1);
     });

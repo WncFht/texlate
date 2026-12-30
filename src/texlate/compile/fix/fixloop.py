@@ -400,7 +400,6 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
     *,
     main_rel: str | None = None,
     src_dir: Path | None = None,
-    expect_cjk: bool = True,
     max_rounds: int = 8,
     clean_err_max: int = 3,
     compile_timeout: float = 120.0,
@@ -415,7 +414,6 @@ def run_fixloop(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 编译修复主状�
     skip_precheck: bool = False,
 ) -> FixOutcome:
     """运行纯 Python 编译修复循环（3 Gate + 4 Precheck + 41 Loop 规则）。"""
-    _ = expect_cjk
     proj_id = corpus_id or project
     rel = _resolve_main_rel(wdir, main_rel)
     if not rel:

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gzip
-import io
 import re
 import tarfile
 import zipfile
@@ -15,10 +14,6 @@ from texlate.arxiv.sniff import (
     GZIP_MAGIC,
     MAX_INFLATED,
     PDF_MAGIC,
-    BlobKind,
-    SniffError,
-    SniffResult,
-    sniff,
 )
 from texlate.arxiv.unpack import (
     MAX_FILE_BYTES,
@@ -173,17 +168,6 @@ def _unpack_zip_zf(zf: zipfile.ZipFile, dest: Path) -> list[str]:
     return warnings
 
 
-def unpack_zip(data: bytes, dest: Path) -> list[str]:
-    """流式安全解包 zip，拦截路径逃逸、超量文件与真实解压字节超限。"""
-    try:
-        zf = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as e:
-        msg = f"corrupt zip: {e}"
-        raise UnpackError(msg) from e
-    with zf:
-        return _unpack_zip_zf(zf, dest)
-
-
 def unpack_zip_path(path: Path, dest: Path) -> list[str]:
     """直接从磁盘路径流式解包 zip（避免把 80MB 上传包整体读入内存）。"""
     try:
@@ -209,16 +193,6 @@ def _zip_kind_from_zf(zf: zipfile.ZipFile) -> str:
             head = b""  # 加密/坏成员退回 upload_tex 交解包处报错
     if head == b"application/epub+zip" or "META-INF/container.xml" in names:
         return "epub"
-    return "upload_tex"
-
-
-def _zip_kind(data: bytes) -> str:
-    """PK 容器细分：docx/epub/upload_tex（坏 zip 交解包处报错）。"""
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            return _zip_kind_from_zf(zf)
-    except zipfile.BadZipFile:
-        pass  # 坏 zip 交给 upload_tex 路在解包处报错
     return "upload_tex"
 
 
@@ -270,32 +244,6 @@ def _validate_gzip_path(path: Path, *, max_inflated: int = MAX_INFLATED) -> bool
                     return True
     except (OSError, EOFError, zlib.error):
         return False
-
-
-def _classify_upload(data: bytes, filename: str) -> tuple[str, SniffResult | None]:
-    r"""按魔数与内容将上传载荷分类为 ``(类别, SniffResult | None)``。"""
-    if data[:4] == b"%PDF":
-        return "pdf", None
-    if data[:4] == b"PK\x03\x04":
-        return "zip", None
-    try:
-        s = sniff(data)
-    except SniffError:
-        return "unknown", None
-    if s.kind in (BlobKind.TAR, BlobKind.SINGLE):
-        return s.kind.value, s
-    text = filename.lower().endswith((".tex", ".ltx", ".latex", ".txt"))
-    return ("text", None) if text or _looks_text(data) else ("unknown", None)
-
-
-def sniff_upload(data: bytes, filename: str) -> str:
-    """上传魔数路由：``upload_pdf|upload_tex|docx|epub|unknown``。"""
-    kind, _s = _classify_upload(data, filename)
-    if kind == "pdf":
-        return "upload_pdf"
-    if kind == "zip":
-        return _zip_kind(data)
-    return "unknown" if kind == "unknown" else "upload_tex"
 
 
 def sniff_upload_path(path: Path, filename: str) -> str:

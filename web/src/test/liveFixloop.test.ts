@@ -1,5 +1,5 @@
 // fixloop/logfix SSE 帧 → TaskLive 合并语义回归测试：
-// round 帧按 round 号去重 append；done 帧由 cell 落定；logfix 按 phase 透传；终态收敛不清这两个字段。
+// fixloop done 帧由 cell 落定；logfix 按 phase 透传；终态收敛不清这两个字段。
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -43,38 +43,10 @@ afterEach(() => {
 });
 
 describe("fixloop 帧合并", () => {
-    it("round 帧按 round 号 append；同号帧顶替（不重复入列）", async () => {
-        used.push("f1");
-        taskStore.watch("f1");
-        const h = handlersOf(mocks, 0);
-        h.fixloop?.({
-            phase: "round",
-            round: { round: 1, n_errors: 5, category: "missing_file" },
-        });
-        h.fixloop?.({
-            phase: "round",
-            round: { round: 2, n_errors: 2, sec: 3.5 },
-        });
-        h.fixloop?.({
-            phase: "round",
-            round: { round: 2, n_errors: 2, sec: 4.1, died: true },
-        });
-        const f = taskStore.live("f1")!.fixloop!;
-        expect(f.done).toBe(false);
-        expect(f.rounds).toEqual([
-            { round: 1, n_errors: 5, category: "missing_file" },
-            { round: 2, n_errors: 2, sec: 4.1, died: true },
-        ]);
-    });
-
     it("done 帧 cell 落定 verdict/floor_restored/rounds", async () => {
         used.push("f2");
         taskStore.watch("f2");
         const h = handlersOf(mocks, 0);
-        h.fixloop?.({
-            phase: "round",
-            round: { round: 1, n_errors: 3 },
-        });
         h.fixloop?.({
             phase: "done",
             cell: {
@@ -94,14 +66,18 @@ describe("fixloop 帧合并", () => {
         expect(f.rounds).toHaveLength(2);
     });
 
-    it("done 帧 cell 不带 rounds → 保留 round 帧累积的 rounds", async () => {
+    it("done 帧 cell 不带 rounds → 保留此前 rounds", async () => {
         used.push("f4");
         taskStore.watch("f4");
         const h = handlersOf(mocks, 0);
-        h.fixloop?.({ phase: "round", round: { round: 1, n_errors: 2 } });
+        h.fixloop?.({
+            phase: "done",
+            cell: { rounds: [{ round: 1, n_errors: 2 }], verdict: "clean" },
+        });
         h.fixloop?.({ phase: "done", cell: { verdict: "stuck" } });
         const f = taskStore.live("f4")!.fixloop!;
         expect(f.done).toBe(true);
+        expect(f.verdict).toBe("stuck");
         expect(f.rounds).toEqual([{ round: 1, n_errors: 2 }]);
     });
 

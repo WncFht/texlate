@@ -318,7 +318,6 @@ describe("Track B: FloatBar 顺序、chunk.retx 与 sel.arxiv 互斥", () => {
                 capture: () => ({ page: 1, fraction: 0 }),
                 jump: vi.fn(),
                 scrollTopFor: () => 0,
-                openFind: vi.fn(),
             };
             const dual = {
                 chunks: [
@@ -446,7 +445,6 @@ describe("Track B: DOM/HTML 公式交互守卫 + 展示公式微标 + approx 回
                     capture: () => ({ page: 1, fraction: 0 }),
                     jump: vi.fn(),
                     scrollTopFor: () => 0,
-                    openFind: vi.fn(),
                 } as never,
             });
             const reg = registerCommands(new Registry<CmdCtx>());
@@ -732,7 +730,6 @@ describe("Track B: PDF d=1 展示公式叠加框 & alignController 让位", () =
             capture: () => ({ page: 1, fraction: 0 }),
             jump: vi.fn(),
             scrollTopFor: () => 0,
-            openFind: vi.fn(),
         };
 
         const align = createPdfAlignBinding({

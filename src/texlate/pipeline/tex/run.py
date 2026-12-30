@@ -216,6 +216,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                     client,
                     config.model or getattr(tr, "model", ""),
                     reasoning_effort=str(getattr(tr, "reasoning_effort", "") or ""),
+                    target_lang=tgt_lang_name(config.target_lang),
                 )
                 if ag_on and client is not None
                 else None

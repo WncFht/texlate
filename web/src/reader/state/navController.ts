@@ -1,6 +1,6 @@
 // state/navController —— 导航与同步控制器（Strict DAG 第 2 层，仅依赖 readerStore）。
 // 收拢原 host/navPosition + host/syncZoom + host/modeSwitch：
-// 单一统一配对 NavStack + 跨 PDF 目标坐标/引用安全映射 + 历史感知的 returnToSrc。
+// 单一统一配对 NavStack + 跨 PDF 目标坐标/引用安全映射。
 
 import {
     batch,
@@ -13,7 +13,7 @@ import {
     untrack,
 } from "solid-js";
 import { api, type ReadingState } from "../../api/client";
-import { currentHistoryFrom, goBack, navSeq, route } from "../../router";
+import { currentHistoryFrom, navSeq, route } from "../../router";
 import { taskStore } from "../../stores/tasks";
 import type { Mode } from "../chrome/Toolbar";
 import { other, type DocId, type Pos } from "../logic/alignment";
@@ -68,6 +68,12 @@ export function createNavController(store: ReaderStore) {
 
     const pendingMirror = new Map<DocId, PendingMirrorItem>();
     const mirrorTimers = new Map<DocId, number>();
+    const navHoldTimers = new Set<number>();
+    const clearNavHoldTimers = () => {
+        for (const id of navHoldTimers) window.clearTimeout(id);
+        navHoldTimers.clear();
+        navHolds = 0;
+    };
     const clearMirrorTimer = (side: DocId) => {
         const id = mirrorTimers.get(side);
         if (id != null) {
@@ -108,9 +114,11 @@ export function createNavController(store: ReaderStore) {
         navHolds++;
         bumpMute(600);
         engine?.holdAfterJump();
-        window.setTimeout(() => {
+        const id = window.setTimeout(() => {
+            navHoldTimers.delete(id);
             navHolds = Math.max(0, navHolds - 1);
         }, 600);
+        navHoldTimers.add(id);
     };
 
     const samePos = (a: Pos, b: Pos): boolean =>
@@ -442,10 +450,6 @@ export function createNavController(store: ReaderStore) {
         return r.seq ?? null;
     });
 
-    const returnToSrc = () => {
-        goBack();
-    };
-
     const applyNavEntry = (entry: NavEntry, field: "pre" | "post") => {
         onNavBegin();
         let jumpedVisible = false;
@@ -681,12 +685,10 @@ export function createNavController(store: ReaderStore) {
             if (next === "split" || next === s) continue;
             const h = store.handles()[s];
             if (!h || !("escOpen" in h) || !("escClose" in h)) continue;
-            for (const layer of ["cite", "find", "info"] as const) {
-                try {
-                    if (h.escOpen?.(layer)) h.escClose?.(layer);
-                } catch {
-                    /* 拆解期跳过 */
-                }
+            try {
+                if (h.escOpen?.("cite")) h.escClose?.("cite");
+            } catch {
+                /* 拆解期跳过 */
             }
         }
     };
@@ -833,6 +835,7 @@ export function createNavController(store: ReaderStore) {
         if (driftRaf) window.cancelAnimationFrame(driftRaf);
         if (modeSyncRaf) window.cancelAnimationFrame(modeSyncRaf);
         clearAllMirrorTimers();
+        clearNavHoldTimers();
         flushSave();
     });
 
@@ -858,7 +861,6 @@ export function createNavController(store: ReaderStore) {
         navFwd,
         deepSeqTarget,
         fromTask,
-        returnToSrc,
         saveNow,
         persistPosition,
         clearSaveTimer,

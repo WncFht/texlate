@@ -1,6 +1,6 @@
 // keymap + EscStack —— 阅读器唯一键盘分发器与统一 Esc 层栈。
 // 合并原 chrome/keymap.ts + sel/escstack.ts，删除死键 t / sel:xlat。
-// 所有浮层（editor > cite > find > menu > info > help > sel > sent）经此单一 EscStack
+// 所有浮层（lightbox > cite > find > menu > help > sel > sent）经此单一 EscStack
 // 逐层塌陷，不再在卡片/面板/DocInfo 里各自挂零散 Escape 监听。
 
 import { collapseSelection, hasLiveSelection } from "./hitContext";
@@ -9,11 +9,9 @@ import { collapseSelection, hasLiveSelection } from "./hitContext";
 
 export const ESC_ORDER = [
     "lightbox",
-    "editor",
     "cite",
     "find",
     "menu",
-    "info",
     "help",
     "sel",
     "sent",
@@ -106,7 +104,6 @@ export interface KeymapHooks {
     inFindbar?(target: EventTarget | null): boolean;
     hasSelection?(): boolean;
     onCite?(target: EventTarget | null): boolean;
-    pdfjs?(): { armed?: boolean; selected?: boolean };
     timing?(ms: number): void;
 }
 
@@ -162,15 +159,9 @@ export function attachReaderKeys(
             !!(t as Element | null)?.closest?.(
                 "a[href^='#bib.'], a.cite-ref, .ltx_cite",
             ));
-    const pdfjs = hooks.pdfjs ?? (() => ({ armed: false, selected: false }));
-
     const stack = opts.stack ?? new EscStack();
     if (!opts.stack) {
-        stack.bind("editor", {
-            isOpen: () => !!pdfjs().selected,
-            passive: true,
-        });
-        for (const layer of ["cite", "find", "menu", "info", "help"] as const)
+        for (const layer of ["cite", "find", "menu", "help"] as const)
             stack.bind(layer, {
                 isOpen: () => hooks.isOpen?.(layer) ?? false,
                 close: () => hooks.close?.(layer),
@@ -185,22 +176,27 @@ export function attachReaderKeys(
     }
 
     const onKey = (e: KeyboardEvent): void => {
-        const t0 = performance.now();
-        const ctx = ctxName(e.target);
-        const done = (action: string) =>
-            hooks.act?.("dispatch", {
+        const dbg = !!hooks.act;
+        const t0 = dbg ? performance.now() : 0;
+        const ctx = dbg ? ctxName(e.target) : "";
+        const done = (action: string) => {
+            if (!dbg) return;
+            hooks.act!("dispatch", {
                 key: e.key,
                 ctx,
                 action,
                 ms: performance.now() - t0,
             });
-        const pass = () =>
-            hooks.act?.("dispatch", {
+        };
+        const pass = () => {
+            if (!dbg) return;
+            hooks.act!("dispatch", {
                 key: e.key,
                 ctx,
                 action: "pass",
                 ms: performance.now() - t0,
             });
+        };
 
         // 0. lightbox modal：仅放行 Esc 入统一 EscStack，拦截 Ctrl/Cmd+F 与 Tab 焦点逃逸
         if (stack.isOpen("lightbox") && e.key !== "Escape") {
@@ -252,7 +248,7 @@ export function attachReaderKeys(
             pass();
             return;
         }
-        // 3. 输入控件（.findbar 内 Esc 放行入统一 EscStack，按 editor > cite > find 塌层）
+        // 3. 输入控件（.findbar 内 Esc 放行入统一 EscStack，按 cite > find 塌层）
         if (inInput(e.target) && !(e.key === "Escape" && inFindbar(e.target))) {
             pass();
             return;
@@ -308,12 +304,7 @@ export function attachReaderKeys(
             pass();
             return;
         }
-        // 10. pdf.js 编辑器选中态占有 Backspace/Delete
-        if (pdfjs().selected && (e.key === "Backspace" || e.key === "Delete")) {
-            done("pdfjs:own");
-            return;
-        }
-        // 11. 快捷键映射表
+        // 10. 快捷键映射表
         switch (e.key) {
             case "l":
             case "L":

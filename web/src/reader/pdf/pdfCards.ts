@@ -40,7 +40,7 @@ import {
     type RectLike,
 } from "../cards/PopoverCard";
 import type { KeptRef } from "../../api/client";
-import { currentLang, t } from "../../i18n";
+import { currentLang, fmt, t } from "../../i18n";
 
 export interface CardState {
     rect: DOMRect;
@@ -443,7 +443,7 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
             const entry = deps.citeIndex()?.lookup(dest);
             a.setAttribute(
                 "aria-label",
-                t.cite.linkAria.replace("{n}", entry?.label ?? dest.slice(5)),
+                fmt(t.cite.linkAria, { n: entry?.label ?? dest.slice(5) }),
             );
         };
         const ANCHOR_SEL = "section.linkAnnotation a[href^='#']";

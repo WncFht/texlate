@@ -47,6 +47,9 @@ describe("precheckUpload —— 客户端预检（U14）", () => {
             "a.tex",
             "a.pdf",
             "a.docx",
+            "a.ltx",
+            "a.latex",
+            "a.txt",
             "a.epub",
             "a.zip",
             "a.tgz",
@@ -58,7 +61,7 @@ describe("precheckUpload —— 客户端预检（U14）", () => {
     });
 
     it("白名单外扩展名报错", () => {
-        expect(precheckUpload(new File(["x"], "a.txt"))).toBeTruthy();
+        expect(precheckUpload(new File(["x"], "a.bin"))).toBeTruthy();
         expect(precheckUpload(new File(["x"], "a.exe"))).toBeTruthy();
     });
 

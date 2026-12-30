@@ -215,19 +215,17 @@ describe("snapshotHit: math/chunk/caps lanes", () => {
         const hit = snapshotHit(q("#paneEn"), null);
         expect(hit.caps).toEqual({
             findInPane: false,
-            assist: false,
             retx: false,
             discover: false,
             navBack: false,
             navFwd: false,
-            linkScheme: false,
         });
         const hit2 = snapshotHit(q("#paneEn"), null, {
             caps: { retx: true, navBack: true },
         });
         expect(hit2.caps.retx).toBe(true);
         expect(hit2.caps.navBack).toBe(true);
-        expect(hit2.caps.assist).toBe(false); // assist 只能经 caps 显式翻
+        expect(hit2.caps.discover).toBe(false);
     });
 });
 

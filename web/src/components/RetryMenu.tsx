@@ -4,12 +4,12 @@
 import { For } from "solid-js";
 import { ENGINE_NAMES } from "../api/client";
 import { bindMenuDismiss, menuRoving } from "./menuNav";
-import { t } from "../i18n";
+import { fmt, t } from "../i18n";
 
-/** ↻ 迷你菜单引擎子项：auto 对应 null（options 不带 engine 键，后端按已存决议） */
-const RETRY_ENGINES: { key: string | null; label: string }[] = ENGINE_NAMES.map(
+/** ↻ 迷你菜单引擎子项：显式传回引擎名（含 "auto"）以覆盖已存 engine_resolved */
+const RETRY_ENGINES: { key: string; label: string }[] = ENGINE_NAMES.map(
     (eng) => ({
-        key: eng === "auto" ? null : eng,
+        key: eng,
         label: eng === "auto" ? t.home.engineAuto : eng,
     }),
 );
@@ -17,13 +17,13 @@ const RETRY_ENGINES: { key: string | null; label: string }[] = ENGINE_NAMES.map(
 /**
  * ↻ 重试迷你菜单本体——仅打开期挂载，dismiss 监听（外点/Escape）随
  * 组件生灭不占全局；roving/Tab 走 menuNav 共享契约。
- * onPick(undefined)=裸重试、null=auto、字符串=指定引擎。
+ * onPick(undefined)=裸重试、字符串（含 "auto"）=指定引擎。
  */
 export default function RetryMenu(props: {
     wrap(): HTMLElement | undefined;
     trigger(): HTMLElement | undefined;
     onClose(): void;
-    onPick(engine?: string | null): void;
+    onPick(engine?: string): void;
 }) {
     bindMenuDismiss({
         open: () => true,
@@ -55,7 +55,7 @@ export default function RetryMenu(props: {
                         class="retry-item"
                         onClick={() => props.onPick(eng.key)}
                     >
-                        {t.home.retryAs.replace("{engine}", eng.label)}
+                        {fmt(t.home.retryAs, { engine: eng.label })}
                     </button>
                 )}
             </For>

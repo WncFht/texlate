@@ -904,7 +904,6 @@ export default function ReaderShell(props: ReaderShellProps) {
                                 flex: "none",
                                 width: "5px",
                                 "margin-inline": "-2px",
-                                "z-index": 7,
                             }}
                             onPointerDown={(e) => {
                                 const pe = panesEl();

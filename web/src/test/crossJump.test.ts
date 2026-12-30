@@ -366,13 +366,7 @@ describe("持久化 .sa-active 生命周期、拖拽/修饰键守卫与暗色纸
         expect(en1.classList.contains("sa-active")).toBe(true);
         expect(zh1.classList.contains("sa-active")).toBe(true);
 
-        // 3) 按 Escape → 全部清空
-        document.dispatchEvent(
-            new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-        );
-        expect(document.querySelectorAll(".sa-active")).toHaveLength(0);
-
-        // 4) 再次激活后点击空白背景 → 清空
+        // 3) 再次激活后点击空白背景 → 清空
         en0.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         expect(document.querySelectorAll(".sa-active")).toHaveLength(2);
         en.querySelector(".empty-gap")!.dispatchEvent(
@@ -382,10 +376,10 @@ describe("持久化 .sa-active 生命周期、拖拽/修饰键守卫与暗色纸
         s.destroy();
     });
 
-    it("统一 EscStack：handleEsc=false 时由 EscStack 以最低优先级（sent）收口，不与上层浮层双塌", async () => {
+    it("统一 EscStack：SentAlignSession 不自绑 Escape，由 EscStack 以最低优先级（sent）收口，不与上层浮层双塌", async () => {
         const en = paneBody(`<div data-chunk="c0"><p>One. Two.</p></div>`);
         const zh = paneBody(`<div data-chunk="c0"><p>一。二。</p></div>`);
-        const s = new SentAlignSession({ handleEsc: false });
+        const s = new SentAlignSession();
         await s.mountSide("en", en);
         await s.mountSide("zh", zh);
 
@@ -414,7 +408,7 @@ describe("持久化 .sa-active 生命周期、拖拽/修饰键守卫与暗色纸
         );
         expect(s.hasActive()).toBe(true);
 
-        // 直接派发裸 document Escape：handleEsc=false 不应私自清空
+        // 直接派发裸 document Escape：SentAlignSession 不应私自清空
         document.dispatchEvent(
             new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
         );

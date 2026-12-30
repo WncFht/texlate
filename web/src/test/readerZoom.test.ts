@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => {
         capture: vi.fn(),
         jump: vi.fn(),
         scrollTopFor: () => null as number | null,
-        openFind: vi.fn(),
     });
     const stub =
         (kind: "pdf" | "html") =>

@@ -7,7 +7,7 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import pytest
-from conftest import force_status, mk_api_task, reg_artifact
+from conftest import mk_api_task, reg_artifact
 from fastapi import FastAPI
 from fastapi.responses import Response
 from starlette.testclient import TestClient
@@ -75,19 +75,25 @@ class TestSelectiveGZip:
         assert len(r.json()["tasks"]) == _TASK_COUNT
 
     def test_sse_stream_not_gzipped(self, client: TestClient) -> None:
-        tid = mk_api_task(client, ARXIV)
+        tid = mk_api_task(client, ARXIV, headers={"X-Texlate-Key": "sk-test"})
         bus = client.app.state.bus
-        force_status(client, tid, "done")
-        # 写入超阈值载荷，确保未跳过压缩时会触发 GZip 编码。
+        client.portal.call(
+            partial(client.app.state.store.transition, tid, "done", force=True)
+        )
+        # seq=1 为锚点；Last-Event-ID=1 确定性重放超阈值 stage 与 done，验证跳过 GZip。
+        client.portal.call(partial(bus.publish, tid, "stage", {"stage": "init"}))
         client.portal.call(
             partial(bus.publish, tid, "stage", {"stage": "parsing", "pad": "x" * 2048})
         )
         client.portal.call(partial(bus.publish, tid, "done", {"status": "done"}))
-
         with client.stream(
             "GET",
             f"/api/task/{tid}",
-            headers={"Accept": "text/event-stream", "Accept-Encoding": "gzip"},
+            headers={
+                "Accept": "text/event-stream",
+                "Accept-Encoding": "gzip",
+                "Last-Event-ID": "1",
+            },
         ) as r:
             assert r.status_code == HTTPStatus.OK
             assert r.headers["content-type"].startswith("text/event-stream")

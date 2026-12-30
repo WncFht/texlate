@@ -90,8 +90,6 @@ export interface SentAlignDeps {
     };
     debounceMs?: number;
     flashMs?: number;
-    /** 是否自行监听 document Escape 清除持久高亮（接入统一 EscStack 时置 false，默认 true） */
-    handleEsc?: boolean;
 }
 
 const DEFAULT_FLASH_MS = 900;
@@ -105,32 +103,8 @@ export class SentAlignSession {
     private flashEls: Element[] = [];
     private flashTimer = 0;
     private jumpGen = 0;
-    private keyBound = false;
 
     constructor(private deps: SentAlignDeps = {}) {}
-
-    private onKeyDown = (e: KeyboardEvent): void => {
-        if (e.key === "Escape" && this.activeEls.length) {
-            this.clearActive();
-        }
-    };
-
-    private ensureKeyListener(): void {
-        if (
-            this.deps.handleEsc === false ||
-            this.keyBound ||
-            typeof document === "undefined"
-        )
-            return;
-        document.addEventListener("keydown", this.onKeyDown);
-        this.keyBound = true;
-    }
-
-    private detachKeyListener(): void {
-        if (!this.keyBound || typeof document === "undefined") return;
-        document.removeEventListener("keydown", this.onKeyDown);
-        this.keyBound = false;
-    }
 
     sideState(side: SaSide): ReadonlyMap<string, ChunkState> | null {
         return this.sides.get(side)?.chunks ?? null;
@@ -146,7 +120,6 @@ export class SentAlignSession {
         } = {},
     ): Promise<void> {
         this.unmountSide(side);
-        this.ensureKeyListener();
         const st: SideState = {
             body,
             scroller: opts.scroller ?? body,
@@ -185,12 +158,10 @@ export class SentAlignSession {
                 for (const cs of os.chunks.values())
                     this.writeBeads(otherSide(side), cs, null);
         }
-        if (this.sides.size === 0) this.detachKeyListener();
     }
 
     destroy(): void {
         for (const s of ["en", "zh"] as const) this.unmountSide(s);
-        this.detachKeyListener();
         window.clearTimeout(this.flashTimer);
         this.clearFlash();
         this.clearActive();

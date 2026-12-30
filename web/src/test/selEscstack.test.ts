@@ -1,7 +1,6 @@
 // selEscstack —— Esc 层栈单塌语义（预研 12 层栈剧本的纯逻辑面）。
-// 契约：优先级序固定（editor>cite>find>menu>info>help>sel）——「最内层
-// 先塌」而非「最后开先塌」；一次 collapseTop 恰好塌一层；passive 层
-// （editor）只记账不消费——不 close、不动标记，事件穿透给 pdf.js。
+// 契约：优先级序固定（lightbox>cite>find>menu>help>sel>sent）——「最内层
+// 先塌」而非「最后开先塌」；一次 collapseTop 恰好塌一层。
 
 import { describe, expect, it } from "vitest";
 import { EscStack, ESC_ORDER, type EscLayer } from "../reader/cmd/keymap";
@@ -63,47 +62,12 @@ describe("EscStack single-collapse", () => {
         const seq = [stack.collapseTop()?.layer, stack.collapseTop()?.layer];
         expect(seq).toEqual(["menu", "help"]);
     });
-    it("STACKS 剧本：info+menu → [[menu],[info]]", () => {
-        const { stack, openQuery } = mk();
-        openQuery("info");
-        openQuery("menu");
-        const seq = [stack.collapseTop()?.layer, stack.collapseTop()?.layer];
-        expect(seq).toEqual(["menu", "info"]);
-    });
     it("STACKS 剧本：cite+find → [[cite],[find]]", () => {
         const { stack, openQuery } = mk();
         openQuery("cite");
         openQuery("find");
         const seq = [stack.collapseTop()?.layer, stack.collapseTop()?.layer];
         expect(seq).toEqual(["cite", "find"]);
-    });
-    it("passive editor: consumed=false, no close, flag untouched", () => {
-        const { stack, closed, openQuery } = mk();
-        let selected = true;
-        stack.bind("editor", {
-            isOpen: () => selected,
-            passive: true,
-            close: () => closed.push("editor"), // 不应被调
-        });
-        openQuery("cite");
-        const r = stack.collapseTop();
-        expect(r).toEqual({ layer: "editor", consumed: false });
-        expect(closed).toEqual([]); // passive 不 close
-        expect(stack.isOpen("editor")).toBe(true); // 记账层态不动（宿主回写）
-        expect(stack.isOpen("cite")).toBe(true); // 下层不连带塌
-        // 宿主（pdf.js）自己做 unselectAll → 回写 selected=false 后轮到 cite
-        selected = false;
-        expect(stack.collapseTop()).toEqual({ layer: "cite", consumed: true });
-    });
-    it("STACKS 剧本：editor+cite → [[editor],[cite]]", () => {
-        const { stack, openQuery } = mk();
-        let selected = true;
-        stack.bind("editor", { isOpen: () => selected, passive: true });
-        openQuery("cite");
-        const s1 = stack.collapseTop();
-        expect(s1).toEqual({ layer: "editor", consumed: false });
-        selected = false; // window 级 pdf.js unselectAll 已跑
-        expect(stack.collapseTop()?.layer).toBe("cite");
     });
     it("query-model isOpen is live — closed layers are skipped", () => {
         const { stack, layers, openQuery } = mk();
@@ -131,11 +95,9 @@ describe("EscStack single-collapse", () => {
     it("ESC_ORDER exposes the canonical priority", () => {
         expect([...ESC_ORDER]).toEqual([
             "lightbox",
-            "editor",
             "cite",
             "find",
             "menu",
-            "info",
             "help",
             "sel",
             "sent",

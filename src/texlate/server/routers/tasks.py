@@ -18,6 +18,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from texlate.arxiv.fetch import ARXIV_HOST, DEFAULT_UA, _parse_head, _src_url
 from texlate.arxiv.id import normalize_arxiv_id, valid_id
+from texlate.pipeline.config import zh_slot
 from texlate.pipeline.share import task_cache_key
 from texlate.server.common import confine_task_path, slim_terminal_tasks
 from texlate.server.events import sse_frame
@@ -337,6 +338,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         async def gen() -> AsyncIterator[dict[str, Any]]:
             snap = deps.snapshot(task_id)
             yield sse_frame({"seq": 0, "type": "snapshot", "data": snap})
+            if snap["status"] in TERMINAL_STATUSES and last_id <= 0:
+                return
             async for ev in deps.bus.stream(task_id, last_event_id=last_id):
                 yield sse_frame(ev)
 
@@ -408,7 +411,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                         "kind": r["kind"],
                         "status": r["status"],
                         "en": r.get("src_text") or "",
-                        "zh": r.get("translation") or "",
+                        "zh": zh_slot(r),
                     }
                     for r in rows
                 ],
@@ -708,6 +711,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 "invalid_transition",
             )
         deps.runner.secrets.pop(task_id, None)
+        deps.release_ip_quota(task_id)
         await deps.drop_task_dir(task_id)
         return JSONResponse({"task_id": task_id, "status": "deleted"})
 

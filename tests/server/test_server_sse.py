@@ -199,9 +199,10 @@ class TestHttpSse:
         snap = json.loads(lines[2].removeprefix("data: "))
         assert snap["task_id"] == tid
         events = [ln[7:] for ln in lines if ln.startswith("event:")]
-        assert events == ["snapshot", "stage", "done"]
+        # 终态任务首帧 snapshot 后直接结束，不再重放历史事件
+        assert events == ["snapshot"]
         ids = [ln[4:] for ln in lines if ln.startswith("id: ")]
-        assert ids == ["0", "1", "2"]
+        assert ids == ["0"]
 
     def test_live_publish_then_done(self, client: TestClient) -> None:
         """订阅建立后的 publish 走实时队列扇出。"""
@@ -241,7 +242,7 @@ class TestHttpSse:
         )
         client.portal.call(partial(bus.publish, tid, "stage", {"stage": "a"}))
         client.portal.call(partial(bus.publish, tid, "done", {"status": "done"}))
-        # Last-Event-ID=1 → 只重放 done；done 即终流
+        # Last-Event-ID=1 > 0 → 即使终态仍经 HTTP 续传重放 done 并收尾
         with client.stream(
             "GET",
             f"/api/task/{tid}",

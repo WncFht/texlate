@@ -128,17 +128,16 @@ class FixloopCell(BaseModel):
 class FixloopEventData(BaseModel):
     """``event: fixloop`` 载荷。"""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
-    phase: Literal["round", "done"] = "done"
-    round: FixloopRound | None = omit_none()
+    phase: Literal["done"] = "done"
     cell: FixloopCell | None = omit_none()
 
 
 class LogfixEventData(BaseModel):
     """``event: logfix`` 载荷。"""
 
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="forbid")
 
     phase: Literal["start", "progress", "done"] = "done"
     message: str | None = omit_none()

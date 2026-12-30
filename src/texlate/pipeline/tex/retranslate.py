@@ -105,7 +105,11 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
 ) -> RetranslateResult:
     """重译单个文本块，构建 ``builds/rev-<N+1>-<eng>-<id>/``，回放修复补丁并原子发布。"""
     cb = callbacks or PipelineCallbacks()
-    target = next((r for r in chunk_rows if int(r["seq"]) == target_seq), None)
+    hit = next(
+        ((i, r) for i, r in enumerate(chunk_rows) if int(r["seq"]) == target_seq),
+        None,
+    )
+    target_idx, target = hit if hit is not None else (-1, None)
     target_cid = str(target["chunk_id"]) if target is not None else ""
     result = RetranslateResult(
         ok=False,
@@ -225,7 +229,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
         }
         updated_trans[target_cid] = chunk_res.translation
         updated_rows = [dict(r) for r in chunk_rows]
-        updated_rows[target_seq].update(
+        updated_rows[target_idx].update(
             status="ok",
             translation=chunk_res.translation,
             error_code=None,
@@ -233,7 +237,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
             if chunk_res.warnings
             else None,
         )
-        updated_rows[target_seq].pop("sent_groups", None)
+        updated_rows[target_idx].pop("sent_groups", None)
         sg_by_cid = _sent_groups_by_cid(updated_rows)
         seq_marks_on = _seq_marks_enabled(config)
 

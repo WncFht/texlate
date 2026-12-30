@@ -1,10 +1,6 @@
 // @vitest-environment jsdom
 // selKeymap —— attachReaderKeys 对拍 2026-09-22 键位预研 CELLS(proposed 列)
-// + STACKS 层叠剧本。pdf.js UIManager 的 window 级监听用 mimic 复刻：
-//   - Esc 无 checker：选中态 Esc 即 unselect（输入框里也一样——其自身契约）
-//   - Backspace/Delete 选中态删 editor（armed+editorExists 就记账，eff 区分）
-//   - 未选中 + 容器内 Enter/Space → newEditor；选中态裸方向键 → translate
-// dispatcher 在 document bubble；mimic 在 window——sIP 拦截面如实验证。
+// + STACKS 层叠剧本（sIP 拦截面如实验证）。
 // jsdom 无默认打字/链接导航默认动作——input/clicks 断言只取动作面。
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -19,8 +15,7 @@ const FIXTURE = `
   <button id="fbBtn" type="button">×</button></div>
 <div id="scEn" class="pane" tabindex="0" data-side="original">
   <div class="pane-html-body"><div data-chunk="S1">en body text
-    <a id="citeA" href="#bib.bib1">[1]</a></div>
-    <div id="ed1" tabindex="-1"></div></div></div>
+    <a id="citeA" href="#bib.bib1">[1]</a></div></div></div>
 <div id="scZh" class="pane" tabindex="0" data-side="translated">
   <div class="pane-html-body"><div data-chunk="S1" id="zhChunk">译文文本内容</div></div></div>
 <input id="setInput" type="text">
@@ -30,14 +25,8 @@ const FIXTURE = `
 <div class="reader-pop cite-card"><button id="cardClose" type="button">x</button></div>
 <div class="kbd-help"><button type="button">h</button></div>`;
 
-type LayerName = "cite" | "find" | "menu" | "info" | "help";
-interface St {
-    armed: boolean;
-    selected: boolean;
-    editorExists: boolean;
-}
+type LayerName = "cite" | "find" | "menu" | "help";
 let layers: Record<LayerName, boolean>;
-let st: St;
 let log: { kind: string; [k: string]: unknown }[] = [];
 let keys!: ReturnType<typeof attachReaderKeys>;
 
@@ -51,9 +40,6 @@ const selLen = () => document.getSelection()!.toString().length;
 
 const resetLayers = () => {
     for (const k of Object.keys(layers) as LayerName[]) layers[k] = false;
-    st.armed = false;
-    st.selected = false;
-    st.editorExists = false;
     document.getSelection()!.removeAllRanges();
 };
 
@@ -69,10 +55,8 @@ beforeEach(() => {
         cite: false,
         find: false,
         menu: false,
-        info: false,
         help: false,
     };
-    st = { armed: false, selected: false, editorExists: false };
     log = [];
     keys = attachReaderKeys({
         act: (kind, d) => log.push({ kind, ...(d as object) }),
@@ -91,61 +75,17 @@ beforeEach(() => {
             !!(t as Element | null)?.closest?.(
                 "a[href^='#bib.'], a.cite-ref, .ltx_cite",
             ),
-        pdfjs: () => st,
     });
     // FindBar 组件级 Enter → find:again（分发器让路后由输入框自己处理）
     q("#fbInput").addEventListener("keydown", (e) => {
         if (e.key === "Enter")
             log.push({ kind: "dispatch", action: "find:again" });
     });
-    // pdf.js UIManager window 级监听 mimic（真实契约：textInputChecker 豁免
-    // delete/backspace/字母，但 Esc 无 checker——输入框里 Esc 连带解选）
-    window.addEventListener("keydown", pdfjsMimic);
 });
 afterEach(() => {
     keys.dispose();
-    window.removeEventListener("keydown", pdfjsMimic);
     document.body.innerHTML = "";
 });
-
-function pdfjsMimic(e: KeyboardEvent) {
-    if (!st.armed) return;
-    const t = e.target as Element;
-    const inInp =
-        /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) ||
-        (t as HTMLElement).isContentEditable === true;
-    if (e.key === "Escape" && st.selected) {
-        // Esc 无 checker——input 里也解选
-        st.selected = false;
-        log.push({ kind: "pdfjs", action: "unselect", eff: true });
-        return;
-    }
-    if (inInp) return; // textInputChecker 豁免其余键
-    if (st.selected) {
-        if (e.key === "Backspace" || e.key === "Delete") {
-            st.editorExists = false;
-            st.selected = false;
-            log.push({ kind: "pdfjs", action: "delete", eff: true });
-        } else if (
-            /^Arrow/.test(e.key) &&
-            !e.altKey &&
-            !e.ctrlKey &&
-            !e.metaKey
-        ) {
-            log.push({ kind: "pdfjs", action: "translate", eff: true });
-        }
-        return;
-    }
-    if (st.editorExists && (e.key === "Backspace" || e.key === "Delete")) {
-        log.push({ kind: "pdfjs", action: "delete", eff: false }); // 空转
-        return;
-    }
-    if ((e.key === "Enter" || e.key === " ") && t.closest?.(".pane") != null) {
-        st.editorExists = true;
-        st.selected = true;
-        log.push({ kind: "pdfjs", action: "newEditor", eff: true });
-    }
-}
 
 // ------------------------------------------------------------- ctx 摆位
 
@@ -187,35 +127,6 @@ const CTX: Record<string, Setup> = {
         layers.menu = true;
         return document.body;
     },
-    edSel: () => {
-        st.armed = true;
-        st.editorExists = true;
-        st.selected = true;
-        return q("#ed1");
-    },
-    edOn: () => {
-        st.armed = true;
-        st.editorExists = true;
-        return q("#scEn");
-    },
-    citeAnnot: () => {
-        st.armed = true;
-        st.editorExists = true;
-        return q("#citeA");
-    },
-    fbInputEd: () => {
-        st.armed = true;
-        st.editorExists = true;
-        st.selected = true;
-        layers.find = true;
-        return q("#fbInput");
-    },
-    setInputEd: () => {
-        st.armed = true;
-        st.editorExists = true;
-        st.selected = true;
-        return q("#setInput");
-    },
 };
 
 interface Cell {
@@ -226,7 +137,6 @@ interface Cell {
     closed?: LayerName[];
     selGone?: boolean;
     prevented?: boolean;
-    pdfjs?: string | null;
 }
 
 // 键位预研 CELLS 的 proposed 列（input 插入/clicks 面 jsdom 无默认动作，
@@ -293,36 +203,8 @@ const CELLS: Cell[] = [
     { ctx: "selZh", key: "t", P: "pass", opts: { isComposing: true } },
     { ctx: "body", key: "ArrowLeft", P: "nav:back", opts: { altKey: true } },
     { ctx: "body", key: "Backspace", P: "pass", opts: { repeat: true } },
-    { ctx: "edSel", key: "Backspace", P: "pdfjs:own", pdfjs: "delete" },
-    { ctx: "edSel", key: "Delete", P: "pdfjs:own", pdfjs: "delete" },
-    { ctx: "edSel", key: "Escape", P: "esc:editor", pdfjs: "unselect" },
-    { ctx: "edOn", key: "Backspace", P: "nav:back", pdfjs: "delete" },
-    { ctx: "edSel", key: "[", P: "page:-1", pdfjs: null },
-    { ctx: "edSel", key: "t", P: "pass", pdfjs: null },
-    { ctx: "edSel", key: "l", P: "noop:sel", pdfjs: null },
-    { ctx: "edSel", key: "ArrowLeft", P: "pass", pdfjs: "translate" },
-    {
-        ctx: "edSel",
-        key: "ArrowLeft",
-        P: "nav:back",
-        opts: { altKey: true },
-        pdfjs: null,
-    },
-    { ctx: "edOn", key: "Enter", P: "pass", pdfjs: "newEditor" },
-    { ctx: "edOn", key: " ", P: "pass", pdfjs: "newEditor" },
-    { ctx: "citeAnnot", key: "Enter", P: "pass", pdfjs: "newEditor" },
     { ctx: "citeA", key: "Enter", P: "pass" },
-    { ctx: "fbInputEd", key: "Backspace", P: "pass", pdfjs: null },
-    {
-        ctx: "fbInputEd",
-        key: "Escape",
-        P: "esc:editor",
-        pdfjs: "unselect",
-    },
-    { ctx: "setInputEd", key: "Escape", P: "pass", pdfjs: "unselect" },
-    { ctx: "setInputEd", key: "t", P: "pass", pdfjs: null },
     { ctx: "body", key: "/", P: "ui:find" },
-    { ctx: "setInputEd", key: "/", P: "pass", prevented: false },
 ];
 
 describe("CELLS matrix (proposed column)", () => {
@@ -351,13 +233,6 @@ describe("CELLS matrix (proposed column)", () => {
                 for (const l of c.closed) expect(layers[l]).toBe(false);
             if (c.selGone) expect(selLen()).toBe(0);
             if (c.prevented === false) expect(e.defaultPrevented).toBe(false);
-            if (c.pdfjs !== undefined) {
-                const pact = log
-                    .filter((x) => x.kind === "pdfjs")
-                    .map((x) => x.action);
-                if (c.pdfjs === null) expect(pact).toEqual([]);
-                else expect(pact).toContain(c.pdfjs);
-            }
         });
     }
 });
@@ -365,21 +240,10 @@ describe("CELLS matrix (proposed column)", () => {
 // ------------------------------------------------------------- STACKS
 
 describe("STACKS — Esc 层叠剧本（每 Esc 恰塌一层）", () => {
-    const escSeq = (
-        open: LayerName[],
-        opts: { edSel?: boolean; focusBody?: boolean } = {},
-    ) => {
+    const escSeq = (open: LayerName[], opts: { focusBody?: boolean } = {}) => {
         resetLayers();
         log = [];
-        if (opts.edSel) {
-            st.armed = true;
-            st.editorExists = true;
-            st.selected = true;
-        }
         for (const l of open) layers[l] = true;
-        // editor+find 剧本焦点在 fbInput：第一发 findbar-Esc（find 关）后
-        // 焦点仍滞留框内——第二发 inFindbar 假（层已关）→ inInput 让路 →
-        // window 级 pdf.js unselect 记 'editor'（Esc 无 checker 契约）
         const target = opts.focusBody ? document.body : q("#fbInput");
         const seq: string[][] = [];
         let consumed = 0;
@@ -394,14 +258,11 @@ describe("STACKS — Esc 层叠剧本（每 Esc 恰塌一层）", () => {
             const evs = log
                 .filter(
                     (x) =>
-                        (x.kind === "dispatch" &&
-                            x.key === "Escape" &&
-                            String(x.action).startsWith("esc:")) ||
-                        (x.kind === "pdfjs" && x.action === "unselect"),
+                        x.kind === "dispatch" &&
+                        x.key === "Escape" &&
+                        String(x.action).startsWith("esc:"),
                 )
-                .map((x) =>
-                    x.kind === "pdfjs" ? "editor" : String(x.action).slice(4),
-                );
+                .map((x) => String(x.action).slice(4));
             seq.push([...new Set(evs.slice(consumed))]);
             consumed = evs.length;
         }
@@ -420,27 +281,9 @@ describe("STACKS — Esc 层叠剧本（每 Esc 恰塌一层）", () => {
             ["help"],
         ]);
     });
-    it("info+menu → [[menu],[info]]", () => {
-        expect(escSeq(["info", "menu"], { focusBody: true })).toEqual([
-            ["menu"],
-            ["info"],
-        ]);
-    });
     it("cite+find(focus body) → [[cite],[find]]", () => {
         expect(escSeq(["cite", "find"], { focusBody: true })).toEqual([
             ["cite"],
-            ["find"],
-        ]);
-    });
-    it("editor+cite → [[editor],[cite]]（editor 最内层先塌）", () => {
-        expect(escSeq(["cite"], { edSel: true, focusBody: true })).toEqual([
-            ["editor"],
-            ["cite"],
-        ]);
-    });
-    it("editor+find(focus fb) → [[editor],[find]]（尊重 EscStack editor > find 优先级）", () => {
-        expect(escSeq(["find"], { edSel: true })).toEqual([
-            ["editor"],
             ["find"],
         ]);
     });

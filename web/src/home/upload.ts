@@ -19,6 +19,9 @@ export const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
 export const UPLOAD_EXTS = [
     "pdf",
     "tex",
+    "ltx",
+    "latex",
+    "txt",
     "tar",
     "gz",
     "tgz",

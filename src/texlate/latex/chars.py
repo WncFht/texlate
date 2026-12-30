@@ -128,30 +128,3 @@ def unescaped_dollar_odd(body: str) -> bool:
             odd = not odd
         i += 1
     return odd
-
-
-def skip_verb_at(tex: str, name: str, j: int) -> int | None:
-    r"""跳过 ``\verb``/``\lstinline`` 定界体（含 ``*``/``[opt]``/``{...}``），失败返回 ``None``。"""
-    n = len(tex)
-    k = j
-    if name == "verb" and k < n and tex[k] == "*":
-        k += 1
-    if name == "lstinline":
-        k = ws_skip(tex, k)
-        if k < n and tex[k] == "[":
-            e2 = match_bracket(tex, k)
-            if e2:
-                k = ws_skip(tex, e2)
-    if k < n:
-        d = tex[k]
-        if d == "{":
-            e = match_brace(tex, k, verbatim=True)
-            if e:
-                return e
-        elif d not in _WS:
-            eol = tex.find("\n", k + 1)
-            limit = n if eol < 0 else eol
-            e = tex.find(d, k + 1, limit)
-            if e > 0:
-                return e + 1
-    return None

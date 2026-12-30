@@ -55,14 +55,10 @@ export function createHomeSubmit(deps: {
         } catch (e) {
             if (!deps.alive()) return;
             // 409：同 cache_key 已有活动任务 → 直接跳过去
-            if (e instanceof ApiError && e.status === 409) {
-                const existing =
-                    e.taskId ?? e.detail.match(/t_[0-9a-f]{16}/)?.[0];
-                if (existing) {
-                    toast.ok(t.home.duplicateJumped);
-                    deps.onExisting(existing);
-                    return;
-                }
+            if (e instanceof ApiError && e.status === 409 && e.taskId) {
+                toast.ok(t.home.duplicateJumped);
+                deps.onExisting(e.taskId);
+                return;
             }
             // 401/auth_required → 富错误面（内联 key 输入 + #/settings 链）——
             // 裸文本时代用户只能干瞪眼（M1）

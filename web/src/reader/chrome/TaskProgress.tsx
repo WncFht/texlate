@@ -11,7 +11,7 @@ import {
     onCleanup,
     Show,
 } from "solid-js";
-import type { TaskSnapshot, TaskStage } from "../../api/client";
+import { STAGES, type TaskSnapshot, type TaskStage } from "../../api/client";
 import type { TaskLive } from "../../stores/tasks";
 import { ConfirmDialog } from "../../components/Dialog";
 import ProgressGrid from "../../components/ProgressGrid";
@@ -23,8 +23,6 @@ import {
     parseWarningTag,
 } from "../../taskStats";
 import { fmt, t } from "../../i18n";
-
-const STAGES: TaskStage[] = ["fetching", "parsing", "translating", "compiling"];
 
 const QUIET_SECONDS = 30;
 
@@ -147,7 +145,7 @@ export default function TaskProgress(props: Props) {
         if (s == null) return "";
         return s < 60
             ? t.progress.etaUnder1
-            : t.progress.etaMin.replace("{n}", String(Math.ceil(s / 60)));
+            : fmt(t.progress.etaMin, { n: Math.ceil(s / 60) });
     };
 
     let logPre: HTMLPreElement | undefined;
@@ -221,10 +219,9 @@ export default function TaskProgress(props: Props) {
         (props.live?.warnings.length ?? 0) > 0 ||
         (props.live?.logs.length ?? 0) > 0;
 
-    // transport 四态徽标（connecting/polling 由 fe-live 侧 transport 契约扩展；
-    // live 正常不显示）。宽转 string——契约字段落地前后都能编
+    // transport 四态徽标（live 正常不显示）
     const transportText = () => {
-        switch (props.live?.transport as string | undefined) {
+        switch (props.live?.transport) {
             case "connecting":
                 return t.progress.connecting;
             case "polling":
@@ -256,10 +253,9 @@ export default function TaskProgress(props: Props) {
                 }
             >
                 <p class="queue-badge" role="status">
-                    {t.progress.queuePos.replace(
-                        "{n}",
-                        String(props.task!.queue_position),
-                    )}
+                    {fmt(t.progress.queuePos, {
+                        n: props.task!.queue_position!,
+                    })}
                 </p>
             </Show>
             <ol class="stage-stepper">
@@ -298,17 +294,11 @@ export default function TaskProgress(props: Props) {
                         ` · ${fmtElapsed(now() / 1000 - stageStart()!)}`}
                 </p>
             </Show>
-            <Show
-                when={
-                    quietSeconds() >= QUIET_SECONDS &&
-                    !(props.task?.message ?? "").includes("提取全文术语")
-                }
-            >
+            <Show when={quietSeconds() >= QUIET_SECONDS}>
                 <p class="muted">
-                    {t.progress.waiting.replace(
-                        "{time}",
-                        fmtElapsed(quietSeconds()),
-                    )}
+                    {fmt(t.progress.waiting, {
+                        time: fmtElapsed(quietSeconds()),
+                    })}
                 </p>
             </Show>
             <Show when={etaSec() != null}>
@@ -491,12 +481,11 @@ export default function TaskProgress(props: Props) {
                                     <For each={f().rounds}>
                                         {(r) => (
                                             <li>
-                                                {t.progress.fxRound.replace(
-                                                    "{n}",
-                                                    String(r.round),
-                                                )}
+                                                {fmt(t.progress.fxRound, {
+                                                    n: r.round,
+                                                })}
                                                 {r.n_errors != null &&
-                                                    ` · ${t.progress.fxErrors.replace("{n}", String(r.n_errors))}`}
+                                                    ` · ${fmt(t.progress.fxErrors, { n: r.n_errors })}`}
                                                 {r.category != null &&
                                                     ` · ${r.category}`}
                                                 {r.sec != null &&

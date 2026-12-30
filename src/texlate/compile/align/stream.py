@@ -959,22 +959,6 @@ def _text_layer_impl(
     return _assemble_text_layer(pre, raw_lines, marks)
 
 
-def _marks_layer(
-    path: Path,
-    dims: list[tuple[float, float]],
-    *,
-    marked_pages: set[int] | None = None,
-) -> dict[int, list[dict[str, Any]]]:
-    _excl, marks = scan_pdf_ops(
-        path,
-        dims,
-        xobj_pages=set(),
-        marked_pages=marked_pages,
-        collect_marks=True,
-    )
-    return marks
-
-
 _MARK_TOP_TOL = 0.004
 _MARK_TIE_TOL = 0.002
 _MARK_XTOL_PT = 6.0

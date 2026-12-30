@@ -28,6 +28,8 @@ export type OptRow = {
     hint?: string | (() => string);
     get: () => string;
     set: (v: string) => void;
+    /** 表单默认态（缺省 ""）；OptionsForm 据此统一派生覆盖项计数 */
+    defaultValue?: string;
     span2?: boolean;
     adv?: boolean;
 } & (
@@ -190,6 +192,7 @@ export function createHomeOptions() {
             label: t.home.optFmAbstract,
             get: optFmAbstract,
             set: setOptFmAbstract,
+            defaultValue: "on",
             choices: [
                 { value: "on", label: t.home.optOn },
                 { value: "off", label: t.home.optOff },
@@ -201,6 +204,7 @@ export function createHomeOptions() {
             label: t.home.optFmTitle,
             get: optFmTitle,
             set: setOptFmTitle,
+            defaultValue: "on",
             choices: [
                 { value: "on", label: t.home.optOn },
                 { value: "off", label: t.home.optOff },
@@ -213,6 +217,7 @@ export function createHomeOptions() {
             hint: t.home.optFmAuthorHint,
             get: optFmAuthor,
             set: setOptFmAuthor,
+            defaultValue: "off",
             choices: [
                 { value: "on", label: t.home.optOn },
                 { value: "off", label: t.home.optOff },
@@ -225,6 +230,7 @@ export function createHomeOptions() {
             hint: t.home.autoTermsHint,
             get: autoTerms,
             set: setAutoTerms,
+            defaultValue: "on",
             choices: [
                 { value: "on", label: t.home.optOn },
                 { value: "off", label: t.home.optOff },
@@ -249,6 +255,7 @@ export function createHomeOptions() {
             hint: t.home.optSourceHint,
             get: optSource,
             set: setOptSource,
+            defaultValue: "eprint",
             choices: [
                 { value: "eprint", label: t.home.srcEprint },
                 { value: "html", label: t.home.srcHtml },
@@ -311,27 +318,14 @@ export function createHomeOptions() {
         setOptModel,
         optLang,
         setOptLang,
-        optGlossary,
         setOptGlossary,
-        optGuidance,
         setOptGuidance,
-        optConcurrency,
         setOptConcurrency,
-        optEngine,
         setOptEngine,
         optPrefer,
         setOptPrefer,
-        optSource,
         setOptSource,
-        optShare,
         setOptShare,
-        optMain,
-        setOptMain,
-        optFmAbstract,
-        setOptFmAbstract,
-        optFmTitle,
-        setOptFmTitle,
-        optFmAuthor,
         setOptFmAuthor,
         optKey,
         setOptKey,

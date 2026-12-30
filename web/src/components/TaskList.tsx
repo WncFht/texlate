@@ -262,18 +262,16 @@ export default function TaskList(props: Props) {
     };
 
     /** 行内 ↻：retry 复用 task_id——resetLive 清上轮痕迹重订阅，refresh 拉新快照。
-     *  engine 三态：undefined=裸重试（沿用已存 engine_resolved）；null=auto
-     *  （options 不带 engine 键）；字符串=指定引擎重决议。 */
-    const retryTask = async (task: TaskSnapshot, engine?: string | null) => {
+     *  engine 二态：undefined=裸重试（沿用已存 engine_resolved）；
+     *  字符串（含 "auto"）=显式覆盖引擎重决议。 */
+    const retryTask = async (task: TaskSnapshot, engine?: string) => {
         if (!RETRYABLE.has(task.status) || acting() !== null) return;
         setActing(task.task_id);
         setRetryMenu(null);
         try {
             await (engine === undefined
                 ? api.retry(task.task_id)
-                : api.retry(task.task_id, {
-                      options: engine === null ? {} : { engine },
-                  }));
+                : api.retry(task.task_id, { options: { engine } }));
             taskStore.resetLive(task.task_id, { pin: false });
             void taskStore.refresh();
         } catch (e) {

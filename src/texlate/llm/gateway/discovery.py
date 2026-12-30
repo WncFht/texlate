@@ -10,7 +10,7 @@ from texlate.core.text import scrub
 from texlate.llm.gateway.dialects import (
     ChatOptions,
     ChatResult,
-    openai_headers,
+    dialect_headers,
 )
 from texlate.llm.gateway.errors import (
     _TRANSPORT_ERRORS,
@@ -39,18 +39,20 @@ def normalize_base_url(base_url: str) -> str:
     return url.rstrip("/")
 
 
-async def get_json(
+async def get_json(  # noqa: PLR0913 -- 端点/鉴权/方言显式入参
     http: httpx.AsyncClient,
     base_url: str,
     api_key: str,
     path: str,
     status_gate: Callable[[httpx.Response], None],
+    *,
+    dialect: str = "openai",
 ) -> tuple[Any, str]:
     """``GET {base_url}{path}``，返回 ``(parsed_json, 脱敏前 200 字符摘要)``。"""
     try:
         resp = await http.get(
             f"{base_url}{path}",
-            headers=openai_headers(api_key),
+            headers=dialect_headers(dialect, api_key),
         )
     except _TRANSPORT_ERRORS as e:
         raise _transport_error(e) from e

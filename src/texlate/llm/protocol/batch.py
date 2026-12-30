@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 
 from texlate.core.texscan import match_brace
 from texlate.llm.protocol.placeholders import (
@@ -26,8 +26,6 @@ BATCH_MAX_ITEMS = 32
 BATCH_MIN_CHARS = 2500
 BATCH_ITEM_OVERHEAD = 8
 CHUNK_HARD_LIMIT = 6000
-
-T = TypeVar("T")
 
 #: 仅认行首锚定，避免误切译文行内 [k] 引用号
 _NUM_LINE_RX = re.compile(r"^\s*\[(\d+)\]", re.MULTILINE)

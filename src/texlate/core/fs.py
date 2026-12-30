@@ -14,17 +14,14 @@ import time
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.core.archive import ZipCapError, bounded_zip_read
 from texlate.core.config import ENV_CACHE, ENV_DATA_DIR, env_raw
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
 __all__ = [
-    "ZipCapError",
     "atomic_json",
     "atomic_write",
-    "bounded_zip_read",
     "cache_root",
     "copytree_asset_links",
     "data_root",

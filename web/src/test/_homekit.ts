@@ -44,7 +44,7 @@ export const EMPTY_CHANNELS = {
  *  fetch（settingsStore.refresh 的 getChannels 轮询即一例真泄漏） */
 const HOME_API_DEFAULTS: Record<string, () => unknown> = {
     tasks: () => [],
-    health: () => ({ ok: true, version: "t", compilers: {} }),
+    health: () => ({ ok: true, mode: "local", version: "t", compilers: {} }),
     getSettings: () => ({}),
     putSettings: () => ({}),
     getChannels: () => EMPTY_CHANNELS,
@@ -81,7 +81,12 @@ export function resetHomeMocks(mocks: Record<string, Mock>) {
     for (const m of Object.values(mocks)) m.mockReset();
     // api.tasks 返裸数组（非 {tasks} 信封——rest.ts 翻页已拍平）
     mocks.tasks?.mockResolvedValue([]);
-    mocks.health?.mockResolvedValue({ ok: true, version: "t", compilers: {} });
+    mocks.health?.mockResolvedValue({
+        ok: true,
+        mode: "local",
+        version: "t",
+        compilers: {},
+    });
     mocks.getSettings?.mockResolvedValue({});
     mocks.putSettings?.mockResolvedValue({});
     mocks.getChannels?.mockResolvedValue(EMPTY_CHANNELS);

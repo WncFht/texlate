@@ -232,28 +232,32 @@ def test_unpack_zip_forged_file_size_and_streaming_caps(
 
     # 1) 伪造头部 file_size=1 的 zip-bomb
     forged_bomb = _make_forged_size_zip("bomb.tex", payload, forged_size=1)
-    with zipfile.ZipFile(io.BytesIO(forged_bomb)) as zf:
+    forged_zip = tmp_path / "forged.zip"
+    forged_zip.write_bytes(forged_bomb)
+    with zipfile.ZipFile(forged_zip) as zf:
         assert zf.getinfo("bomb.tex").file_size == 1
     dest_forged = tmp_path / "out_forged"
     with pytest.raises(UnpackError):
-        upload.unpack_zip(forged_bomb, dest_forged)
+        upload.unpack_zip_path(forged_zip, dest_forged)
     assert not (dest_forged / "bomb.tex").exists()
 
     # 2) 单文件真实解压超 MAX_FILE_BYTES（64KB 真流式计数中止）
-    real_bomb = _make_zip([("huge.tex", payload)])
+    real_zip = tmp_path / "real.zip"
+    real_zip.write_bytes(_make_zip([("huge.tex", payload)]))
     monkeypatch.setattr(upload, "MAX_FILE_BYTES", 8192)
     dest_file_cap = tmp_path / "out_file_cap"
     with pytest.raises(UnpackError, match="max file size"):
-        upload.unpack_zip(real_bomb, dest_file_cap)
+        upload.unpack_zip_path(real_zip, dest_file_cap)
     assert not (dest_file_cap / "huge.tex").exists()
 
     # 3) 多文件合计真实解压超 INFLATED_CAP 预算
-    multi_bomb = _make_zip([("a.tex", b"A" * 6000), ("b.tex", b"B" * 6000)])
+    multi_zip = tmp_path / "multi.zip"
+    multi_zip.write_bytes(_make_zip([("a.tex", b"A" * 6000), ("b.tex", b"B" * 6000)]))
     monkeypatch.setattr(upload, "MAX_FILE_BYTES", 1024 * 1024)
     monkeypatch.setattr(upload, "INFLATED_CAP", 10000)
     dest_total_cap = tmp_path / "out_total_cap"
     with pytest.raises(UnpackError, match="inflated size exceeds cap"):
-        upload.unpack_zip(multi_bomb, dest_total_cap)
+        upload.unpack_zip_path(multi_zip, dest_total_cap)
     assert not (dest_total_cap / "b.tex").exists()
 
 
@@ -563,8 +567,9 @@ def test_unpack_zip_rejects_existing_symlink_target(tmp_path: Path) -> None:
     outside.write_text("KEEP", encoding="utf-8")
     (dest / "evil.tex").symlink_to(outside)
 
-    archive = _make_zip([("evil.tex", b"OVERWRITE")])
-    warnings = upload.unpack_zip(archive, dest)
+    archive = tmp_path / "evil.zip"
+    archive.write_bytes(_make_zip([("evil.tex", b"OVERWRITE")]))
+    warnings = upload.unpack_zip_path(archive, dest)
     assert "reject_dir_clash:evil.tex" in warnings
     assert outside.read_text(encoding="utf-8") == "KEEP"
 

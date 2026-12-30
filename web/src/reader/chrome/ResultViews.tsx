@@ -1,7 +1,14 @@
 // ResultViews —— 合并终态面板主体（ResultBody）+ 分享打包视图（ShareBlock）+
 // 快捷键帮助浮层（HelpOverlay）。纯展示 JSX 件；retry/htmlFallback/sharePack 状态工厂归 readerStore。
 
-import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
+import {
+    createEffect,
+    createSignal,
+    For,
+    onCleanup,
+    Show,
+    type JSX,
+} from "solid-js";
 import type { SharePackResponse, TaskSnapshot } from "../../api/client";
 import Icon from "../../components/Icon";
 import {
@@ -26,13 +33,21 @@ export function ShareBlock(props: {
     onPack(): void;
 }) {
     const [copied, setCopied] = createSignal(false);
+    let copyTimer = 0;
+    let disposed = false;
+    onCleanup(() => {
+        disposed = true;
+        window.clearTimeout(copyTimer);
+    });
     const copyKey = async () => {
         const key = props.result?.share_key;
         if (!key || !navigator.clipboard) return;
         try {
             await navigator.clipboard.writeText(key);
+            if (disposed) return;
             setCopied(true);
-            window.setTimeout(() => setCopied(false), 1500);
+            window.clearTimeout(copyTimer);
+            copyTimer = window.setTimeout(() => setCopied(false), 1500);
         } catch {
             /* 剪贴板不可用时忽略 */
         }
@@ -100,13 +115,6 @@ export function foldedBannerLabel(st: string, warnCount: number): string {
     return base;
 }
 
-const STAGE_LABEL: Record<string, string> = {
-    fetch: t.status.fetching,
-    parse: t.status.parsing,
-    translate: t.status.translating,
-    compile: t.status.compiling,
-};
-
 const WARN_COLLAPSE_AT = 5;
 
 /** 告警清单：解析前导 `[code]` 徽标，>5 条默认自动折叠 */
@@ -157,7 +165,7 @@ export function WarningsList(props: { warnings: readonly string[] }) {
     );
 }
 
-/** 可复用的统计条 + 分阶段 by_stage 表 + stageSeconds / fixloop / logfix 摘要 */
+/** 可复用的统计条 + 分阶段 by_stage 表 + fixloop 摘要 */
 export function StatsDetails(props: { stats: ResultStats | null }) {
     const stageRows = () => orderedStageUsage(props.stats?.byStage);
     return (
@@ -376,49 +384,11 @@ export function StatsDetails(props: { stats: ResultStats | null }) {
                     </div>
                 </details>
             </Show>
-            <Show when={props.stats?.stageSeconds}>
-                {(ss) => (
-                    <p class="stage-secs muted">
-                        <span class="ss-label">{t.reader.statsStage}</span>
-                        <For each={Object.entries(ss())}>
-                            {([k, v]) => (
-                                <span class="ss-item">
-                                    {STAGE_LABEL[k] ?? k} {fmtElapsed(v)}
-                                </span>
-                            )}
-                        </For>
-                    </p>
-                )}
-            </Show>
             <Show when={props.stats?.fixloop}>
                 {(v) => (
                     <p class="stage-secs muted">
                         <span class="ss-label">{t.reader.statsFixloop}</span>
                         <span class="fx-badge">{v()}</span>
-                    </p>
-                )}
-            </Show>
-            <Show when={props.stats?.logfix}>
-                {(l) => (
-                    <p class="stage-secs muted">
-                        <span class="ss-label">{t.reader.statsLogfix}</span>
-                        <Show when={l().enabled === false}>
-                            <span class="ss-item">
-                                {t.reader.statsLogfixOff}
-                            </span>
-                        </Show>
-                        <Show when={l().enabled !== false}>
-                            <span class="ss-item">
-                                {t.progress.logfixErrors} {l().errors ?? 0}
-                            </span>
-                            <span class="ss-item">
-                                {t.progress.logfixRetranslated}{" "}
-                                {l().retranslated ?? 0}
-                            </span>
-                            <span class="ss-item">
-                                {t.progress.logfixFallback} {l().fallback ?? 0}
-                            </span>
-                        </Show>
                     </p>
                 )}
             </Show>

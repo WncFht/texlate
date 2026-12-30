@@ -42,14 +42,12 @@ export interface PaneHandle extends PaneLike {
     jump(pos: Pos, viewportFrac?: number): void;
     scrollTopFor(pos: Pos): number | null;
     syncLayout?(targetPos?: Pos, scaleOverride?: string): boolean;
-    openFind?(query?: string): void;
     goToDest?(dest: unknown, source?: NavJumpSource): void;
     mirrorDest?(dest: unknown): Promise<{ pre: Pos; post: Pos } | null>;
     resolveDestPos?(dest: unknown): Promise<Pos | null>;
     dests?(): ReadonlySet<string>;
     escOpen?(layer: string): boolean;
     escClose?(layer: string): void;
-    pdfjsState?(): { armed: boolean; selected: boolean };
     seqPage?(seq: number): number | null;
     posAtPoint?(x: number, y: number): Pos | null;
     flashAtPos?(pos: Pos): HTMLElement[];
@@ -119,11 +117,7 @@ export const destOf = (a: Element): string | null => {
     try {
         return decodeURIComponent(h);
     } catch {
-        try {
-            return unescape(h);
-        } catch {
-            return h;
-        }
+        return h;
     }
 };
 

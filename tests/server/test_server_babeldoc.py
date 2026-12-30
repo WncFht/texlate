@@ -168,7 +168,11 @@ class TestRunPdf:
     def test_done_event_stats_and_logs(self, pdf_client: TestClient) -> None:
         tid = _upload_pdf(pdf_client)
         wait_terminal(pdf_client, tid)
-        events = _sse_events(pdf_client, tid)
+        # 终态任务 HTTP SSE 首帧 snapshot 即闭；完整历史事件由持久化事件表验证
+        persisted = pdf_client.portal.call(
+            pdf_client.app.state.store.events.events_since, tid, 0
+        )
+        events = [(e["type"], e["data"]) for e in persisted]
         done = next(d for t, d in events if t == "done")
         assert done["status"] == "done"
         assert done["stats"]["babeldoc"]["total_tokens"] == 120  # noqa: PLR2004
@@ -177,6 +181,7 @@ class TestRunPdf:
         assert any("babeldoc stage: Parse PDF" in ln for ln in log_lines)
         # 进度帧走 on_progress 不进 log 流（rich 重绘噪声隔离）
         assert not any("40/100" in ln for ln in log_lines)
+        assert [t for t, _d in _sse_events(pdf_client, tid)] == ["snapshot"]
 
     def test_fail_maps_compile(
         self, pdf_client: TestClient, clean_env: pytest.MonkeyPatch

@@ -214,7 +214,7 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
         expect(currentHistoryIdx()).toBe(3);
         expect(currentHistoryFrom()).toBe("B");
 
-        // 在 C 上调用 returnToSrc → 走 history.back()，不会把 B 的 texlateFrom 覆盖掉
+        // 在 C 上 nav.fromTask() 指向 B
         createRoot((dispose) => {
             const store = makeFakeStore({
                 taskId: () => "C",
@@ -222,13 +222,11 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
             });
             const nav = createNavController(store);
             expect(nav.fromTask()).toBe("B");
-            nav.returnToSrc();
-            expect(backSpy).toHaveBeenCalledTimes(1);
             dispose();
         });
     });
 
-    it("navBack() 在栈空时绝不意外调用 returnToSrc() 退出当前论文", () => {
+    it("navBack() 在栈空时绝不意外退出当前论文", () => {
         const backSpy = vi.spyOn(window.history, "back");
         const replaceSpy = vi.spyOn(window.history, "replaceState");
 

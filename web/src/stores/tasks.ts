@@ -28,7 +28,7 @@ import {
 } from "./liveFrames";
 import { createTransport } from "./taskTransport";
 import { toast } from "./toastStore";
-import { canRead } from "../library";
+import { indexBestByArxiv } from "../library";
 import { canonArxivKey } from "../arxivId";
 import { hrefOf, navigate, readerTaskIdOfHash } from "../router";
 import { fmt, t } from "../i18n";
@@ -117,25 +117,7 @@ function rowOf(id: string): TaskSnapshot | undefined {
  * 优先级：可读终态(done|partial) > 在跑 > 败终态，同档取 updated_at 最新。
  */
 const arxivIndex = createRoot(() =>
-    createMemo(() => {
-        const map = new Map<string, { row: TaskSnapshot; rank: number }>();
-        for (const row of state.tasks) {
-            if (!row?.arxiv_id) continue;
-            const key = canonArxivKey(row.arxiv_id);
-            if (!key) continue;
-            const rank = canRead(row) ? 2 : isTerminal(row.status) ? 0 : 1;
-            const prev = map.get(key);
-            if (
-                !prev ||
-                rank > prev.rank ||
-                (rank === prev.rank &&
-                    (row.updated_at ?? 0) > (prev.row.updated_at ?? 0))
-            ) {
-                map.set(key, { row, rank });
-            }
-        }
-        return map;
-    }),
+    createMemo(() => indexBestByArxiv(state.tasks)),
 );
 
 /**
@@ -465,10 +447,13 @@ const tp = createTransport({
         warning: (e) =>
             setState("live", taskId, "warnings", (ws) => [...ws, e]),
         error: (e) => setState("live", taskId, "error", e),
-        fixloop: (e) => {
-            const next = foldFixloop(state.live[taskId]?.fixloop, e);
-            if (next !== null) setState("live", taskId, "fixloop", next);
-        },
+        fixloop: (e) =>
+            setState(
+                "live",
+                taskId,
+                "fixloop",
+                foldFixloop(state.live[taskId]?.fixloop, e),
+            ),
         logfix: (e) => setState("live", taskId, "logfix", normalizeLogfix(e)),
         done: (e) => {
             // DELETE 端点的收尾帧——本任务行已删，别回填成 "deleted" 僵尸行
@@ -725,7 +710,7 @@ export const taskStore = {
         const key = canonArxivKey(arxivId);
         if (!key) return undefined;
         const hit = arxivIndex().get(key);
-        if (hit) return hit.row;
+        if (hit) return hit;
         const it = intents.get(key);
         if (!it) return undefined;
         if (Date.now() - it.at > INTENT_TTL_MS) {

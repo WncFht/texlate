@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,7 @@ from texlate.core.config import utc_now
 from texlate.server.schemas.common import ENGINE_NAMES, RESERVED_OPTION_KEYS
 
 
+@lru_cache(maxsize=1)
 def _probe_git_commit() -> str:
     """``git rev-parse --short HEAD``（包路径定位仓根）；非 git 安装/无 git → ``""``。"""
     git = shutil.which("git")
@@ -35,8 +37,7 @@ def _probe_git_commit() -> str:
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
-#: ``/api/health`` 构建面：进程加载的代码 commit + 进程启动时刻。
-_BUILD_COMMIT = _probe_git_commit()
+#: ``/api/health`` 构建面：进程启动时刻（commit 由 ``_probe_git_commit`` 惰性探测并缓存）。
 _STARTED_AT = utc_now()
 
 #: 任务 options 的系统保留键（单源在 ``server.schemas.common``）。

@@ -11,14 +11,16 @@ from typing import TYPE_CHECKING
 import pytest
 
 import texlate.core.sandbox as sb
+from texlate.core.archive import (
+    ZipCapError,
+    bounded_zip_read,
+)
 from texlate.core.config import (
     ENV_KEEP_PREFIXES,
     filtered_env,
 )
 from texlate.core.fs import (
-    ZipCapError,
     atomic_json,
-    bounded_zip_read,
     cache_root,
 )
 from texlate.core.sandbox import child_env

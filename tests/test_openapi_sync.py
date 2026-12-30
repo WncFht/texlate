@@ -30,8 +30,9 @@ from starlette.testclient import TestClient
 from texlate.compile.engine.route import ENGINE_NAMES as ROUTE_ENGINE_NAMES
 from texlate.llm.channels.schema import ChannelInput, ModelEntry, RouteConfig
 from texlate.llm.channels.store import ChannelStore
-from texlate.server import http, runner
+from texlate.server import runner
 from texlate.server.app import create_app
+from texlate.server.http import errors as http_errors
 from texlate.server.routers.files import _MEDIA
 from texlate.server.schemas import (
     ENGINE_NAMES,
@@ -192,7 +193,7 @@ def test_single_source_constants_and_layer0_schemas_isolation() -> None:
     assert isinstance(ROUTE_ENGINE_NAMES, tuple)
     assert ROUTE_ENGINE_NAMES == ("auto", "hjfy-pdflatex", "xelatex")
     assert ENGINE_NAMES is ROUTE_ENGINE_NAMES
-    assert http._RESERVED_OPTION_KEYS is RESERVED_OPTION_KEYS  # noqa: SLF001 -- single-source identity gate
+    assert http_errors._RESERVED_OPTION_KEYS is RESERVED_OPTION_KEYS  # noqa: SLF001 -- single-source identity gate
     assert store_common._SNAPSHOT_OPTS_DROP is SNAPSHOT_OPTS_DROP  # noqa: SLF001 -- single-source identity gate
     assert RESERVED_OPTION_KEYS | frozenset({"idempotency_key"}) == SNAPSHOT_OPTS_DROP
     assert runner.KIND_URL is KIND_URL

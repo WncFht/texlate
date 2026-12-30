@@ -1282,23 +1282,17 @@
         "type": "object"
       },
       "FixloopEventData": {
-        "additionalProperties": true,
+        "additionalProperties": false,
         "description": "``event: fixloop`` 载荷。",
         "properties": {
           "cell": {
             "$ref": "#/components/schemas/FixloopCell"
           },
           "phase": {
+            "const": "done",
             "default": "done",
-            "enum": [
-              "round",
-              "done"
-            ],
             "title": "Phase",
             "type": "string"
-          },
-          "round": {
-            "$ref": "#/components/schemas/FixloopRound"
           }
         },
         "title": "FixloopEventData",
@@ -1575,6 +1569,11 @@
             "title": "Data Dir",
             "type": "string"
           },
+          "mode": {
+            "const": "local",
+            "title": "Mode",
+            "type": "string"
+          },
           "ok": {
             "title": "Ok",
             "type": "boolean"
@@ -1589,6 +1588,7 @@
           }
         },
         "required": [
+          "mode",
           "ok",
           "version",
           "commit",
@@ -1633,7 +1633,7 @@
         "type": "object"
       },
       "LogfixEventData": {
-        "additionalProperties": true,
+        "additionalProperties": false,
         "description": "``event: logfix`` 载荷。",
         "properties": {
           "cap": {
@@ -2435,6 +2435,11 @@
             "title": "Db",
             "type": "boolean"
           },
+          "mode": {
+            "const": "server",
+            "title": "Mode",
+            "type": "string"
+          },
           "ok": {
             "title": "Ok",
             "type": "boolean"
@@ -2445,6 +2450,7 @@
           }
         },
         "required": [
+          "mode",
           "ok",
           "db"
         ],
@@ -4272,14 +4278,21 @@
     },
     "/api/health": {
       "get": {
-        "description": "``{ok}`` 探活最小集；server 附加 ``db``/``queue_depth``；local 附加 ``version/commit/started_at/compilers/data_dir``。",
+        "description": "``{mode, ok}`` 探活最小集；server 附加 ``db``/``queue_depth``；local 附加 ``version/commit/started_at/compilers/data_dir``。",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
+                  "discriminator": {
+                    "mapping": {
+                      "local": "#/components/schemas/LocalHealthResponse",
+                      "server": "#/components/schemas/ServerHealthResponse"
+                    },
+                    "propertyName": "mode"
+                  },
+                  "oneOf": [
                     {
                       "$ref": "#/components/schemas/LocalHealthResponse"
                     },

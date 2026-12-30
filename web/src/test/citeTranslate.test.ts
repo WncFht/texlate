@@ -6,7 +6,7 @@
 //   translateBandPct 25-85 带 / ETA 区间与 fmtEta 文案形；
 //   preflight 三桶（canon 双侧归一：钉版 vs 裸 id、URL 形 vs 存储 -- 形；
 //   needs_auth→active；败终态→fresh）；
-//   submit 分派（202 queued / 200 done / 200 needs_auth existing / 409 收编
+//   submit 分派（202 queued / 200 done / 200 needs_auth existing / 409 结构化 task_id 收编
 //   taskId 双径 / 429 quota / 401 auth+retry 补 key / 凭证门不裸发）；
 //   submitAll 批聚合 + 429 截断；ctText 双语兜底与计数模板；
 //   canonRefId / extractRefIds 裸 DOI 臂；features 桥命令面。
@@ -16,10 +16,8 @@ import { ApiError, type TaskSnapshot } from "../api/client";
 import { canonRefId, extractRefIds } from "../reader/cite/citations";
 import {
     createCiteTranslate,
-    createRefStatus,
     estimateEta,
     fmtEta,
-    translateBandPct,
     type CiteTranslateDeps,
     type RefItem,
 } from "../reader/cite/citeTranslate";
@@ -107,76 +105,6 @@ describe("extractRefIds 裸 DOI 臂", () => {
     });
 });
 
-// ---------------------------------------------------------------- 状态机
-
-describe("createRefStatus 状态机全边", () => {
-    it("idle→queued→running→done 主链", () => {
-        const r = createRefStatus();
-        expect(r.view().phase).toBe("idle");
-        r.feedSnapshot(snap(tid(1), { status: "queued", queue_position: 3 }));
-        expect(r.view()).toMatchObject({
-            phase: "queued",
-            pct: 0,
-            queuePosition: 3,
-        });
-        r.feedStage("translating", 40);
-        r.feedChunk(3, 10, 1);
-        expect(r.view()).toMatchObject({ phase: "running", pct: 43 });
-        r.feedDone("done");
-        expect(r.view()).toMatchObject({ phase: "done", pct: 100 });
-    });
-
-    it("idle→done 直跳（行快照收敛——零帧任务）", () => {
-        const r = createRefStatus();
-        r.feedSnapshot(snap(tid(2), { status: "done" }));
-        expect(r.view()).toMatchObject({
-            phase: "done",
-            pct: 100,
-            status: "done",
-        });
-    });
-
-    it("queued→failed 直跳（服务端拒队）", () => {
-        const r = createRefStatus();
-        r.feedSnapshot(snap(tid(3), { status: "queued" }));
-        r.feedDone("fault");
-        expect(r.view().phase).toBe("failed");
-        expect(r.view().status).toBe("fault");
-    });
-
-    it("failed→running 重试回边——终态后 stage 帧 runId+1 且计数复位", () => {
-        const r = createRefStatus();
-        r.feedStage("translating", 50);
-        r.feedChunk(4, 8, 2);
-        r.feedDone("fault");
-        expect(r.view()).toMatchObject({ phase: "failed", runId: 0 });
-        r.feedStage("fetching", 0); // retry 新轮（同 append-only 流）
-        const v = r.view();
-        expect(v.phase).toBe("running");
-        expect(v.runId).toBe(1);
-        expect(r.state.done).toBe(0); // 计数器随轮复位
-        expect(r.state.total).toBe(0);
-        expect(r.state.failed).toBe(0);
-    });
-
-    it("translating 内 chunk 帧驱动 band 插值（帧不带 progress）", () => {
-        const r = createRefStatus();
-        r.feedStage("translating", 30); // stage 帧 progress 是锚点
-        expect(r.pct).toBe(25); // done=0 → 25
-        r.feedChunk(5, 10, 0);
-        expect(r.pct).toBe(55); // 25+30
-        r.feedChunk(10, 10, 0);
-        expect(r.pct).toBe(85); // cap
-    });
-
-    it("败终态冻结末值锚点（failed pct=anchor 不回 0）", () => {
-        const r = createRefStatus();
-        r.feedStage("translating", 62);
-        r.feedDone("interrupted");
-        expect(r.pct).toBe(62);
-    });
-});
-
 // ---------------------------------------------------------------- 行投影
 
 describe("refViewOf 行投影（零帧兜底主路）", () => {
@@ -242,14 +170,7 @@ describe("refViewOf 行投影（零帧兜底主路）", () => {
 
 // ---------------------------------------------------------------- band/ETA
 
-describe("translateBandPct 与 ETA", () => {
-    it("band: 25 起、60 分度、85 帽", () => {
-        expect(translateBandPct(0, 10)).toBe(25);
-        expect(translateBandPct(5, 10)).toBe(55);
-        expect(translateBandPct(10, 10)).toBe(85);
-        expect(translateBandPct(10, 5)).toBe(85); // 超帽钳
-        expect(translateBandPct(0, 0)).toBe(25); // total=0 不 NaN
-    });
+describe("ETA", () => {
     it("estimateEta 区间", () => {
         expect(estimateEta(1)).toEqual({ lo: 47, hi: 236 });
         expect(estimateEta(3)).toEqual({ lo: 141, hi: 708 });
@@ -318,8 +239,8 @@ describe("submit 七态分派", () => {
         expect(track).toHaveBeenCalledWith(tid(9), "2401.00009");
     });
 
-    it("409 无 taskId → detail 正则兜回包 id", async () => {
-        const { deps } = mkDeps({
+    it("409 无 taskId → 不再正则猜测 detail，返回 error", async () => {
+        const { deps, track } = mkDeps({
             postTranslate: vi.fn(async () => {
                 throw new ApiError(
                     409,
@@ -329,7 +250,11 @@ describe("submit 七态分派", () => {
             }),
         });
         const o = await createCiteTranslate(deps).submit("2401.00007");
-        expect(o).toEqual({ kind: "existing", taskId: tid(7) });
+        expect(o).toEqual({
+            kind: "error",
+            message: `active task ${tid(7)} exists`,
+        });
+        expect(track).not.toHaveBeenCalled();
     });
 
     it("429 → quota + toastErr", async () => {

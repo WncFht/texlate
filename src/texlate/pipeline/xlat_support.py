@@ -103,12 +103,14 @@ def load_glossary(  # noqa: PLR0913 -- 显式分层术语表入参
         return None
 
 
-def auto_glossary_fn(
+def auto_glossary_fn(  # noqa: PLR0913 -- 术语抽取回调显式配置面
     client: ChatClient | None,
     model: str,
     memo: dict[str, Any] | None = None,
     memo_key: str = "terms",
     reasoning_effort: str = "",
+    *,
+    target_lang: str = "Simplified Chinese",
 ) -> Callable[[list[str]], Awaitable[dict[str, str]]] | None:
     """为 ``XlatPipeline`` 构造带缓存的自动术语抽取回调。"""
     if client is None:
@@ -124,6 +126,7 @@ def auto_glossary_fn(
                 client,
                 model=model,
                 reasoning_effort=reasoning_effort,
+                target_lang=target_lang,
             )
         return store[memo_key]
 

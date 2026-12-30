@@ -31,6 +31,7 @@ from texlate.pipeline.config import (
     StageError,
 )
 from texlate.pipeline.share import task_cache_key
+from texlate.pipeline.tex.logfix import logfix_event_summary
 from texlate.server.auth import (
     env_base_url,
     env_model,
@@ -50,6 +51,7 @@ from texlate.server.runner.state import (
 )
 from texlate.server.runner.tex import execute_retranslate, run_tex_or_share
 from texlate.server.runner.translators import channel_of
+from texlate.server.schemas.events import LogfixEventData
 from texlate.server.settings import SettingsStore, server_mode
 from texlate.server.store import (
     ACTIVE_STATUSES,
@@ -524,11 +526,14 @@ class TaskRunner:
         )
 
     def emit_logfix(self, task_id: str, report: dict[str, Any], api_key: str) -> None:
-        """脱敏后推送 ``logfix`` 完成事件。"""
-        clean = scrub_deep(report, api_key)
+        """脱敏并强校验后推送 ``logfix`` 完成事件。"""
+        clean = scrub_deep(logfix_event_summary(report), api_key)
+        payload = LogfixEventData.model_validate({"phase": "done", **clean}).model_dump(
+            exclude_none=True
+        )
         self._emit_if_active(
             task_id,
-            lambda: self.bus.publish(task_id, "logfix", {"phase": "done", **clean}),
+            lambda: self.bus.publish(task_id, "logfix", payload),
         )
 
     def emit_fixloop(self, task_id: str, cell: dict[str, Any], api_key: str) -> None:

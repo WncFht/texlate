@@ -82,8 +82,6 @@ const baseHit = (): HitCtx => ({
     view: "html",
     caps: {
         discover: true,
-        linkScheme: true,
-        assist: false,
         navBack: false,
         navFwd: false,
         findInPane: true,

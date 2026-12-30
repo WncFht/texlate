@@ -1,5 +1,6 @@
 import {
     isFailed,
+    isTerminal,
     type TaskRow,
     type TaskSnapshot,
     type TaskStage,
@@ -80,6 +81,38 @@ export function refViewOf(
     if (isFailed(st))
         return { ...base, phase: "failed", pct: row.progress ?? 0 };
     return { ...base, phase: "running", pct: row.progress ?? 0 };
+}
+
+/**
+ * canonArxivKey → 最佳任务行索引（taskStore 与 citeTranslate.preflight 共用）。
+ * 优先级：可读终态(done|partial) > 在跑 > 败终态，同档取 updated_at 最新。
+ */
+export function indexBestByArxiv<T extends TaskRow>(
+    rows: readonly T[],
+): Map<string, T> {
+    const rankOf = (row: T) =>
+        canRead(row) ? 2 : isTerminal(row.status) ? 0 : 1;
+    const out = new Map<string, T>();
+    for (const row of rows) {
+        if (!row?.arxiv_id) continue;
+        const key = canonArxivKey(row.arxiv_id);
+        if (!key) continue;
+        const prev = out.get(key);
+        if (!prev) {
+            out.set(key, row);
+            continue;
+        }
+        const rank = rankOf(row);
+        const prevRank = rankOf(prev);
+        if (
+            rank > prevRank ||
+            (rank === prevRank &&
+                (row.updated_at ?? 0) > (prev.updated_at ?? 0))
+        ) {
+            out.set(key, row);
+        }
+    }
+    return out;
 }
 
 export const paperLabel = (task: TaskSnapshot) =>

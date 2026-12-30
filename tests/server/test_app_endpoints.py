@@ -234,7 +234,7 @@ class TestTranslateEdges:
 
 class TestTaskGetEdges:
     def test_last_event_id_garbage_replays_all(self, client: TestClient) -> None:
-        """Last-Event-ID 非整数 → last_id=0 → 全量重放（不 4xx）。"""
+        """Last-Event-ID 非整数 → last_id=0（不 4xx）；终态 HTTP 首帧即闭，总线层全量重放。"""
         tid = mk_api_task(client, ARXIV)
         bus = client.app.state.bus
         force_status(client, tid, "done")  # done 帧只对真终态任务终结重放
@@ -246,7 +246,12 @@ class TestTaskGetEdges:
             headers={"Accept": "text/event-stream", "Last-Event-ID": "abc"},
         ) as r:
             events = [ln[7:] for ln in r.iter_lines() if ln.startswith("event:")]
-        assert events == ["snapshot", "stage", "done"]
+        assert events == ["snapshot"]
+
+        async def _replay() -> list[str]:
+            return [str(ev["type"]) async for ev in bus.stream(tid, last_event_id=0)]
+
+        assert client.portal.call(_replay) == ["stage", "done"]
 
     def test_snapshot_artifacts_url_kind(self, client: TestClient) -> None:
         """snapshot.artifacts 键是 db kind、URL 用 KIND_URL 映射（md_zip→md）。"""
@@ -1525,6 +1530,7 @@ class TestServerModeSettingsGate:
         """server 模式 health = 探活 + 深度集 ``{ok, db, queue_depth}``——
         version/compilers/data_dir 属部署拓扑仍不外露。"""
         assert server_client.get("/api/health").json() == {
+            "mode": "server",
             "ok": True,
             "db": True,
             "queue_depth": 0,

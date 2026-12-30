@@ -62,9 +62,7 @@ _FRONT_MATTER_DEFAULT: Final[dict[str, bool]] = {
     "author": False,
 }
 
-SENTINELS: Final[frozenset[str]] = frozenset(
-    {".fetch-done", ".base-done", ".splice-done", ".compile-done"}
-)
+SENTINELS: Final[frozenset[str]] = frozenset({".fetch-done", ".base-done"})
 
 FIX_OVERLAY_EXTS: Final[frozenset[str]] = frozenset(
     {

@@ -226,7 +226,7 @@ class TestExtractTerms:
 def test_deadline_cancels_unresponsive_request(monkeypatch: pytest.MonkeyPatch) -> None:
     cancelled = asyncio.Event()
 
-    async def hang(*_args: object) -> None:
+    async def hang(*_args: object, **_kw: object) -> None:
         try:
             await asyncio.Event().wait()
         finally:

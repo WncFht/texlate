@@ -1,13 +1,11 @@
 """model.py 字符级原语 + macro_table.parse_argspec 的单测。"""
 
-from texlate.latex.chars import is_escaped_bs
+from texlate.latex.chars import env_name_at, is_escaped_bs, unescaped_dollar_odd
 from texlate.latex.macro_table import parse_argspec
 from texlate.latex.model import (
-    env_name_at,
     match_brace,
     match_bracket,
     read_cmd_name,
-    unescaped_dollar_odd,
     ws_skip,
 )
 

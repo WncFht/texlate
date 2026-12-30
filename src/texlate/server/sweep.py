@@ -21,7 +21,7 @@ from texlate.server.store import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable
+    from collections.abc import Callable, Generator, Iterable
     from pathlib import Path
 
     from texlate.server.runner import TaskRunner
@@ -81,13 +81,14 @@ async def _slim_terminal(store: Store, runner: TaskRunner, tasks_dir: Path) -> N
         log.info("slim sweep: %d task(s), freed %d B", slimmed, slim_freed)
 
 
-async def _sweep_delete(  # noqa: C901 -- 两阶段保留策略淘汰顺序清晰平铺
+async def _sweep_delete(  # noqa: C901, PLR0913 -- 两阶段保留策略淘汰顺序清晰平铺
     store: Store,
     settings_store: SettingsStore,
     tasks_dir: Path,
     *,
     skip: set[str] | frozenset[str] = frozenset(),
     runner: TaskRunner | None = None,
+    on_delete: Callable[[str], None] | None = None,
 ) -> None:
     """按 ``retention_days`` 与 ``retention_max_gb`` 策略淘汰过期或超容的终态任务。"""
     st = settings_store.load()
@@ -105,6 +106,8 @@ async def _sweep_delete(  # noqa: C901 -- 两阶段保留策略淘汰顺序清�
             return 0
         if not store.tasks.delete_task_guard(tid, blocked=ACTIVE_STATUSES):
             return 0
+        if on_delete is not None:
+            on_delete(tid)
         sz = await asyncio.to_thread(dir_size, tasks_dir / tid)
         await asyncio.to_thread(shutil.rmtree, tasks_dir / tid, ignore_errors=True)
         removed.append(tid)
@@ -237,6 +240,8 @@ async def sweep_once(
     settings_store: SettingsStore,
     runner: TaskRunner,
     tasks_dir: Path,
+    *,
+    on_delete: Callable[[str], None] | None = None,
 ) -> None:
     """执行一次保留策略清扫：终态瘦身、源包去重、超期/超容淘汰、段缓存裁剪与 WAL 检查点。"""
     await _slim_terminal(store, runner, tasks_dir)
@@ -252,6 +257,7 @@ async def sweep_once(
         tasks_dir,
         skip=runner.inflight_task_ids(),
         runner=runner,
+        on_delete=on_delete,
     )
     pruned = 0
     while True:
@@ -270,11 +276,15 @@ async def retention_loop(
     settings_store: SettingsStore,
     runner: TaskRunner,
     tasks_dir: Path,
+    *,
+    on_delete: Callable[[str], None] | None = None,
 ) -> None:
     """周期性后台清理循环（每 10 分钟执行一次，单次异常仅记录日志）。"""
     while True:
         await asyncio.sleep(600)
         try:
-            await sweep_once(store, settings_store, runner, tasks_dir)
+            await sweep_once(
+                store, settings_store, runner, tasks_dir, on_delete=on_delete
+            )
         except Exception as e:  # noqa: BLE001 -- 后台清扫失败只记录告警
             log.warning("retention sweep failed: %s", e)

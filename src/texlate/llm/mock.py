@@ -17,12 +17,6 @@ _MOCK_TOKEN_RX = re.compile(
 #: 仅替换 ASCII 字母 run 且不跨行，保留换行布局与控制序列边界
 _PROSE_RUN_RX = re.compile(r"[a-zA-Z][^\n]*[a-zA-Z]|[a-zA-Z]")
 _MOCK_NUM_RX = re.compile(r"^(\[\d+\])\s?(.*)$", re.DOTALL)
-_UNTRUSTED_RX = re.compile(
-    re.escape(prompts.UNTRUSTED_OPEN)
-    + r"\n(.*?)\n"
-    + re.escape(prompts.UNTRUSTED_CLOSE),
-    re.DOTALL,
-)
 _UNTRUSTED_PAIRED_RX = re.compile(
     r"<(?P<tag>untrusted_source(?:_[0-9a-f]+)?)>\n(?P<body>.*?)\n</(?P=tag)>",
     re.DOTALL,

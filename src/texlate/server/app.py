@@ -140,7 +140,13 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         if orphans:
             log.info("swept %d orphan task dir(s)", orphans)
         retention = asyncio.create_task(
-            retention_loop(store, settings_store, runner, root / "tasks")
+            retention_loop(
+                store,
+                settings_store,
+                runner,
+                root / "tasks",
+                on_delete=deps.release_ip_quota,
+            )
         )
         if start_worker:
             runner.start()

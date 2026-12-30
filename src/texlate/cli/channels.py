@@ -180,7 +180,7 @@ def channels_set_effort(
     effort: Annotated[
         str,
         typer.Argument(
-            help="推理强度（none|minimal|low|medium|high|xhigh，或 default/clear 清空）"
+            help="推理强度（none|minimal|low|medium|high|max，或 default/clear 清空）"
         ),
     ],
 ) -> None:

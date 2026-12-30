@@ -50,17 +50,22 @@ def restore_support_from_src(
     return _res(bool(restored), f"restored from base: {', '.join(restored)}")
 
 
-def _run_biber_all(ctx: FixContext) -> FixActionResult:
+def _run_biber_all(ctx: FixContext, eng: Engine) -> FixActionResult:
     if find_tool("biber") is None:
         return _NOT_APPLIED
+    texmfhome = getattr(eng, "texmfhome", None)
+    extra_rw = [texmfhome] if texmfhome else ()
+    env = eng.env()
     done: list[str] = []
     for bcf in sorted(iter_project_files(ctx.wdir, {".bcf"})):
         rc, _out, _sec, to = run_biber(
             bcf.stem,
             wdir=ctx.wdir,
             cwd=bcf.parent,
+            env=env,
             timeout=60.0,
             sandbox=True,
+            extra_rw=extra_rw,
         )
         if rc == 0 and not to:
             done.append(bcf.name)
@@ -69,16 +74,16 @@ def _run_biber_all(ctx: FixContext) -> FixActionResult:
 
 def bbl_regen(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionResult:
     """书目宏未定义且 ``.bcf`` 在场 → ``biber`` 重生 ``.bbl``。"""
-    _ = (eng, payload)
-    return _run_biber_all(ctx)
+    _ = payload
+    return _run_biber_all(ctx, eng)
 
 
 def bbl_version_regen(
     ctx: FixContext, eng: Engine, payload: str | None
 ) -> FixActionResult:
     """``.bbl`` 版本过旧 → ``biber`` 重生。"""
-    _ = (eng, payload)
-    return _run_biber_all(ctx)
+    _ = payload
+    return _run_biber_all(ctx, eng)
 
 
 def cite_undef_aux_purge(

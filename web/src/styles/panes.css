@@ -440,7 +440,7 @@
 }
 
 :where(.pane-html .pane-html-body) {
-    --prose-link: var(--page-danger);
+    --prose-link: var(--page-accent);
     --prose-line: var(--page-line);
     --prose-line-strong: var(--page-line);
     --prose-muted: var(--page-fg-2);

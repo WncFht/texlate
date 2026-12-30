@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import defusedxml.ElementTree
 
-from texlate.core.fs import bounded_zip_read
+from texlate.core.archive import bounded_zip_read
 
 if TYPE_CHECKING:
     from pathlib import Path

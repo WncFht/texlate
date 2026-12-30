@@ -58,7 +58,7 @@ describe("Home submit —— 409 duplicate_active 直跳既有任务", () => {
         expect(errText()).toBe("");
     });
 
-    it("409 无 taskId 字段 → detail 正则兜底提出 t_*", async () => {
+    it("409 无 taskId 字段 → 不再正则猜测 detail，落错误文案不跳路由", async () => {
         mocks.translate.mockRejectedValue(
             new ApiError(409, "active task t_1111222233334444 exists"),
         );
@@ -70,7 +70,8 @@ describe("Home submit —— 409 duplicate_active 直跳既有任务", () => {
         await flush();
         await flush();
 
-        expect(nav).toHaveBeenCalledWith("#/reader/t_1111222233334444");
+        expect(nav).not.toHaveBeenCalled();
+        expect(errText()).toContain("active task t_1111222233334444 exists");
     });
 
     it("409 但 detail 也无 t_* → 落错误文案不跳路由", async () => {

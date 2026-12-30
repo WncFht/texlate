@@ -211,6 +211,12 @@ export default function Toolbar(props: Props) {
         Boolean(props.onStats) ||
         Boolean(props.onShare);
     const closeMore = () => setMoreOpen(false);
+    let closeTimer = 0;
+    const scheduleClose = (fn: () => void) => {
+        window.clearTimeout(closeTimer);
+        closeTimer = window.setTimeout(fn, 0);
+    };
+    onCleanup(() => window.clearTimeout(closeTimer));
 
     const splitControls = () => [
         {
@@ -513,9 +519,8 @@ export default function Toolbar(props: Props) {
                                         role="menuitem"
                                         tabIndex={-1}
                                         onClick={() =>
-                                            window.setTimeout(
-                                                () => setMenuOpen(false),
-                                                0,
+                                            scheduleClose(() =>
+                                                setMenuOpen(false),
                                             )
                                         }
                                     >
@@ -624,9 +629,7 @@ export default function Toolbar(props: Props) {
                                         href={`https://arxiv.org/abs/${id()}`}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        onClick={() =>
-                                            window.setTimeout(closeMore, 0)
-                                        }
+                                        onClick={() => scheduleClose(closeMore)}
                                     >
                                         <Icon name="external" size={14} />
                                         <span>arXiv</span>
@@ -752,10 +755,7 @@ export default function Toolbar(props: Props) {
                                                 role="menuitem"
                                                 tabIndex={-1}
                                                 onClick={() =>
-                                                    window.setTimeout(
-                                                        closeMore,
-                                                        0,
-                                                    )
+                                                    scheduleClose(closeMore)
                                                 }
                                             >
                                                 <Icon

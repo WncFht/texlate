@@ -459,6 +459,7 @@ def test_run_biber_all_uses_bcf_parent_and_sandbox(
         captured["sandbox"] = kw.get("enabled")
         captured["root"] = kw.get("root")
         captured["out"] = kw.get("out")
+        captured["extra_rw"] = kw.get("extra_rw")
         return argv, "bwrap"
 
     def _fake_run_process(
@@ -484,13 +485,23 @@ def test_run_biber_all_uses_bcf_parent_and_sandbox(
         engine_name="hjfy-pdflatex",
         engine_family="pdftex",
     )
-    res = ops_bib._run_biber_all(ctx)  # noqa: SLF001
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    texmf = tmp_path / "texmf"
+    eng_stub = SimpleNamespace(
+        texmfhome=texmf,
+        env=lambda: {"TEXMFHOME": str(texmf), "CUSTOM_FLAG": "1"},
+    )
+    res = ops_bib._run_biber_all(ctx, eng_stub)  # type: ignore[arg-type]  # noqa: SLF001
     assert res.applied is True
     assert captured["cmd"] == ["/usr/bin/biber", "paper"]
     assert captured["cwd"] == sub
     assert captured["sandbox"] is True
+    assert captured["extra_rw"] == [texmf]
     env = captured["env"]
     assert isinstance(env, dict)
+    assert env["TEXMFHOME"] == str(texmf)
+    assert env["CUSTOM_FLAG"] == "1"
     assert str(sub) in env["BIBINPUTS"]
     assert str(tmp_path) in env["BIBINPUTS"]
     assert fix_helpers.run_tool_in_wdir is not None

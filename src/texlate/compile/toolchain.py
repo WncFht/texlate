@@ -65,7 +65,7 @@ HJFY_PDFLATEX_SPEC: Final = ToolSpec(
             "hjfy-pdflatex-v0.1.4-linux-x86_64.tar.gz",
             "380a6d9d807efb4b82103db8a69fae79009c95739d1cc48c28f01d82f860ad42",
         ),
-        ("Linux", "aarch64"): (
+        ("Linux", "arm64"): (
             "hjfy-pdflatex-v0.1.4-linux-aarch64.tar.gz",
             "dee337b571ab21a674dab626d08f27fe37db03740db0d726dcafc90eeddc0428",
         ),

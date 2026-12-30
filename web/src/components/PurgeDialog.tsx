@@ -2,7 +2,7 @@
 
 import { createSignal, onMount } from "solid-js";
 import Dialog from "./Dialog";
-import { t } from "../i18n";
+import { fmt, t } from "../i18n";
 
 export default function PurgeDialog(props: {
     doneCount: number;
@@ -41,10 +41,7 @@ export default function PurgeDialog(props: {
                                 setSelDone(e.currentTarget.checked)
                             }
                         />
-                        {t.home.purgeScopeDone.replace(
-                            "{n}",
-                            String(props.doneCount),
-                        )}
+                        {fmt(t.home.purgeScopeDone, { n: props.doneCount })}
                     </label>
                     <label class="purge-opt">
                         <input
@@ -55,10 +52,7 @@ export default function PurgeDialog(props: {
                                 setSelFailed(e.currentTarget.checked)
                             }
                         />
-                        {t.home.purgeScopeFailed.replace(
-                            "{n}",
-                            String(props.failedCount),
-                        )}
+                        {fmt(t.home.purgeScopeFailed, { n: props.failedCount })}
                     </label>
                 </div>
                 <div class="purge-foot">

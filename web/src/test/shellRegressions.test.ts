@@ -269,6 +269,7 @@ describe("Health 形态判别与 settingsStore serverMode", () => {
         expect(
             isLocalHealth({
                 ok: true,
+                mode: "local",
                 version: "1.0",
                 commit: "abc",
                 started_at: "2026-01-01T00:00:00Z",
@@ -280,15 +281,21 @@ describe("Health 形态判别与 settingsStore serverMode", () => {
                 },
             }),
         ).toBe(true);
-        expect(isLocalHealth({ ok: true, db: true, queue_depth: 2 })).toBe(
-            false,
-        );
+        expect(
+            isLocalHealth({
+                ok: true,
+                mode: "server",
+                db: true,
+                queue_depth: 2,
+            }),
+        ).toBe(false);
         expect(isLocalHealth(null)).toBe(false);
     });
 
     it("server 形态 refresh() 置 serverMode=true、channelsOff=true 且跳过 /api/channels", async () => {
         mocks.health.mockResolvedValueOnce({
             ok: true,
+            mode: "server",
             db: true,
             queue_depth: 1,
         });
@@ -303,6 +310,7 @@ describe("Health 形态判别与 settingsStore serverMode", () => {
         // 切回 local 形态：serverMode 复位并正常拉取 channels
         mocks.health.mockResolvedValueOnce({
             ok: true,
+            mode: "local",
             version: "1.0",
             commit: "abc",
             started_at: "2026-01-01T00:00:00Z",

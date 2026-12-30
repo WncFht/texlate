@@ -51,9 +51,6 @@ export class Registry<C = CmdCtx> {
     isEnabled(cmd: Command<C>, ctx: C): boolean {
         return !cmd.enableWhen || cmd.enableWhen(ctx);
     }
-    eval(ctx: C): Command<C>[] {
-        return this.visible(ctx);
-    }
     get(id: string): Command<C> | undefined {
         return this.byId.get(id);
     }
@@ -150,10 +147,7 @@ const pairTextOf = (ctx: CmdCtx, key: string): string | null => {
     return [en, zh].filter((s) => s != null && s !== "").join("\n\n");
 };
 
-export function registerCommands(
-    reg: Registry<CmdCtx>,
-    _deps: CmdDeps = {},
-): Registry<CmdCtx> {
+export function registerCommands(reg: Registry<CmdCtx>): Registry<CmdCtx> {
     const cmds: Command<CmdCtx>[] = [
         {
             id: "sel.copy",

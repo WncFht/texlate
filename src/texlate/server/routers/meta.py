@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from texlate import __version__
 from texlate.compile.toolchain import find_tool, resolve_tool
-from texlate.server.http import _BUILD_COMMIT, _STARTED_AT
+from texlate.server.http import _STARTED_AT, _probe_git_commit
 from texlate.server.schemas.meta import HealthResponse
 from texlate.server.settings import server_mode
 from texlate.server.store import StoreError
@@ -24,9 +24,13 @@ log = logging.getLogger(__name__)
 def register(app: FastAPI, deps: AppDeps) -> None:
     """挂载 meta 端点。"""
 
-    @app.get("/api/health", response_model=HealthResponse)
+    @app.get(
+        "/api/health",
+        response_model=HealthResponse,
+        response_model_exclude_none=True,
+    )
     async def health() -> dict[str, Any]:
-        """``{ok}`` 探活最小集；server 附加 ``db``/``queue_depth``；local 附加 ``version/commit/started_at/compilers/data_dir``。"""
+        """``{mode, ok}`` 探活最小集；server 附加 ``db``/``queue_depth``；local 附加 ``version/commit/started_at/compilers/data_dir``。"""
         if server_mode() == "server":
             # 探库失败仅降级 db=False，不返 503
             db_ok = True
@@ -36,11 +40,17 @@ def register(app: FastAPI, deps: AppDeps) -> None:
             except (StoreError, sqlite3.Error) as e:
                 log.warning("health db probe failed: %s", e)
                 db_ok = False
-            return {"ok": True, "db": db_ok, "queue_depth": queue_depth}
+            return {
+                "mode": "server",
+                "ok": True,
+                "db": db_ok,
+                "queue_depth": queue_depth,
+            }
         return {
+            "mode": "local",
             "ok": True,
             "version": __version__,
-            "commit": _BUILD_COMMIT,
+            "commit": _probe_git_commit(),
             "started_at": _STARTED_AT,
             "compilers": {
                 "hjfy-pdflatex": resolve_tool("hjfy-pdflatex") is not None,

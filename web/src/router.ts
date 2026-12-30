@@ -107,7 +107,7 @@ export function currentHistoryIdx(): number {
         : 0;
 }
 
-/** 读取当前历史条目记录的上游阅读器任务 ID（供 returnToSrc 精确回退） */
+/** 读取当前历史条目记录的上游阅读器任务 ID（供 fromTask 展示来源） */
 export function currentHistoryFrom(): string | undefined {
     const from = readHistoryState().texlateFrom;
     return typeof from === "string" && from ? from : undefined;

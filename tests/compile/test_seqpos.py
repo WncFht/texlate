@@ -17,6 +17,7 @@ from texlate.compile.align import (
     assemble as M_assemble,  # noqa: N812 -- 白盒私有 helper 归属子模块
 )
 from texlate.compile.align import match as M_match  # noqa: N812
+from texlate.compile.align import pdf_ops as M_pdf_ops  # noqa: N812
 from texlate.compile.align import stream as M_stream  # noqa: N812
 
 if TYPE_CHECKING:
@@ -752,6 +753,8 @@ class TestBdcTagStrict:
         assert 7 not in marks_pypdf  # noqa: PLR2004
         assert 3 in marks_pypdf  # noqa: PLR2004
 
-        marks_layer = stream_mod._marks_layer(pdf, [(612.0, 792.0)])  # noqa: SLF001
+        _excl, marks_layer = M_pdf_ops.scan_pdf_ops(
+            pdf, [(612.0, 792.0)], xobj_pages=set(), collect_marks=True
+        )
         assert 7 not in marks_layer  # noqa: PLR2004
         assert 3 in marks_layer  # noqa: PLR2004

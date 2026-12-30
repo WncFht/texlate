@@ -1,6 +1,6 @@
 /**
  * 引用文献一键翻译编排层：负责单条/批量提交、preflight 去重分桶、凭证校验、
- * 状态归约（createRefStatus / refViewOf）与本地化提示文案。
+ * 状态投影（refViewOf）与本地化提示文案。
  */
 
 import {
@@ -10,8 +10,6 @@ import {
     isTerminal,
     type ByokHeaders,
     type TaskRow,
-    type TaskSnapshot,
-    type TaskStage,
     type TaskStatus,
     type TranslateOptions,
     type TranslateResponse,
@@ -19,6 +17,7 @@ import {
 import { canonArxivKey } from "../../arxivId";
 import {
     canRead,
+    indexBestByArxiv,
     refViewOf,
     type RefChipPhase,
     type RefPhase,
@@ -31,133 +30,6 @@ import type { BibEntry } from "./citations";
 import { hrefOf, navigate } from "../../router";
 
 export { refViewOf, type RefChipPhase, type RefPhase, type RefView };
-
-// ---------------------------------------------------------------- 状态机
-// cardbutton.py 移植（ct-card-states 实证）：带环非 DAG——终态帧后再见
-// stage 帧 = retry 新轮（同 task_id 同 append-only 事件流，无轮次标记）。
-
-const RUN_STAGES: ReadonlySet<string> = new Set([
-    "fetching",
-    "parsing",
-    "translating",
-    "compiling",
-]);
-
-/** translating 段内插值（与 server _translate_progress 同式 band） */
-export function translateBandPct(done: number, total: number): number {
-    return Math.min(85, 25 + Math.floor((60 * done) / Math.max(1, total)));
-}
-
-/**
- * SSE 帧 → 卡钮状态归约器（参考实现；帧逐次喂入，run_id 自增标记轮次）。
- * 两路入口：SSE 帧（feedStage/feedChunk/feedDone）或行快照（feedSnapshot）。
- */
-export interface RefStatus {
-    phase: RefPhase;
-    status: TaskStatus | undefined;
-    stage: TaskStage | undefined;
-    /** band 锚点（最近 stage 帧 progress；终态钉 100 / 败终态冻结末值） */
-    anchor: number;
-    done: number;
-    total: number;
-    failed: number;
-    queuePos: number | undefined;
-    /** 终态→stage 回边计数（retry 新轮复位 pct 的挂钩） */
-    runId: number;
-}
-
-export function createRefStatus() {
-    const s: RefStatus = {
-        phase: "idle",
-        status: undefined,
-        stage: undefined,
-        anchor: 0,
-        done: 0,
-        total: 0,
-        failed: 0,
-        queuePos: undefined,
-        runId: 0,
-    };
-    let terminalSeen = false;
-    const newRun = () => {
-        if (!terminalSeen) return;
-        terminalSeen = false;
-        s.runId += 1;
-        s.done = s.total = s.failed = 0;
-    };
-    const self = {
-        state: s,
-        /** stage 帧：终态后再见 = retry 新轮（复位计数器） */
-        feedStage(stage: TaskStage, progress: number) {
-            newRun();
-            s.status = s.stage = stage;
-            s.anchor = progress;
-            s.phase = "running";
-            s.queuePos = undefined;
-        },
-        /** chunk 帧：不带 progress 字段——只喂计数器，translating 插值在 pct */
-        feedChunk(done: number, total: number, failed = 0) {
-            s.done = done;
-            s.total = total;
-            s.failed = failed;
-        },
-        feedDone(status: TaskStatus) {
-            const ok = status === "done" || status === "partial";
-            s.status = status;
-            terminalSeen = true;
-            s.stage = undefined;
-            s.phase = ok ? "done" : "failed";
-            if (ok) s.anchor = 100;
-        },
-        /** 行快照（snapshot/列表轮询——零事件帧任务的唯一收敛路） */
-        feedSnapshot(row: TaskSnapshot) {
-            const st = row.status;
-            if (RUN_STAGES.has(st)) {
-                newRun();
-                s.status = s.stage = st as TaskStage;
-                s.anchor = row.progress ?? 0;
-                s.phase = "running";
-            } else if (st === "queued") {
-                s.status = st;
-                s.phase = "queued";
-                s.queuePos = row.queue_position;
-            } else if (isTerminal(st)) {
-                const ok = canRead(row);
-                s.status = st;
-                terminalSeen = true;
-                s.phase = ok ? "done" : "failed";
-                s.anchor = ok ? 100 : (row.progress ?? 0);
-            }
-            const c = row.counters;
-            if (c) {
-                s.done = c.done ?? s.done;
-                s.total = c.total ?? s.total;
-                s.failed = c.failed ?? s.failed;
-            }
-        },
-        /** band 映射：queued=0 / done=100 / failed=冻结锚点 / translating 插值 */
-        get pct(): number {
-            if (s.phase === "done") return 100;
-            if (s.phase === "idle" || s.phase === "queued") return 0;
-            if (s.phase === "failed") return s.anchor;
-            if (s.stage === "translating")
-                return translateBandPct(s.done, s.total);
-            return s.anchor;
-        },
-        view() {
-            return {
-                phase: s.phase,
-                pct: self.pct,
-                queuePosition: s.queuePos,
-                failed: s.failed,
-                status: s.status,
-                runId: s.runId,
-            };
-        },
-    };
-    return self;
-}
-export type RefStatusReducer = ReturnType<typeof createRefStatus>;
 
 // ---------------------------------------------------------------- ETA 带
 // 服务时长实测（4391 条）：p50=47s / p90=236s——串行队列 N 篇 ETA=N×[47,236]。
@@ -399,14 +271,10 @@ export function createCiteTranslate(
             return { kind: "queued", taskId: tid };
         } catch (e) {
             const ae = e instanceof ApiError ? e : null;
-            // 409 duplicate_active——静默收编为「已在队列」，指向回包
-            // task_id（覆盖 interrupted 占键槽/别名归一同行情形）
-            if (ae?.status === 409) {
-                const tid = ae.taskId ?? ae.detail.match(/t_[0-9a-f]{16}/)?.[0];
-                if (tid) {
-                    track(tid, arxivId);
-                    return { kind: "existing", taskId: tid };
-                }
+            // 409 duplicate_active——静默收编为「已在队列」，仅认结构化 task_id
+            if (ae?.status === 409 && ae.taskId) {
+                track(ae.taskId, arxivId);
+                return { kind: "existing", taskId: ae.taskId };
             }
             // 401 auth_required（server 形态匿名写）→ 内联 key 面板回调
             if (ae && (ae.status === 401 || ae.code === "auth_required")) {
@@ -510,30 +378,7 @@ export function createCiteTranslate(
      */
     const preflight: CiteTranslate["preflight"] = async (items) => {
         const rows = await list();
-        const byCanon = new Map<string, TaskRow[]>();
-        for (const r of rows) {
-            if (!r.arxiv_id) continue;
-            const k = canonArxivKey(r.arxiv_id);
-            if (!k) continue;
-            const arr = byCanon.get(k) ?? [];
-            arr.push(r);
-            byCanon.set(k, arr);
-        }
-        const rankOf = (r: TaskRow): number =>
-            canRead(r) ? 2 : isTerminal(r.status) ? 0 : 1;
-        const best = (cands: TaskRow[]): TaskRow => {
-            let b = cands[0];
-            for (const r of cands) {
-                const rb = rankOf(b);
-                const rr = rankOf(r);
-                if (
-                    rr > rb ||
-                    (rr === rb && (r.updated_at ?? 0) > (b.updated_at ?? 0))
-                )
-                    b = r;
-            }
-            return b;
-        };
+        const byCanon = indexBestByArxiv(rows);
         const buckets: PreflightBuckets<(typeof items)[number]> = {
             done: [],
             active: [],
@@ -542,8 +387,7 @@ export function createCiteTranslate(
         };
         for (const item of items) {
             const k = canonArxivKey(item.arxivId);
-            const cands = k ? byCanon.get(k) : undefined;
-            const row = cands?.length ? best(cands) : undefined;
+            const row = k ? byCanon.get(k) : undefined;
             if (!row) {
                 buckets.fresh.push(item);
             } else if (canRead(row)) {

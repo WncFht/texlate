@@ -70,24 +70,13 @@ const optRow = (row: OptRow) => {
 };
 
 export default function OptionsForm(props: { opts: HomeOptions }) {
-    // 统计与默认态不同的覆盖项数量，折叠态下也能一眼看到生效中的自定义选项
-    const overrideCount = createMemo(() => {
-        const o = props.opts;
-        return [
-            o.optEngine() !== "",
-            o.optConcurrency().trim() !== "",
-            o.optGuidance() !== "",
-            o.optFmAbstract() !== "on",
-            o.optFmTitle() !== "on",
-            o.optFmAuthor() !== "off",
-            o.optPrefer() !== "",
-            o.optSource() !== "eprint",
-            o.optShare() !== "",
-            o.optMain().trim() !== "",
-            o.optGlossary().trim() !== "",
-            o.optKey().trim() !== "",
-        ].filter(Boolean).length;
-    });
+    // 统计与默认态不同的覆盖项数量，统一由行表 defaultValue 派生以防新增行漏计
+    const overrideCount = createMemo(
+        () =>
+            [...props.opts.optCommon, ...props.opts.optAdv].filter(
+                (r) => r.get().trim() !== (r.defaultValue ?? ""),
+            ).length,
+    );
 
     return (
         <details class="task-opts">

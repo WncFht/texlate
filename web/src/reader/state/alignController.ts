@@ -579,7 +579,6 @@ export function createAlignController(
     };
 
     const domDeps: SentAlignDeps = {
-        handleEsc: false,
         navBegin: () => nav.onNavBegin(),
         onJumpSettled: () => nav.holdAfterJump(),
         ensureDstVisible,

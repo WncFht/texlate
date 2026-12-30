@@ -353,8 +353,7 @@ describe("W2 P1: commandBus stats/share 互斥与隐藏栏 EscStack 过滤", () 
             capture: () => ({ page: 1, fraction: 0 }),
             jump: vi.fn(),
             scrollTopFor: () => 0,
-            openFind: vi.fn(),
-            escOpen: (l: string) => open && l === "find",
+            escOpen: (l: string) => open && l === "cite",
             escClose: vi.fn(),
         });
 
@@ -387,23 +386,23 @@ describe("W2 P1: commandBus stats/share 互斥与隐藏栏 EscStack 过滤", () 
             expect(cmd.shareOpen()).toBe(false);
             cmd.setStatsOpen(false);
 
-            // 隐藏侧 original 的 find 浮层不得泄漏进 EscStack
-            expect(cmd.escStack.isOpen("find")).toBe(false);
+            // 隐藏侧 original 的 cite 浮层不得泄漏进 EscStack
+            expect(cmd.escStack.isOpen("cite")).toBe(false);
             expect(cmd.barSuppressed()).toBe(false);
 
             // 切回 split 后重新可见
             store.setMode("split");
-            expect(cmd.escStack.isOpen("find")).toBe(true);
+            expect(cmd.escStack.isOpen("cite")).toBe(true);
 
             // 切回 translated 时自动关闭隐藏侧 original 的浮层
             nav.planModeChange("translated");
-            expect(hiddenOrig.escClose).toHaveBeenCalledWith("find");
+            expect(hiddenOrig.escClose).toHaveBeenCalledWith("cite");
             dispose();
         });
     });
 });
 
-describe("W2 P1: navController 同任务 ?seq= / texlateFrom 响应式与 returnToSrc", () => {
+describe("W2 P1: navController 同任务 ?seq= / texlateFrom 响应式", () => {
     it("history.state.texlateFrom 驱动 fromTask 并在同任务切换 ?seq=N 时立即跳转已挂载窗格", async () => {
         window.history.replaceState({ texlateIdx: 0 }, "", "#/reader/t_src");
         resetRouterForTest();
@@ -417,7 +416,6 @@ describe("W2 P1: navController 同任务 ?seq= / texlateFrom 响应式与 return
             capture: () => ({ page: 1, fraction: 0 }),
             jump,
             scrollTopFor: () => 0,
-            openFind: vi.fn(),
         };
 
         vi.spyOn(api, "snapshot").mockResolvedValue(
@@ -463,13 +461,6 @@ describe("W2 P1: navController 同任务 ?seq= / texlateFrom 响应式与 return
             );
             window.dispatchEvent(new Event("hashchange"));
             expect(jump).toHaveBeenCalledWith({ page: 2, fraction: 0 });
-
-            // returnToSrc 直接委托 goBack()（history.back）
-            const backSpy = vi
-                .spyOn(window.history, "back")
-                .mockImplementation(() => {});
-            nav.returnToSrc();
-            expect(backSpy).toHaveBeenCalledTimes(1);
             dispose();
         });
         vi.unstubAllGlobals();
@@ -532,7 +523,6 @@ describe("W2 P1: readerStore preserveReading 版本变更保留滚动位 + reade
                     capture: () => ({ page: 2, fraction: 0.2 }),
                     jump: vi.fn(),
                     scrollTopFor: () => 600,
-                    openFind: vi.fn(),
                 } as never,
             });
 
