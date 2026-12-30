@@ -26,7 +26,7 @@ from texlate.llm.channels import (
     probe_channel,
 )
 from texlate.server.channel_runtime import ChannelRuntimeResponse, channel_runtime
-from texlate.server.http import _api_error
+from texlate.server.http import ApiError
 from texlate.server.settings import server_mode
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 def _channels_gate() -> None:
     """Server 模式渠道面全关（channels.json/env 由部署方管理）。"""
     if server_mode() == "server":
-        raise _api_error(
+        raise ApiError(
             403,
             "server 模式下渠道由部署方管理（channels.json/env），API 关闭",
             "forbidden",
@@ -67,7 +67,7 @@ async def _probe_by_id(deps: AppDeps, payload: ChannelProbeByIdRequest) -> Probe
     channels = deps.channels_store.load().channels
     c = next((x for x in channels if x.id == payload.id), None)
     if c is None:
-        raise _api_error(404, f"渠道不存在：{payload.id}", "not_found")
+        raise ApiError(404, f"渠道不存在：{payload.id}", "not_found")
     key, _src = credential_for(c)
     if payload.models is not None:
         by_local = {local_model_name(m): m for m in c.models}
@@ -78,7 +78,7 @@ async def _probe_by_id(deps: AppDeps, payload: ChannelProbeByIdRequest) -> Probe
     if not await asyncio.to_thread(
         deps.channels_store.record_probe, payload.id, report, expected=c
     ):
-        raise _api_error(409, "渠道配置已变化，请刷新并重新测试", "channel_changed")
+        raise ApiError(409, "渠道配置已变化，请刷新并重新测试", "channel_changed")
     return report
 
 
@@ -113,7 +113,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
                 payload.route,
             )
         except (TypeError, ValueError) as e:
-            raise _api_error(400, str(e), "invalid_request") from e
+            raise ApiError(400, str(e), "invalid_request") from e
         return _view(deps)
 
     @router.post(
@@ -127,7 +127,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         try:
             await asyncio.to_thread(deps.channels_store.update_route, payload)
         except (TypeError, ValueError) as e:
-            raise _api_error(400, str(e), "invalid_request") from e
+            raise ApiError(400, str(e), "invalid_request") from e
         return _view(deps)
 
     @router.get("/presets", response_model=ChannelPresetsResponse)

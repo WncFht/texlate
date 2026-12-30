@@ -58,6 +58,30 @@ _READABLE_SQL: Final = (
 )
 
 
+def normalize_task_error(
+    raw: object, *, max_message: int | None = None
+) -> dict[str, Any] | None:
+    """解析并归一化 ``tasks.error_json``；缺 ``message`` 返 ``None``，未知 ``code`` 归 ``internal``。"""
+    if not raw:
+        return None
+    try:
+        obj = json.loads(str(raw))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(obj, dict) or not isinstance(obj.get("message"), str):
+        return None
+    out: dict[str, Any] = (
+        {k: v for k, v in obj.items() if not isinstance(v, (dict, list))}
+        if max_message is not None
+        else dict(obj)
+    )
+    if out.get("code") not in ERROR_CODES:
+        out["code"] = "internal"
+    if max_message is not None and len(out["message"]) > max_message:
+        out["message"] = out["message"][:max_message] + "…"
+    return out
+
+
 def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
     """容错解析任务表 ``*_json`` 字段为字典（损坏或非对象返回 ``{}``）。"""
     try:
@@ -67,7 +91,7 @@ def row_json(row: Mapping[str, Any], key: str) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-_SCHEMA_VERSION: Final = 6
+_SCHEMA_VERSION: Final = 7
 
 DDL = f"""
 PRAGMA journal_mode = WAL;
@@ -106,7 +130,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   published_input TEXT,
   published_options_json TEXT,
   created_at    REAL NOT NULL, updated_at REAL NOT NULL,
-  started_at REAL, finished_at REAL
+  started_at REAL, finished_at REAL,
+  last_read_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_status  ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_tenant  ON tasks(tenant, created_at DESC);
@@ -200,8 +225,6 @@ CREATE TABLE IF NOT EXISTS kept_refs (
   updated_at REAL NOT NULL,
   PRIMARY KEY (task_id, ref_key)
 );
-
-PRAGMA user_version = {_SCHEMA_VERSION};
 """
 
 ACTIVE_STATUSES: Final[frozenset[str]] = frozenset(_ACTIVE_STATUSES)

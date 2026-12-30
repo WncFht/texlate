@@ -110,8 +110,12 @@ class TaskRepo(_Repo):
             "SELECT t.id, t.kind, t.status, t.stage, t.progress, t.message, t.title, t.arxiv_id,"  # noqa: S608 -- where 与 _READABLE_SQL 由内部字面量拼装，值全走绑定参数
             " t.source_name, t.target_lang, t.model, t.created_at, t.updated_at,"
             " t.total_chunks, t.done_chunks, t.cached_chunks, t.failed_chunks, t.tokens,"
-            " t.error_json, t.published_rev, t.published_engine,"
+            " t.error_json, t.options_json, t.published_rev, t.published_engine,"
+            " t.last_read_at,"
             f" {_READABLE_SQL},"
+            " EXISTS(SELECT 1 FROM files f WHERE f.task_id=t.id AND f.kind='zh_src_zip') AS has_zh_src_zip,"
+            " EXISTS(SELECT 1 FROM files f WHERE f.task_id=t.id AND f.kind='dual_json') AS has_dual_json,"
+            " EXISTS(SELECT 1 FROM files f WHERE f.task_id=t.id) AS has_any_file,"
             " (SELECT COALESCE(MAX(e.seq), 0) FROM task_events e"
             " WHERE e.task_id = t.id) AS last_seq"
             f" FROM tasks t {where}"
@@ -312,6 +316,14 @@ class TaskRepo(_Repo):
         self.conn.execute(
             "UPDATE tasks SET updated_at = ? WHERE id = ?",
             (time.time(), task_id),
+        )
+
+    def set_last_read_at(self, task_id: str, ts: float) -> None:
+        """单调递增记录最近阅读时间（不改写 ``updated_at``）。"""
+        self.conn.execute(
+            "UPDATE tasks SET last_read_at = MAX(COALESCE(last_read_at, 0), ?)"
+            " WHERE id = ?",
+            (ts, task_id),
         )
 
     def recover_startup(self) -> dict[str, int]:

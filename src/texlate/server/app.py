@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from contextlib import asynccontextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 
@@ -21,18 +21,18 @@ from texlate.llm.channels import ChannelStore
 from texlate.server.auth import BYOK_FIELDS, server_salt
 from texlate.server.events import EventBus
 from texlate.server.http import (
+    ApiError,
     JsonBodyCapMiddleware,
     SelectiveGZipMiddleware,
     _allowed_local_host,
-    _ApiError,
-    _json_error,
     _loopback_peer,
     _route_path,
     _same_origin,
     _tailnet_peer,
+    json_error,
     trust_tailnet,
 )
-from texlate.server.routers import AppDeps, discover, refs, register_routers, tasks
+from texlate.server.routers import AppDeps, register_routers
 from texlate.server.runner import (
     RunContext,
     TaskRunner,
@@ -125,43 +125,44 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        # uvicorn 日志配置就绪后再挂脱敏过滤器
-        install_log_scrub(_key_provider)
-        store.open()
-        recovered = store.tasks.recover_startup()
-        orphans = _sweep_orphan_task_dirs(store, root)
-        # 清理进程异常退出遗留的上传临时件
-        spool_dir.mkdir(parents=True, exist_ok=True)
-        for stale in spool_dir.iterdir():
-            with suppress(OSError):
-                stale.unlink()
-        if recovered["interrupted"] or recovered["needs_auth"]:
-            log.info("startup recovery: %s", recovered)
-        if orphans:
-            log.info("swept %d orphan task dir(s)", orphans)
-        retention = asyncio.create_task(
-            retention_loop(
-                store,
-                settings_store,
-                runner,
-                root / "tasks",
-                on_delete=deps.release_ip_quota,
+        async with AsyncExitStack() as stack:
+            # uvicorn 日志配置就绪后再挂脱敏过滤器
+            install_log_scrub(_key_provider)
+            store.open()
+            stack.callback(store.close)
+            stack.push_async_callback(deps.aclose)
+            stack.callback(bus.close_all)
+            recovered = store.tasks.recover_startup()
+            orphans = _sweep_orphan_task_dirs(store, root)
+            # 清理进程异常退出遗留的上传临时件
+            spool_dir.mkdir(parents=True, exist_ok=True)
+            for stale in spool_dir.iterdir():
+                with suppress(OSError):
+                    stale.unlink()
+            if recovered["interrupted"] or recovered["needs_auth"]:
+                log.info("startup recovery: %s", recovered)
+            if orphans:
+                log.info("swept %d orphan task dir(s)", orphans)
+            retention = asyncio.create_task(
+                retention_loop(
+                    store,
+                    settings_store,
+                    runner,
+                    root / "tasks",
+                    on_delete=deps.release_ip_quota,
+                )
             )
-        )
-        if start_worker:
-            runner.start()
-        try:
+
+            async def _cancel_retention() -> None:
+                retention.cancel()
+                with suppress(asyncio.CancelledError):
+                    await retention
+
+            stack.push_async_callback(_cancel_retention)
+            if start_worker:
+                runner.start()
+            stack.push_async_callback(runner.stop)
             yield
-        finally:
-            retention.cancel()
-            with suppress(asyncio.CancelledError):
-                await retention
-            await runner.stop()
-            bus.close_all()
-            await discover.aclose_clients()
-            await refs.aclose_clients()
-            await tasks.aclose_clients()
-            store.close()
 
     app = FastAPI(title="texlate-server", version=__version__, lifespan=lifespan)
     app.state.data_dir = root
@@ -171,6 +172,7 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     app.state.settings_store = settings_store
     app.state.channels_store = channels_store
     app.state.babeldoc = babeldoc
+    app.state.deps = deps
 
     # 须位于 request_gate_mw 内侧，在 FastAPI 读体前拦截超限 JSON
     app.add_middleware(JsonBodyCapMiddleware)
@@ -186,10 +188,10 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
             if not (
                 _loopback_peer(request) or (allow_tailnet and _tailnet_peer(request))
             ):
-                return _json_error(403, f"peer {peer} not allowed", "forbidden")
+                return json_error(403, f"peer {peer} not allowed", "forbidden")
             host = request.headers.get("host", "")
             if not host or not _allowed_local_host(host, allow_tailnet=allow_tailnet):
-                return _json_error(
+                return json_error(
                     403, f"host {host or '<absent>'} not allowed", "forbidden"
                 )
         mutating = request.method in (
@@ -204,11 +206,11 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         if origin and origin in getattr(app.state, "cors_origins", ()):
             pass  # 部署方 CORS allowlist 显式放行的跨域源
         elif request.headers.get("sec-fetch-site") == "cross-site":
-            return _json_error(403, "cross-site request rejected", "forbidden")
+            return json_error(403, "cross-site request rejected", "forbidden")
         elif origin and not _same_origin(request, origin):
-            return _json_error(403, f"origin {origin} not allowed", "forbidden")
+            return json_error(403, f"origin {origin} not allowed", "forbidden")
         if server_mode() == "server" and not request.headers.get("x-texlate-key"):
-            return _json_error(
+            return json_error(
                 401,
                 "服务端模式写操作需要提供 X-Texlate-Key",
                 "auth_required",
@@ -251,23 +253,29 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     # 最外层挂载（Starlette 后注册先执行），跳过 Range/二进制/SSE
     app.add_middleware(SelectiveGZipMiddleware, minimum_size=1000)
 
-    @app.exception_handler(_ApiError)
-    async def _api_error(_req: Request, exc: _ApiError) -> JSONResponse:
+    @app.exception_handler(ApiError)
+    async def _api_error_handler(_req: Request, exc: ApiError) -> JSONResponse:
         return JSONResponse(exc.body, status_code=exc.status)
 
     @app.exception_handler(TransitionError)
     async def _transition_409(_req: Request, exc: TransitionError) -> JSONResponse:
-        return _json_error(409, str(exc), "invalid_transition")
+        return json_error(409, str(exc), "invalid_transition")
 
     @app.exception_handler(StoreError)
     async def _store_500(_req: Request, exc: StoreError) -> JSONResponse:
-        return _json_error(500, str(exc), "internal")
+        return json_error(500, str(exc), "internal")
 
     @app.exception_handler(StarletteHTTPException)
     async def _http_exc(_req: Request, exc: StarletteHTTPException) -> JSONResponse:
         """裸 ``HTTPException`` 归一到统一错误面（404/405 带 code）。"""
-        code = {404: "not_found", 405: "method_not_allowed"}.get(exc.status_code)
-        resp = _json_error(exc.status_code, str(exc.detail), code)
+        code = (
+            "not_found"
+            if exc.status_code == HTTPStatus.NOT_FOUND
+            else "method_not_allowed"
+            if exc.status_code == HTTPStatus.METHOD_NOT_ALLOWED
+            else None
+        )
+        resp = json_error(exc.status_code, str(exc.detail), code)
         for k, v in (exc.headers or {}).items():
             resp.headers[k] = v
         return resp
@@ -279,12 +287,12 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         """Pydantic 校验错误转为统一 400 错误体（畸形 JSON 归为 ``bad json``）。"""
         errors = exc.errors()
         if any(e.get("type") == "json_invalid" for e in errors):
-            return _json_error(400, "bad json", "invalid_request")
+            return json_error(400, "bad json", "invalid_request")
         msgs = "; ".join(
             f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg', '')}"
             for e in errors[:3]
         )
-        return _json_error(400, msgs or "请求参数校验失败", "invalid_request")
+        return json_error(400, msgs or "请求参数校验失败", "invalid_request")
 
     register_routers(app, deps)
     install_openapi_schemas(app)

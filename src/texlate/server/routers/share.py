@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import Request, Response  # noqa: TC002 -- FastAPI 注册期解析端点签名注解
-from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.llm.channels.validate import validate_model
@@ -27,14 +26,12 @@ from texlate.pipeline.share import (
     unpack_share,
 )
 from texlate.server.http import (
-    _accepted,
-    _api_error,
+    ApiError,
     _discard_part,
     _form_options,
-    _json_error,
-    _options_json_checked,
     _parse_multipart,
     _require_file_part,
+    build_accepted,
 )
 from texlate.server.runner import (
     share_artifact_paths,
@@ -45,7 +42,8 @@ from texlate.server.schemas.common import TARGET_LANGS
 from texlate.server.schemas.share import SharePackResponse
 from texlate.server.schemas.tasks import AcceptedResponse
 from texlate.server.settings import share_dir
-from texlate.server.store import new_task_id, row_json
+from texlate.server.store import new_task_id
+from texlate.server.store.capabilities import share_pack_reject_reason
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -62,21 +60,21 @@ def _share_parts_checked(
     """校验 manifest ``key_parts``（裸 ``arxiv_id``、合法语言/模型、``vN`` 或空版本）。"""
     base, embedded = normalize_arxiv_id(parts["arxiv_id"])
     if embedded is not None or not valid_id(base):
-        raise _api_error(
+        raise ApiError(
             400, f"key_parts.arxiv_id 非法: {parts['arxiv_id']!r}", "share_invalid"
         )
     lang = parts["target_lang"]
     if lang not in TARGET_LANGS:
-        raise _api_error(
+        raise ApiError(
             400, f"key_parts.target_lang ∈ {sorted(TARGET_LANGS)}", "share_invalid"
         )
     try:
         model = validate_model(parts["model"])
     except ValueError as e:
-        raise _api_error(400, f"key_parts.model: {e}", "share_invalid") from e
+        raise ApiError(400, f"key_parts.model: {e}", "share_invalid") from e
     ver_s = parts["version"]  # "v5" 钉版 / "" latest 别名
     if ver_s and not re.fullmatch(r"v\d{1,3}", ver_s):
-        raise _api_error(
+        raise ApiError(
             400, f"key_parts.version 须为 vN 钉版形: {ver_s!r}", "share_invalid"
         )
     return base, ver_s, model, lang, (int(ver_s[1:]) if ver_s else None)
@@ -108,8 +106,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         "/api/share/import",
         response_model=AcceptedResponse,
         response_model_exclude_none=True,
+        responses={202: {"model": AcceptedResponse}},
     )
-    async def share_import(request: Request) -> Response:
+    async def share_import(request: Request, response: Response) -> AcceptedResponse:
         """``.share.zip`` → 校验解包 → ``kind="share"`` 任务入队。
 
         端点只做机械校验（``unpack_share``：format/share_key 自洽/逐产物
@@ -163,7 +162,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 effort = deps.reasoning_effort_for(request, model)
                 if effort:
                     options["reasoning_effort"] = effort
-                _options_json_checked(options)
                 row, status, extra = deps.create_and_enqueue(
                     request,
                     kind="share",
@@ -196,66 +194,38 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 )
             except ShareError as e:
                 await deps.drop_task_dir(tid)
-                raise _api_error(
+                raise ApiError(
                     400, f"share bundle invalid: {e}", "share_invalid"
                 ) from e
             except sqlite3.IntegrityError:
                 await deps.drop_task_dir(tid)
-                raise _api_error(
-                    409, "active task exists", "duplicate_active"
-                ) from None
+                raise ApiError(409, "active task exists", "duplicate_active") from None
             except Exception:
                 await deps.drop_task_dir(tid)
                 raise
             if str(row["id"]) != tid:
                 # 命中旧行，清理未消费的解包目录
                 await deps.drop_task_dir(tid)
-            return _accepted(row, status, extra)
+            response.status_code = status
+            return build_accepted(row, extra)
         finally:
             _discard_part(file)
 
     @app.post("/api/task/{task_id}/share/pack", response_model=SharePackResponse)
-    async def share_pack(request: Request, task_id: str) -> Response:  # noqa: C901, PLR0911 -- 守卫阶梯平铺
+    async def share_pack(request: Request, task_id: str) -> SharePackResponse:
         """终态任务事后打 ``.share.zip``。
 
-        与 runner ``maybe_share_pack`` 完成钩同口径：key_parts 由
-        ``share_pack_manifest_for_row`` 从任务行现值派生，产物取
-        ``tasks/{id}/`` 下 ``REQUIRED_ARTIFACTS``（zh.pdf 缺席落 partial
-        包）。已发布任务只复用本版登记过且摘要相同的包。``kind=share``（导入产物不自包）/``arxiv_html``
-        （html 链产不出 zh-src.zip，且 HTML chunk 与 share 包 TeX chunk
-        不对版不可比对）与 reuse 命中任务（产物物化自他任务、生效术语表
-        不可知）→ 422；非 done/partial → 409；缺必需产物 → 422。
-        响应 ``{share_key, url, bytes}``——``url`` 与 index 行同口径
-        （包文件名）。
+        与 runner ``maybe_share_pack`` 完成钩同口径：资格判定与 ``TaskCore.shareable``
+        共享 ``share_pack_reject_reason``。
         """
         row = deps.get_task(request, task_id)
-        if str(row["kind"]) in ("share", "arxiv_html"):
-            return _json_error(
-                422,
-                f"kind={row['kind']} 任务不打共享包（产物形态不参与共享寻址）",
-                "share_pack_rejected",
-            )
-        opts = row_json(row, "options_json")
-        if opts.get("reuse_hit"):
-            return _json_error(
-                422,
-                f"reuse 命中任务（产物物化自 {opts['reuse_hit']}）不打共享包",
-                "share_pack_rejected",
-            )
-        if row["status"] not in ("done", "partial"):
-            return _json_error(
-                409,
-                f"任务状态 {row['status']}：仅 done/partial 终态可打包",
-                "invalid_state",
-            )
+        rejected = share_pack_reject_reason(row)
+        if rejected is not None:
+            status_code, detail, code = rejected
+            raise ApiError(status_code, detail, code)
         task_root = deps.task_dir(task_id)
         manifest = await asyncio.to_thread(share_pack_manifest_for_row, task_root, row)
-        if manifest is None:
-            return _json_error(
-                422,
-                "任务无 arxiv_id（不参与共享寻址）",
-                "share_pack_rejected",
-            )
+        assert manifest is not None  # noqa: S101 -- share_pack_reject_reason 已校验 valid_id(base)
         key = share_key(
             str(manifest["arxiv_id"]),
             str(manifest["version"]),
@@ -269,7 +239,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
         out_dir = share_dir(deps.root)
         rev = row["published_rev"]
         if (deps.store.get(task_id) or {}).get("published_rev") != rev:
-            return _json_error(409, "译稿已更新，请重新打包", "invalid_state")
+            raise ApiError(409, "译稿已更新，请重新打包", "invalid_state")
         mirror = deps.store.files.file_record(task_id, "share_zip")
         expected_sha = mirror["sha256"] if mirror and mirror["rev"] == rev else None
         art_paths = share_artifact_paths(deps.store, task_id, task_root)
@@ -294,7 +264,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 if hit:
                     name, size, sha = hit
                 elif missing:
-                    return _json_error(
+                    raise ApiError(
                         422, f"缺必需产物: {missing}", "share_pack_artifacts"
                     )
                 else:
@@ -309,11 +279,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                     name = bundle.name
                     size, sha = await asyncio.to_thread(file_meta, tmp)
                 if (deps.store.get(task_id) or {}).get("published_rev") != rev:
-                    return _json_error(409, "译稿已更新，请重新打包", "invalid_state")
+                    raise ApiError(409, "译稿已更新，请重新打包", "invalid_state")
                 tmp.replace(task_root / "share.zip")
                 deps.store.files.put_file(
                     task_id, "share_zip", "share.zip", size=size, sha256=sha, rev=rev
                 )
         except (OSError, ShareError) as e:
-            return _json_error(422, f"share 打包失败: {e}", "share_pack_failed")
-        return JSONResponse({"share_key": key, "url": name, "bytes": size})
+            raise ApiError(422, f"share 打包失败: {e}", "share_pack_failed") from e
+        return SharePackResponse(share_key=key, url=name, bytes=size)

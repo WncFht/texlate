@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
-from typing import Literal
+import json
+from typing import Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    field_validator,
+)
 
+from texlate.core.contracts import DEFAULT_AUTO_GLOSSARY
 from texlate.server.schemas.common import (
+    RESERVED_OPTION_KEYS,
     ChunkStatus,
     EngineName,
+    ErrorCode,
     PublishedEngine,
     TargetLang,
     TaskKind,
@@ -16,6 +26,9 @@ from texlate.server.schemas.common import (
     TaskStatus,
     omit_none,
 )
+
+#: ``options`` 落库序列化上限（64KB），防止超大自由键值污染 ``tasks.options_json``。
+OPTIONS_JSON_CAP: Final[int] = 65536
 
 
 class TaskCounters(BaseModel):
@@ -33,7 +46,7 @@ class TaskError(BaseModel):
 
     model_config = ConfigDict(extra="allow")
 
-    code: str
+    code: ErrorCode
     message: str
     retryable: bool = False
     reject_at: str | None = omit_none()
@@ -85,7 +98,7 @@ class TaskOptions(BaseModel):
 
     context_guidance: bool | None = omit_none()
     auto_glossary: bool | None = omit_none()
-    concurrency: int | None = omit_none()
+    concurrency: StrictInt | None = omit_none()
     engine: EngineName | None = omit_none()
     prefer: Literal["reuse", "fresh"] | None = omit_none()
     source: Literal["eprint", "html"] | None = omit_none()
@@ -101,7 +114,7 @@ class TaskOptions(BaseModel):
     env_judge: bool | None = omit_none()
     resid_sweep: bool | None = omit_none()
     seq_marks: bool | None = omit_none()
-    qps: int | None = omit_none()
+    qps: StrictInt | None = omit_none()
     pages: str | None = omit_none()
     dual: bool | None = omit_none()
     alternating: bool | None = omit_none()
@@ -113,9 +126,45 @@ class TaskOptions(BaseModel):
     def _empty_to_none(cls, v: object) -> object:
         return None if v == "" else v
 
+    @field_validator("channel_id", mode="before")
+    @classmethod
+    def _non_blank_channel_id(cls, v: object) -> object:
+        if v is None or (isinstance(v, str) and not v.strip()):
+            msg = "channel_id 须为非空渠道 ID"
+            raise ValueError(msg)
+        return v
 
-class TaskSnapshot(BaseModel):
-    """单任务完整快照（``GET /api/task/{task_id}`` 与 SSE ``snapshot`` 帧）。"""
+    @field_validator("concurrency", mode="after")
+    @classmethod
+    def _clamp_concurrency(cls, v: int | None) -> int | None:
+        return None if v is None else max(1, min(16, v))
+
+    def cleaned(
+        self,
+        *,
+        inject_defaults: bool = False,
+        extra_glossary: str | None = None,
+    ) -> dict[str, Any]:
+        """导出归一化选项字典：剥离系统保留键、按需注入默认值并检查序列化上限。"""
+        data = {
+            k: v
+            for k, v in self.model_dump(exclude_unset=True, exclude_none=True).items()
+            if k not in RESERVED_OPTION_KEYS
+        }
+        if extra_glossary:
+            data["glossary"] = extra_glossary
+        if inject_defaults:
+            data.setdefault("source", "eprint")
+            data.setdefault("auto_glossary", DEFAULT_AUTO_GLOSSARY)
+        raw = json.dumps(data, ensure_ascii=False)
+        if len(raw.encode("utf-8")) > OPTIONS_JSON_CAP:
+            msg = f"options 序列化超 {OPTIONS_JSON_CAP}B"
+            raise ValueError(msg)
+        return data
+
+
+class TaskCore(BaseModel):
+    """任务列表行与完整快照共享的公共契约字段。"""
 
     task_id: str
     kind: TaskKind
@@ -125,47 +174,52 @@ class TaskSnapshot(BaseModel):
     created_at: float
     updated_at: float
     counters: TaskCounters
-    warnings: list[str]
-    error: TaskError | None
-    artifacts: dict[str, str]
     published_rev: int
     last_seq: int
-    published_engine: PublishedEngine | None = omit_none()
-    stage: TaskStage | None = omit_none()
+    readable: bool = False
+    shareable: bool = False
+    last_read_at: float | None = omit_none()
+    error: TaskError | None = None
+    published_engine: PublishedEngine | None = None
+    stage: TaskStage | None = None
+    arxiv_id: str | None = None
+
+    def dump_wire(self) -> dict[str, Any]:
+        """序列化为线载荷：仅省略带 ``x-omit-none`` 的空字段，保留显式 ``null`` 契约。"""
+        data = self.model_dump()
+        for name, info in type(self).model_fields.items():
+            extra = info.json_schema_extra
+            if (
+                data.get(name) is None
+                and isinstance(extra, dict)
+                and extra.get("x-omit-none")
+            ):
+                data.pop(name, None)
+        return data
+
+
+class TaskSnapshot(TaskCore):
+    """单任务完整快照（``GET /api/task/{task_id}`` 与 SSE ``snapshot`` 帧）。"""
+
+    warnings: list[str]
+    artifacts: dict[str, str]
     title: str | None = omit_none()
-    arxiv_id: str | None = omit_none()
     source_name: str | None = omit_none()
     target_lang: TargetLang | None = omit_none()
     model: str | None = omit_none()
     usage: TaskUsage | None = omit_none()
     queue_position: int | None = omit_none()
-    options: TaskOptions | None = omit_none()
+    options: dict[str, Any] | None = omit_none()
     glossary: str | None = omit_none()
 
 
-class TaskListItem(BaseModel):
+class TaskListItem(TaskCore):
     """任务列表精简行（``GET /api/tasks``）。"""
 
-    task_id: str
-    kind: TaskKind
-    status: TaskStatus
-    stage: TaskStage | None
-    progress: int
-    message: str
     title: str
-    arxiv_id: str | None
     source_name: str
     target_lang: TargetLang
     model: str
-    created_at: float
-    updated_at: float
-    counters: TaskCounters
-    error: TaskError | None
-    published_rev: int
-    published_engine: PublishedEngine | None
-    last_seq: int
-    readable: bool = False
-    last_read_at: float | None = omit_none()
 
 
 class TaskListResponse(BaseModel):
@@ -272,6 +326,7 @@ class ArxivVersionsResponse(BaseModel):
 
 
 __all__ = [
+    "OPTIONS_JSON_CAP",
     "AcceptedResponse",
     "ArxivVersionsResponse",
     "FrontMatterOptions",
@@ -282,6 +337,7 @@ __all__ = [
     "TaskCancelResponse",
     "TaskChunkRow",
     "TaskChunksPage",
+    "TaskCore",
     "TaskCounters",
     "TaskDeleteResponse",
     "TaskError",

@@ -17,9 +17,12 @@ from texlate.core.encoding import decode_tex
 from texlate.core.models import PH_RX
 from texlate.core.texscan import is_escaped_bs, mask_tex
 from texlate.llm.protocol.batch import sentence_ends
+from texlate.server.http.errors import ApiError
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from texlate.server.schemas.common import ErrorCode
 
 SEQS_MAX = 300
 ANCHOR_MAX = 400
@@ -34,15 +37,12 @@ _ENV_RX = re.compile(r"\\(begin|end)\s*\{\s*([^}\s]+)\s*\}")
 _ENV_TAIL_MAX = 64 << 10
 
 
-class SrcCutError(Exception):
-    """HTTP 语义错误（status + detail + code）——路由叶映 ``_ApiError``。"""
+class SrcCutError(ApiError):
+    """源码切片 HTTP 语义错误（直接继承公共 ``ApiError``）。"""
 
-    def __init__(self, status: int, detail: str, code: str) -> None:
-        """三要素全收（body 形状与 ``_json_error`` 同）。"""
-        self.status = status
-        self.detail = detail
-        self.code = code
-        super().__init__(detail)
+    def __init__(self, status: int, detail: str, code: ErrorCode) -> None:
+        """记录 HTTP 状态码、错误详情与强类型错误码。"""
+        super().__init__(status, detail, code)
 
 
 @dataclass(frozen=True, slots=True)

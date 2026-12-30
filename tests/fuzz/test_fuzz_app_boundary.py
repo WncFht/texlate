@@ -856,7 +856,7 @@ class TestSettingsChurn:
                     loaded = store.load()
                     # 读时完整 schema——损坏窗口绝不可见
                     assert set(SettingsStore.FIELDS) <= set(loaded)
-                    store.public()
+                    store.load()
             except Exception as e:  # noqa: BLE001 -- 收集线程失败统一断言
                 errors.append(f"t{i}: {type(e).__name__} {e}")
 

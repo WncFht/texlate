@@ -22,6 +22,7 @@ from texlate.pipeline.config import (
 )
 from texlate.pipeline.share import reconcile_share_chunks
 from texlate.pipeline.tex.base import build_chunk_inputs, collect_blocked_env_cids
+from texlate.server.runner.emitter import ChunkEventEmitter
 from texlate.server.runner.state import (
     PROGRESS,
     DBStateBridge,
@@ -35,7 +36,6 @@ from texlate.server.runner.state import (
 from texlate.server.runner.translators import (
     aclose_translator,
     attach_usage_sinks,
-    live_token_breakdown,
     new_usage_meter,
     record_usage_delta,
     resolve_translator,
@@ -220,18 +220,10 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     )
     is_mock = isinstance(translator, MockTranslator)
     sse_items: list[dict[str, Any]] = []
-    tokens_est = int(row.get("tokens") or 0)
-    prior_usage = runner.store.usage.usage_for(task_id)
-    prior_prompt = int(prior_usage["prompt_tokens"]) if prior_usage is not None else 0
-    prior_completion = (
-        int(prior_usage["completion_tokens"]) if prior_usage is not None else 0
-    )
-    prior_cached = int(prior_usage["cached_tokens"]) if prior_usage is not None else 0
-    prior_real_tokens = prior_prompt + prior_completion
+    emitter = ChunkEventEmitter(runner, task_id, row, usage, is_mock=is_mock)
     last_flush = time.monotonic()
 
     def on_result(r: ChunkResult) -> None:
-        nonlocal tokens_est
         item: dict[str, Any] = {
             "seq": seq_map.get(r.chunk_id, -1),
             "status": PIPE_TO_DB.get(r.status, "failed"),
@@ -240,8 +232,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         if code is not None:
             item["error_code"] = code
         sse_items.append(item)
-        if is_mock:
-            tokens_est += (len(r.source) + len(r.translation)) // 4
+        emitter.add_mock_tokens(r.source, r.translation)
 
     concurrency = max(
         1,
@@ -309,21 +300,9 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
 
     def _flush_now(*, emit_stage: bool = True) -> None:
         nonlocal progress, reported_retries, next_report, sticky_gloss_notice
-        live_real, live_prompt, live_completion, live_cached = live_token_breakdown(
-            usage,
-            prior_prompt=prior_prompt,
-            prior_completion=prior_completion,
-            prior_cached=prior_cached,
-        )
-        live_tokens: int | None
-        if is_mock:
-            live_tokens = tokens_est
-        elif live_real > 0:
-            live_tokens = prior_real_tokens + live_real
-        else:
-            live_tokens = None
+        breakdown = emitter.breakdown()
         counts = flush_chunk_updates(
-            runner.store, task_id, state, seg_cache, status_map, live_tokens
+            runner.store, task_id, state, seg_cache, status_map, breakdown.db_tokens
         )
         if counts is not None:
             progress = counts["progress"]
@@ -349,20 +328,14 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             }
             items_now = list(sse_items)
             sse_items.clear()
-            payload: dict[str, Any] = {
-                "done": c["done"],
-                "total": c["total"],
-                "cached": c["cached"],
-                "failed": c["failed"],
-                "items": items_now,
-            }
-            if is_mock and live_tokens is not None:
-                payload["tokens"] = live_tokens
-            elif not is_mock and (live_prompt > 0 or live_completion > 0):
-                payload["prompt_tokens"] = live_prompt
-                payload["completion_tokens"] = live_completion
-                payload["cached_tokens"] = live_cached
-            runner.bus.publish(task_id, "chunk", payload)
+            emitter.emit(
+                done=c["done"],
+                total=c["total"],
+                cached=c["cached"],
+                failed=c["failed"],
+                items=items_now,
+                breakdown=breakdown,
+            )
 
     frozen_prefix: PaperPromptPrefix | None = None
     run_task = asyncio.create_task(pipe.run(inputs)) if inputs else None

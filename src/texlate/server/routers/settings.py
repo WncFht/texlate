@@ -5,15 +5,11 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, Annotated, Any
 
-from fastapi import Body, Depends, Response
-from fastapi.responses import JSONResponse
+from fastapi import Body, Depends
 
-from texlate.server.http import _api_error, _json_error
+from texlate.server.http import ApiError
 from texlate.server.schemas.settings import SettingsPutRequest, SettingsResponse
-from texlate.server.settings import (
-    SettingsStore,
-    server_mode,
-)
+from texlate.server.settings import SettingsStore, server_mode
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -27,7 +23,7 @@ _SERVER_SETTINGS_HIDDEN = frozenset({"cors_origins", "glossary_dir"})
 def _settings_write_gate() -> None:
     """Server 模式禁止通过 API 修改全局 ``settings.json``。"""
     if server_mode() == "server":
-        raise _api_error(
+        raise ApiError(
             403,
             "server 模式下 settings 由部署方管理（settings.json/env），API 写关闭",
             "forbidden",
@@ -48,7 +44,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     )
     async def settings_get() -> dict[str, Any]:
         """public_settings：server 摘部署拓扑键。"""
-        data = deps.settings_store.public()
+        data = deps.settings_store.load()
         if server_mode() == "server":
             for k in _SERVER_SETTINGS_HIDDEN:
                 data.pop(k, None)
@@ -62,7 +58,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
     )
     async def settings_put(
         payload: Annotated[SettingsPutRequest, _SETTINGS_BODY_DEFAULT],
-    ) -> Response:
+    ) -> dict[str, Any]:
         """合并更新（0600 原子写）。
 
         键白名单 = ``SettingsStore.FIELDS``；未识别键不落盘，并在响应
@@ -73,10 +69,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         ignored = sorted(set(raw) - allowed)
         body = {k: v for k, v in raw.items() if k in allowed}
         try:
-            await asyncio.to_thread(deps.settings_store.save, body)
+            resp = await asyncio.to_thread(deps.settings_store.save, body)
         except (TypeError, ValueError) as e:
-            return _json_error(400, str(e), "invalid_request")
-        resp = deps.settings_store.public()
+            raise ApiError(400, str(e), "invalid_request") from e
         if ignored:
             resp["ignored"] = ignored
-        return JSONResponse(resp)
+        return resp

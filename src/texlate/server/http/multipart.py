@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any
 from python_multipart.exceptions import ParseError as _MultipartParseError
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
-from texlate.server.http.errors import _api_error, _clean_task_options
+from texlate.server.http.errors import ApiError
+from texlate.server.schemas.tasks import TaskOptions
 from texlate.server.settings import UPLOAD_CAP
 
 if TYPE_CHECKING:
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
     from fastapi import Request
     from starlette.datastructures import FormData
     from starlette.types import Message
+
+    from texlate.server.schemas.common import ErrorCode
 
 _MULTIPART_OVERHEAD = 65536
 _FILENAME_MAX = 255  # POSIX NAME_MAX（字节）——净化名全 ASCII，len 即字节数
@@ -58,11 +61,11 @@ def _spool_part(
         raise
     if written > budget:
         dst.unlink(missing_ok=True)
-        raise _api_error(413, f"upload > {cap}B", "upload_too_large")
+        raise ApiError(413, f"upload > {cap}B", "upload_too_large")
     return written
 
 
-def _cap_request_body(request: Request, cap: int, code: str, label: str) -> None:
+def _cap_request_body(request: Request, cap: int, code: ErrorCode, label: str) -> None:
     """为 ``request`` 的 receive 通道附加流式字节上限，累计超 ``cap`` 返回 413。"""
     inner = request._receive  # noqa: SLF001 -- starlette 无公开 receive 包装口
     seen = 0
@@ -72,7 +75,7 @@ def _cap_request_body(request: Request, cap: int, code: str, label: str) -> None
         msg = await inner()
         seen += len(msg.get("body", b""))
         if seen > cap:
-            raise _api_error(413, f"{label} > {cap}B", code)
+            raise ApiError(413, f"{label} > {cap}B", code)
         return msg
 
     request._receive = capped  # noqa: SLF001 -- 同上：替换实例 receive 通道
@@ -85,7 +88,7 @@ async def _parse_multipart(
     cap = UPLOAD_CAP if upload_cap is None else upload_cap
     clen = request.headers.get("content-length", "")
     if clen.isdigit() and int(clen) > cap + _MULTIPART_OVERHEAD:
-        raise _api_error(413, f"upload > {cap}B", "upload_too_large")
+        raise ApiError(413, f"upload > {cap}B", "upload_too_large")
     _cap_request_body(request, cap + _MULTIPART_OVERHEAD, "upload_too_large", "upload")
     # starlette 的 multipart 判定是 media-type token byte-equal——原地归一大小写。
     ctype = request.headers.get("content-type", "")
@@ -102,7 +105,7 @@ async def _parse_multipart(
     try:
         form = await request.form()
     except _MultipartParseError as e:
-        raise _api_error(400, f"malformed multipart: {e}", "invalid_request") from e
+        raise ApiError(400, f"malformed multipart: {e}", "invalid_request") from e
     return await _collect_form(form, spool_dir, upload_cap=cap)
 
 
@@ -154,20 +157,31 @@ def _require_file_part(form: dict[str, str | UploadPart]) -> UploadPart:
     """校验 ``file`` 表单字段：缺失、非文件字段或空文件时清理临时文件并返回 400。"""
     file = form.get("file")
     if not isinstance(file, UploadPart):
-        raise _api_error(400, "multipart field 'file' required", "invalid_request")
+        raise ApiError(400, "multipart field 'file' required", "invalid_request")
     if file.size == 0:
         _discard_part(file)
-        raise _api_error(400, "empty upload", "invalid_request")
+        raise ApiError(400, "empty upload", "invalid_request")
     return file
 
 
 def _form_options(form: dict[str, str | UploadPart]) -> dict[str, Any]:
-    """``options`` 字段 → 清洗后 dict：坏 JSON → 400；非 object → ``{}``。"""
+    """``options`` 字段 → 经 ``TaskOptions`` 清洗后的 dict：坏 JSON/校验失败 → 400；非 object → ``{}``。"""
     options_raw = _form_text(form, "options")
     try:
         options = json.loads(options_raw) if options_raw else {}
     except (ValueError, RecursionError):
-        raise _api_error(400, "options 字段不是合法 JSON", "invalid_request") from None
+        raise ApiError(400, "options 字段不是合法 JSON", "invalid_request") from None
     if not isinstance(options, dict):
         options = {}
-    return _clean_task_options(options)
+    try:
+        return TaskOptions.model_validate(options).cleaned(inject_defaults=True)
+    except ValueError as e:
+        errors = getattr(e, "errors", None)
+        if callable(errors):
+            detail = "; ".join(
+                f"{'.'.join(str(p) for p in err.get('loc', ()))}: {err.get('msg', '')}"
+                for err in errors()[:3]
+            )
+        else:
+            detail = str(e)
+        raise ApiError(400, detail or "options 校验失败", "invalid_request") from e

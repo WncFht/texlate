@@ -10,7 +10,7 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
-from texlate.server.http import _api_error
+from texlate.server.http import ApiError
 from texlate.server.schemas.discover import (
     FEED_INTERVALS,
     FEED_SORTS,
@@ -18,7 +18,6 @@ from texlate.server.schemas.discover import (
     DiscoverHit,
     DiscoverOverviewResponse,
 )
-from texlate.server.ttlcache import LoopClientPool, _TtlCache
 
 if TYPE_CHECKING:
     import httpx
@@ -28,61 +27,27 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-_AX_API = "https://api.alphaxiv.org"
-
 _FEED_SORTS = frozenset(FEED_SORTS)
 _FEED_INTERVALS = frozenset(FEED_INTERVALS)
-
 _SEARCH_Q_MAX = 200
 
 
-_feed_cache = _TtlCache[dict[str, Any]](ttl=600, max_entries=64)
-_search_cache = _TtlCache[list[dict[str, Any]]](ttl=120, max_entries=256)
-_overview_cache = _TtlCache[dict[str, Any]](ttl=1800, max_entries=256)
-_og_cache = _TtlCache[bytes](ttl=86400, max_entries=64)
-
-
-def _new_client() -> httpx.AsyncClient:
-    """本环懒建 alphaXiv client（连接池绑创建时 running loop）。"""
-    import httpx  # noqa: PLC0415 -- 重依赖惰性加载
-
-    return httpx.AsyncClient(
-        base_url=_AX_API,
-        timeout=httpx.Timeout(10.0),
-        follow_redirects=True,
-        headers={"User-Agent": "texlate-discover"},
-    )
-
-
-_clients = LoopClientPool(_new_client, label="discover")
-
-
-def _client() -> httpx.AsyncClient:
-    """取当前环的共享 client（池懒建 + 死环摘除）。"""
-    return _clients.get()
-
-
-async def aclose_clients() -> None:
-    """尽力关闭全部事件循环桶内的上游 HTTP 客户端。"""
-    await _clients.aclose_all()
-
-
-async def _ax_get(path: str, params: dict[str, Any] | None = None) -> httpx.Response:
+async def _ax_get(
+    client: httpx.AsyncClient, path: str, params: dict[str, Any] | None = None
+) -> httpx.Response:
     """上游 GET：网络层失败一律 502 ``discover_upstream``；HTTP 状态留给调用方判定。"""
     import httpx  # noqa: PLC0415 -- 重依赖惰性加载
 
     try:
-        return await _client().get(path, params=params)
+        return await client.get(path, params=params)
     except httpx.HTTPError as e:
-        raise _api_error(502, f"alphaxiv upstream: {e}", "discover_upstream") from e
+        raise ApiError(502, f"alphaxiv upstream: {e}", "discover_upstream") from e
 
 
 def _check_2xx(resp: httpx.Response, what: str) -> None:
     """上游非 200 → 502（404 语义由调用方在调本函数前自行拦截）。"""
     if resp.status_code != HTTPStatus.OK:
-        raise _api_error(
-            502, f"alphaxiv {what}: {resp.status_code}", "discover_upstream"
-        )
+        raise ApiError(502, f"alphaxiv {what}: {resp.status_code}", "discover_upstream")
 
 
 def _ax_json[T](resp: httpx.Response, what: str, expect: type[T]) -> T:
@@ -90,13 +55,13 @@ def _ax_json[T](resp: httpx.Response, what: str, expect: type[T]) -> T:
     try:
         data = resp.json()
     except (TypeError, ValueError) as e:
-        raise _api_error(
+        raise ApiError(
             502, f"alphaxiv {what}: bad json: {e}", "discover_upstream"
         ) from e
     if not isinstance(data, expect):
-        raise _api_error(
+        raise ApiError(
             502,
-            (f"alphaxiv {what}: expect {expect.__name__}, got {type(data).__name__}"),
+            f"alphaxiv {what}: expect {expect.__name__}, got {type(data).__name__}",
             "discover_upstream",
         )
     return data
@@ -106,23 +71,23 @@ def _checked_arxiv_id(raw: str) -> str:
     """归一化并校验 arXiv id（保留 ``vN`` 版本后缀）。"""
     base, ver = normalize_arxiv_id(raw)
     if not valid_id(base):
-        raise _api_error(400, f"bad arxiv id {raw!r}", "invalid_request")
+        raise ApiError(400, f"bad arxiv id {raw!r}", "invalid_request")
     return f"{base}v{ver}" if ver is not None else base
 
 
-async def _fetch_overview(aid: str) -> dict[str, Any] | None:
+async def _fetch_overview(client: httpx.AsyncClient, aid: str) -> dict[str, Any] | None:
     """legacy→pvid→status→zh 优先/en 兜底三步链；任一 404/未生成 → ``None``。"""
-    resp = await _ax_get(f"/papers/v3/legacy/{aid}")
+    resp = await _ax_get(client, f"/papers/v3/legacy/{aid}")
     if resp.status_code == HTTPStatus.NOT_FOUND:
         return None
     _check_2xx(resp, "legacy")
     try:
         pvid = _ax_json(resp, "legacy", dict)["paper"]["paper_version"]["id"]
     except (KeyError, TypeError) as e:
-        raise _api_error(
+        raise ApiError(
             502, f"alphaxiv legacy 形状异常：{e}", "discover_upstream"
         ) from e
-    resp = await _ax_get(f"/papers/v3/{pvid}/overview/status")
+    resp = await _ax_get(client, f"/papers/v3/{pvid}/overview/status")
     if resp.status_code == HTTPStatus.NOT_FOUND:
         return None
     _check_2xx(resp, "overview/status")
@@ -137,7 +102,7 @@ async def _fetch_overview(aid: str) -> dict[str, Any] | None:
     lang = "zh" if zh_done else "en" if en_done else ""
     if not lang:
         return None
-    resp = await _ax_get(f"/papers/v3/{pvid}/overview/{lang}")
+    resp = await _ax_get(client, f"/papers/v3/{pvid}/overview/{lang}")
     if resp.status_code == HTTPStatus.NOT_FOUND:
         return None
     _check_2xx(resp, "overview")
@@ -182,7 +147,7 @@ def _card(paper: dict[str, Any]) -> dict[str, Any]:
     return card
 
 
-def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点分支计入
+def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点分支计入
     """挂载 discover 端点（全是只读 GET，不占配额/租户面）。"""
 
     @app.get(
@@ -200,17 +165,18 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
     ) -> JSONResponse:
         """返回榜单原始数据，compact 模式仅返回卡片使用的字段。"""
         if sort not in _FEED_SORTS:
-            raise _api_error(400, f"sort ∈ {sorted(_FEED_SORTS)}", "invalid_request")
+            raise ApiError(400, f"sort ∈ {sorted(_FEED_SORTS)}", "invalid_request")
         if interval not in _FEED_INTERVALS:
-            raise _api_error(
+            raise ApiError(
                 400, f"interval ∈ {sorted(_FEED_INTERVALS)}", "invalid_request"
             )
         page = max(1, min(100, page))
         page_size = max(1, min(30, page_size))
         key = f"{sort}|{interval}|{page}|{page_size}"
-        cached = _feed_cache.get(key)
+        cached = deps.discover_feed_cache.get(key)
         if cached is None:
             resp = await _ax_get(
+                deps.discover_clients.get(),
                 "/papers/v3/feed",
                 params={
                     "sort": sort,
@@ -221,7 +187,7 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
             )
             _check_2xx(resp, "feed")
             cached = _ax_json(resp, "feed", dict)
-            _feed_cache.put(key, cached)
+            deps.discover_feed_cache.put(key, cached)
         papers = cached.get("papers")
         if compact and isinstance(papers, list):
             return JSONResponse(
@@ -241,17 +207,18 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         """快搜建议代理（``search/v2/paper/fast``，``{paperId,title,snippet,link}`` 列表）。"""
         q = q.strip()
         if not q or len(q) > _SEARCH_Q_MAX:
-            raise _api_error(400, f"q 须为 1–{_SEARCH_Q_MAX} 字符", "invalid_request")
-        cached = _search_cache.get(q)
+            raise ApiError(400, f"q 须为 1–{_SEARCH_Q_MAX} 字符", "invalid_request")
+        cached = deps.discover_search_cache.get(q)
         if cached is not None:
             return JSONResponse(content=cached)
         resp = await _ax_get(
+            deps.discover_clients.get(),
             "/search/v2/paper/fast",
             params={"q": q, "includePrivate": "false"},
         )
         _check_2xx(resp, "search")
         body: list[dict[str, Any]] = _ax_json(resp, "search", list)
-        _search_cache.put(q, body)
+        deps.discover_search_cache.put(q, body)
         return JSONResponse(content=body)
 
     @app.get(
@@ -266,31 +233,33 @@ def register(app: FastAPI, _deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端�
         回包裁掉 ``intermediateReport``（25KB 纯英文中间件，非用户内容）。
         """
         aid = _checked_arxiv_id(arxiv_id)
-        cached = _overview_cache.get(aid)
+        cached = deps.discover_overview_cache.get(aid)
         if cached is not None:
             return JSONResponse(content=cached)
-        body = await _fetch_overview(aid)
+        body = await _fetch_overview(deps.discover_clients.get(), aid)
         body = (
             {"available": False}
             if body is None
             else {k: v for k, v in body.items() if v is not None}
         )
         # 缓存负结果，防止未收录论文每次打穿三步上游链
-        _overview_cache.put(aid, body)
+        deps.discover_overview_cache.put(aid, body)
         return JSONResponse(content=body)
 
     @app.get("/api/discover/og/{arxiv_id:path}")
     async def discover_og(request: Request, arxiv_id: str) -> Response:
         """OG 分享卡 PNG 代理（``open-graph/v1/paper/{id}``，任意 id 实时渲染）。"""
         aid = _checked_arxiv_id(arxiv_id)
-        cached = _og_cache.get(aid)
+        cached = deps.discover_og_cache.get(aid)
         if cached is None:
-            resp = await _ax_get(f"/open-graph/v1/paper/{aid}")
+            resp = await _ax_get(
+                deps.discover_clients.get(), f"/open-graph/v1/paper/{aid}"
+            )
             if resp.status_code == HTTPStatus.NOT_FOUND:
-                raise _api_error(404, "og not available", "not_found")
+                raise ApiError(404, "og not available", "not_found")
             _check_2xx(resp, "open-graph")
             cached = resp.content
-            _og_cache.put(aid, cached)
+            deps.discover_og_cache.put(aid, cached)
         # 渲染图按 id 稳定，允许私有缓存 1 天
         request.state.cache_control = "private, max-age=86400"
         return Response(content=cached, media_type="image/png")

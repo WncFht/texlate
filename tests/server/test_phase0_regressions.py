@@ -18,6 +18,7 @@ from texlate.compile.fix import ops_bib
 from texlate.compile.fix.types import FixContext
 from texlate.compile.log.texlog import parse_log_text
 from texlate.compile.toolchain import HJFY_PDFLATEX_SPEC, asset_for
+from texlate.core.cache import LruTtlCache
 from texlate.core.models import ChunkIn
 from texlate.latex.api import parse_tex
 from texlate.llm.engine.runner import XlatPipeline
@@ -44,7 +45,6 @@ from texlate.server.schemas.events import FixloopEventData, LogfixEventData
 from texlate.server.schemas.meta import HealthResponse
 from texlate.server.store import Store
 from texlate.server.sweep import _sweep_delete
-from texlate.server.ttlcache import _TtlCache
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -568,10 +568,12 @@ def test_discover_and_local_health_exclude_none_and_lazy_git_commit(
 
     # Discover excludes null fields (direct dict return, no JSONResponse bypass)
     monkeypatch.setattr(
-        discover_mod, "_overview_cache", _TtlCache(ttl=60, max_entries=8)
+        client.app.state.deps,
+        "discover_overview_cache",
+        LruTtlCache(ttl=60, max_entries=8),
     )
 
-    async def _fake_overview(_aid: str) -> dict[str, Any]:
+    async def _fake_overview(_client: object, _aid: str) -> dict[str, Any]:
         return {"available": True, "title": None, "summary": "ok"}
 
     monkeypatch.setattr(discover_mod, "_fetch_overview", _fake_overview)

@@ -7,6 +7,7 @@ import logging
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.core.config import opt_switch, translator_mode
+from texlate.core.contracts import DEFAULT_AUTO_GLOSSARY
 from texlate.llm.channels import (
     ChannelRecord,
     ChannelStore,
@@ -390,7 +391,7 @@ def resolve_translator(  # noqa: C901, PLR0913, PLR0915 -- 翻译器解析策略
             reasoning_effort=effort,
         )
         if adapter_for(model).supports_system
-        and opt_switch(options, "auto_glossary", lambda: False)
+        and opt_switch(options, "auto_glossary", lambda: DEFAULT_AUTO_GLOSSARY)
         else None
     )
     primary = GatewayTranslator(

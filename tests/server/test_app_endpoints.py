@@ -898,8 +898,8 @@ class TestReaderGet:
             tid,
             {
                 "documents": {
-                    "original": {"pages": 3},
-                    "translated": {"pages": 3},
+                    "original": {"version": "v1", "pages": 3},
+                    "translated": {"version": "v1", "pages": 3},
                 },
                 "chunks": [],
             },
@@ -935,8 +935,8 @@ class TestReaderGet:
             tid,
             {
                 "documents": {
-                    "original": {"pages": 5},
-                    "translated": {"pages": 5},
+                    "original": {"version": "v1", "pages": 5},
+                    "translated": {"version": "v1", "pages": 5},
                 },
                 "chunks": [],
             },
@@ -955,7 +955,13 @@ class TestReaderGet:
         _write_dual(
             client,
             tid2,
-            {"documents": {"original": {}, "translated": {}}, "chunks": []},
+            {
+                "documents": {
+                    "original": {"version": "v1", "pages": 1},
+                    "translated": {"version": "v1", "pages": 1},
+                },
+                "chunks": [],
+            },
         )
         doc2 = client.get(f"/api/task/{tid2}/reader").json()
         assert doc2["documents"]["original"]["url"] == f"/api/files/{tid2}/en.pdf"

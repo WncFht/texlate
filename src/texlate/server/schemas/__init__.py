@@ -122,7 +122,12 @@ from texlate.server.schemas.refs import (
     RefsLookupRequest,
     RefsLookupResponse,
 )
-from texlate.server.schemas.settings import SettingsPutRequest, SettingsResponse
+from texlate.server.schemas.settings import (
+    SETTINGS_FIELDS,
+    SettingsModel,
+    SettingsPutRequest,
+    SettingsResponse,
+)
 from texlate.server.schemas.share import SharePackResponse
 from texlate.server.schemas.srccut import (
     LatexCutMode,
@@ -130,6 +135,7 @@ from texlate.server.schemas.srccut import (
     LatexCutResponse,
 )
 from texlate.server.schemas.tasks import (
+    OPTIONS_JSON_CAP,
     AcceptedResponse,
     ArxivVersionsResponse,
     FrontMatterOptions,
@@ -140,6 +146,7 @@ from texlate.server.schemas.tasks import (
     TaskCancelResponse,
     TaskChunkRow,
     TaskChunksPage,
+    TaskCore,
     TaskCounters,
     TaskDeleteResponse,
     TaskError,
@@ -263,8 +270,10 @@ __all__ = [
     "FEED_INTERVALS",
     "FEED_SORTS",
     "KIND_URL",
+    "OPTIONS_JSON_CAP",
     "RESERVED_OPTION_KEYS",
     "RETRYABLE_STATUSES",
+    "SETTINGS_FIELDS",
     "SNAPSHOT_OPTS_DROP",
     "SSE_EVENT_TYPES",
     "STAGES",
@@ -351,6 +360,7 @@ __all__ = [
     "RetryableStatus",
     "SeqPosEntry",
     "ServerHealthResponse",
+    "SettingsModel",
     "SettingsPutRequest",
     "SettingsResponse",
     "SharePackResponse",
@@ -364,6 +374,7 @@ __all__ = [
     "TaskCancelResponse",
     "TaskChunkRow",
     "TaskChunksPage",
+    "TaskCore",
     "TaskCounters",
     "TaskDeleteResponse",
     "TaskError",

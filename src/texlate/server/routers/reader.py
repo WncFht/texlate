@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from typing import TYPE_CHECKING, Annotated, Any, cast
 
 from fastapi import Body, Request, Response
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
+from pydantic import ValidationError
 
 from texlate.compile.align import (
     align_for_build,
@@ -16,7 +18,7 @@ from texlate.compile.align import (
 )
 from texlate.core.fs import atomic_json, sha256_file
 from texlate.server.common import confine_task_path
-from texlate.server.http import _json_error
+from texlate.server.http import ApiError
 from texlate.server.schemas.common import URL_KIND, OkResponse
 from texlate.server.schemas.reader import (
     AlignResponse,
@@ -34,6 +36,7 @@ if TYPE_CHECKING:
 
 
 _READING_BODY_DEFAULT = Body(default_factory=ReadingState)
+log = logging.getLogger(__name__)
 
 
 def _sha_of(files: dict[str, dict[str, Any]], db_kind: str) -> str | None:
@@ -148,8 +151,11 @@ def _load_dual_and_reading(
         if rpath.is_file():
             raw_reading = json.loads(rpath.read_text(encoding="utf-8"))
             if isinstance(raw_reading, dict):
-                reading_data = raw_reading
-    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                reading_data = ReadingState.model_validate(raw_reading).model_dump(
+                    exclude_none=True
+                )
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValidationError) as e:
+        log.warning("reading.json 无效或损坏，已回落空状态: %s (%s)", rpath, e)
         reading_data = {}
     return cast("dict[str, Any]", data), reading_data
 
@@ -203,27 +209,27 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
         response_model=ReaderInfoResponse,
         response_model_exclude_none=True,
     )
-    async def reader_get(request: Request, task_id: str) -> Response:  # noqa: C901 -- 元数据装配与仅缓存对位探测单路由内聚
+    async def reader_get(request: Request, task_id: str) -> dict[str, Any]:  # noqa: C901 -- 元数据装配与仅缓存对位探测单路由内聚
         """返回阅读器元数据（仅查缓存不触发同步对位；缓存未命中时标记 ``align_pending``）。"""
         row = deps.get_task(request, task_id)
         files = deps.store.files.list_files(task_id)
         task_root = deps.task_dir(task_id)
         dual_path = _resolve_dual_path(task_root, files)
         if dual_path is None:
-            return _json_error(404, "dual.json 未产出", "not_found")
+            raise ApiError(404, "dual.json 未产出", "not_found")
 
         rpath = task_root / "reading.json"
         try:
             dual, reading = await asyncio.to_thread(
                 _load_dual_and_reading, dual_path, rpath
             )
-        except FileNotFoundError:
-            return _json_error(404, "dual.json 未产出", "not_found")
-        except (json.JSONDecodeError, TypeError):
-            return _json_error(500, "dual.json 损坏", "internal")
+        except FileNotFoundError as e:
+            raise ApiError(404, "dual.json 未产出", "not_found") from e
+        except (json.JSONDecodeError, TypeError) as e:
+            raise ApiError(500, "dual.json 损坏", "internal") from e
         docs = dual.get("documents") or {}
         if not isinstance(docs, dict):
-            return _json_error(500, "dual.json 损坏", "internal")
+            raise ApiError(500, "dual.json 损坏", "internal")
 
         doc_kinds = (
             (("original", "en.html"), ("translated", "zh.html"))
@@ -289,26 +295,26 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             payload["sentmap_url"] = sentmap_url
         if align_pending:
             payload["align_pending"] = True
-        return JSONResponse(payload)
+        return payload
 
     @app.get(
         "/api/task/{task_id}/align",
         response_model=AlignResponse,
         response_model_exclude_none=True,
     )
-    async def align_get(request: Request, task_id: str) -> Response:
+    async def align_get(request: Request, task_id: str) -> dict[str, Any]:
         """合并同任务并发对位请求并懒算返回 ``{seqpos, sentmap_url?}``。"""
         deps.get_task(request, task_id)
         files = deps.store.files.list_files(task_id)
         task_root = deps.task_dir(task_id)
         dual_path = _resolve_dual_path(task_root, files)
         if dual_path is None:
-            return JSONResponse({"seqpos": {}})
+            return {"seqpos": {}}
         en_pdf, zh_pdf, _sentmap_path, known_shas = _resolve_align_paths(
             task_root, files, dual_path
         )
         if en_pdf is None or zh_pdf is None:
-            return JSONResponse({"seqpos": {}})
+            return {"seqpos": {}}
         align_res = await _coalesced_align(
             _align_key(task_id, known_shas),
             en_pdf,
@@ -324,7 +330,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             payload["sentmap_url"] = (
                 f"/api/task/{task_id}/sentmap?version={align_res.sentmap_sha256}"
             )
-        return JSONResponse(payload)
+        return payload
 
     @app.get("/api/task/{task_id}/sentmap")
     async def sentmap_get(
@@ -336,7 +342,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
         task_root = deps.task_dir(task_id)
         dual_path = _resolve_dual_path(task_root, files)
         if dual_path is None:
-            return _json_error(404, "sentmap.json 未产出", "not_found")
+            raise ApiError(404, "sentmap.json 未产出", "not_found")
         en_pdf, zh_pdf, sentmap_path, known_shas = _resolve_align_paths(
             task_root, files, dual_path
         )
@@ -355,7 +361,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
                     known_shas=known_shas,
                 )
             ):
-                return _json_error(404, "sentmap.json 未产出", "not_found")
+                raise ApiError(404, "sentmap.json 未产出", "not_found")
             align_res = await _coalesced_align(
                 _align_key(task_id, known_shas),
                 en_pdf,
@@ -370,10 +376,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
                 else None
             )
             if cur_sha is None:
-                return _json_error(404, "sentmap.json 未产出", "not_found")
+                raise ApiError(404, "sentmap.json 未产出", "not_found")
 
         if version and version != cur_sha:
-            return _json_error(
+            raise ApiError(
                 409,
                 f"version mismatch: have {cur_sha[:12]}",
                 "version_mismatch",
@@ -390,8 +396,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
         request: Request,
         task_id: str,
         payload: Annotated[ReadingState, _READING_BODY_DEFAULT],
-    ) -> Response:
-        """阅读位置落盘（``tasks/{id}/reading.json``）；版本不符 409。"""
+    ) -> dict[str, bool]:
+        """阅读位置落盘（``tasks/{id}/reading.json``）并同步 DB ``last_read_at``；版本不符 409。"""
         deps.get_task(request, task_id)
         want = payload.document_version or ""
         if want:
@@ -399,7 +405,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             rec = files.get("zh_pdf") or files.get("zh_html")
             cur = str((rec or {}).get("sha256") or "")
             if cur and want != cur:
-                return _json_error(409, "document_version mismatch", "version_mismatch")
+                raise ApiError(409, "document_version mismatch", "version_mismatch")
         keep = {
             k: v
             for k, v in payload.model_dump(
@@ -408,7 +414,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             if k in ("positions", "active", "mode", "zoom", "sync", "swapped")
         }
 
-        def _persist() -> None:
+        def _persist() -> float:
             tdir = deps.task_dir(task_id)
             tdir.mkdir(parents=True, exist_ok=True)
             path = tdir / "reading.json"
@@ -425,6 +431,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             if isinstance(old_pos, dict) and isinstance(new_pos, dict):
                 merged["positions"] = {**old_pos, **new_pos}
             atomic_json(path, merged)
+            return path.stat().st_mtime
 
-        await asyncio.to_thread(_persist)
-        return JSONResponse({"ok": True})
+        read_at = await asyncio.to_thread(_persist)
+        deps.store.tasks.set_last_read_at(task_id, read_at)
+        return {"ok": True}

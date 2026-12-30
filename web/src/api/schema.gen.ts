@@ -36,7 +36,7 @@ export interface components {
       translated: components["schemas"]["RegionCoord"];
     };
     ApiErrorBody: {
-      code?: string;
+      code?: "arxiv_fetch" | "arxiv_not_found" | "arxiv_upstream" | "invalid_arxiv_id" | "invalid_request" | "invalid_state" | "invalid_transition" | "forbidden" | "method_not_allowed" | "no_latex_source" | "no_html_source" | "no_source" | "not_found" | "duplicate_active" | "channel_changed" | "discover_upstream" | "quota_exceeded" | "revision_unavailable" | "version_mismatch" | "parse" | "translate" | "provider_auth" | "provider_rate" | "provider_timeout" | "provider_error" | "validate" | "placeholder_mismatch" | "compile" | "inject_reject" | "route_reject" | "fixloop_exhausted" | "fixloop_reject" | "internal" | "auth_required" | "body_too_large" | "unsupported_format" | "unsupported_media_type" | "upload_too_large" | "timeout" | "scanned_pdf" | "babeldoc_translate" | "zero_tokens" | "degraded" | "env_judge" | "logfix_reverted" | "share_invalid" | "share_pack_artifacts" | "share_pack_failed" | "share_pack_rejected" | "share_verify" | "share_miss";
       detail: string;
       task_id?: string;
       [key: string]: unknown;
@@ -292,7 +292,7 @@ export interface components {
       kept: boolean;
     };
     KeptRefsResponse: {
-      kept: Record<string, components["schemas"]["KeptRef"]>;
+      kept: Record<string, components["schemas"]["KeptRef"] | Record<string, unknown>>;
     };
     LatexCutRequest: {
       gaps?: boolean;
@@ -399,9 +399,9 @@ export interface components {
       protocol: string;
     };
     ReaderDoc: {
-      pages: number;
+      pages?: number;
       url: string;
-      version: string;
+      version?: string;
     };
     ReaderDocuments: {
       original?: components["schemas"]["ReaderDoc"];
@@ -588,7 +588,7 @@ export interface components {
       task_id: string;
     };
     TaskError: {
-      code: string;
+      code: "arxiv_fetch" | "arxiv_not_found" | "arxiv_upstream" | "invalid_arxiv_id" | "invalid_request" | "invalid_state" | "invalid_transition" | "forbidden" | "method_not_allowed" | "no_latex_source" | "no_html_source" | "no_source" | "not_found" | "duplicate_active" | "channel_changed" | "discover_upstream" | "quota_exceeded" | "revision_unavailable" | "version_mismatch" | "parse" | "translate" | "provider_auth" | "provider_rate" | "provider_timeout" | "provider_error" | "validate" | "placeholder_mismatch" | "compile" | "inject_reject" | "route_reject" | "fixloop_exhausted" | "fixloop_reject" | "internal" | "auth_required" | "body_too_large" | "unsupported_format" | "unsupported_media_type" | "upload_too_large" | "timeout" | "scanned_pdf" | "babeldoc_translate" | "zero_tokens" | "degraded" | "env_judge" | "logfix_reverted" | "share_invalid" | "share_pack_artifacts" | "share_pack_failed" | "share_pack_rejected" | "share_verify" | "share_miss";
       message: string;
       reject_at?: string;
       retryable?: boolean;
@@ -596,21 +596,22 @@ export interface components {
     };
     TaskEventFrame: components["schemas"]["SnapshotEventFrame"] | components["schemas"]["StageEventFrame"] | components["schemas"]["ChunkEventFrame"] | components["schemas"]["LogEventFrame"] | components["schemas"]["WarningEventFrame"] | components["schemas"]["ErrorEventFrame"] | components["schemas"]["DoneEventFrame"] | components["schemas"]["ResyncEventFrame"] | components["schemas"]["FixloopEventFrame"] | components["schemas"]["LogfixEventFrame"];
     TaskListItem: {
-      arxiv_id: string | null;
+      arxiv_id?: string | null;
       counters: components["schemas"]["TaskCounters"];
       created_at: number;
-      error: components["schemas"]["TaskError"] | null;
+      error?: components["schemas"]["TaskError"] | null;
       kind: "arxiv" | "arxiv_html" | "upload_tex" | "upload_pdf" | "docx" | "epub" | "share";
       last_read_at?: number;
       last_seq: number;
       message: string;
       model: string;
       progress: number;
-      published_engine: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc" | null;
+      published_engine?: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc" | null;
       published_rev: number;
       readable?: boolean;
+      shareable?: boolean;
       source_name: string;
-      stage: "fetching" | "parsing" | "translating" | "compiling" | null;
+      stage?: "fetching" | "parsing" | "translating" | "compiling" | null;
       status: "queued" | "fetching" | "parsing" | "translating" | "compiling" | "done" | "partial" | "fault" | "cancelled" | "interrupted" | "needs_auth";
       target_lang: "zh-CN" | "zh-TW" | "en";
       task_id: string;
@@ -650,22 +651,25 @@ export interface components {
     };
     TaskSnapshot: {
       artifacts: Record<string, string>;
-      arxiv_id?: string;
+      arxiv_id?: string | null;
       counters: components["schemas"]["TaskCounters"];
       created_at: number;
-      error: components["schemas"]["TaskError"] | null;
+      error?: components["schemas"]["TaskError"] | null;
       glossary?: string;
       kind: "arxiv" | "arxiv_html" | "upload_tex" | "upload_pdf" | "docx" | "epub" | "share";
+      last_read_at?: number;
       last_seq: number;
       message: string;
       model?: string;
-      options?: components["schemas"]["TaskOptions"];
+      options?: Record<string, unknown>;
       progress: number;
-      published_engine?: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc";
+      published_engine?: "hjfy-pdflatex" | "xelatex" | "html" | "babeldoc" | null;
       published_rev: number;
       queue_position?: number;
+      readable?: boolean;
+      shareable?: boolean;
       source_name?: string;
-      stage?: "fetching" | "parsing" | "translating" | "compiling";
+      stage?: "fetching" | "parsing" | "translating" | "compiling" | null;
       status: "queued" | "fetching" | "parsing" | "translating" | "compiling" | "done" | "partial" | "fault" | "cancelled" | "interrupted" | "needs_auth";
       target_lang?: "zh-CN" | "zh-TW" | "en";
       task_id: string;

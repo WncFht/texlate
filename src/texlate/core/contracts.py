@@ -9,6 +9,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "DB_TO_PIPE",
+    "DEFAULT_AUTO_GLOSSARY",
     "FAILED_DB",
     "FRONT_MATTER_NAMES",
     "PIPE_TO_DB",
@@ -17,6 +18,9 @@ __all__ = [
     "format_usage_summary",
     "usage_cache_hit_rate",
 ]
+
+#: 自动全文术语抽取默认开关（全仓单源）。
+DEFAULT_AUTO_GLOSSARY: Final[bool] = True
 
 #: 跨管线目标语言有序白名单（TeX / HTML / DOCX / EPUB / PDF）。
 TARGET_LANGS: Final[tuple[str, ...]] = ("zh-CN", "zh-TW", "en")

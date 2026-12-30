@@ -11,14 +11,14 @@ from texlate.compile.toolchain import find_tool
 from texlate.core.fs import safe_filename
 from texlate.server.http import (
     _FILENAME_MAX,
+    ApiError,
     UploadPart,
-    _accepted,
-    _api_error,
     _discard_part,
     _form_options,
     _form_text,
     _parse_multipart,
     _require_file_part,
+    build_accepted,
 )
 from texlate.server.schemas.tasks import AcceptedResponse
 from texlate.server.store import new_task_id
@@ -35,9 +35,9 @@ if TYPE_CHECKING:
 def _check_upload_route(route: str, babeldoc: str | None, filename: str) -> None:
     """校验魔数路由：``unknown`` 返回 400，``upload_pdf`` 缺少 babeldoc 返回 501。"""
     if route == "unknown":
-        raise _api_error(400, f"无法识别上传格式: {filename}", "unsupported_format")
+        raise ApiError(400, f"无法识别上传格式: {filename}", "unsupported_format")
     if route == "upload_pdf" and babeldoc is None:
-        raise _api_error(
+        raise ApiError(
             501,
             "babeldoc 未安装：pipx install babeldoc / uv tool install babeldoc",
             "unsupported_format",
@@ -52,7 +52,7 @@ def _sniff_upload_path(path: Path, filename: str) -> str:
 def _upload_fields(
     request: Request, form: dict[str, str | UploadPart], deps: AppDeps
 ) -> tuple[str, str, dict[str, Any]]:
-    """表单字段 → ``(model, target_lang, options)``；非法 → ``_ApiError``。"""
+    """表单字段 → ``(model, target_lang, options)``；非法 → ``ApiError``。"""
     options = _form_options(form)
     model, target_lang = deps.resolve_model_lang(
         request, _form_text(form, "model"), _form_text(form, "target_lang"), options
@@ -69,8 +69,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         "/api/upload",
         response_model=AcceptedResponse,
         response_model_exclude_none=True,
+        responses={202: {"model": AcceptedResponse}},
     )
-    async def upload(request: Request) -> Response:
+    async def upload(request: Request, response: Response) -> AcceptedResponse:
         """Multipart 上传：魔数路由 upload_tex/upload_pdf/docx/epub。"""
         form = await _parse_multipart(request, deps.spool_dir)
         file = _require_file_part(form)
@@ -82,9 +83,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
             # 白名单放行 '.'，显式拒绝 '..' 与超 NAME_MAX 名以防 500
             safe = safe_filename(filename)
             if safe in (".", "..") or len(safe) > _FILENAME_MAX:
-                raise _api_error(
-                    400, f"unsafe filename: {filename!r}", "invalid_request"
-                )
+                raise ApiError(400, f"unsafe filename: {filename!r}", "invalid_request")
             task_id = new_task_id()
             updir = deps.task_dir(task_id) / "upload"
 
@@ -113,6 +112,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
                 raise
             if str(row["id"]) != task_id:
                 await deps.drop_task_dir(task_id)
-            return _accepted(row, status, extra)
+            response.status_code = status
+            return build_accepted(row, extra)
         finally:
             _discard_part(file)

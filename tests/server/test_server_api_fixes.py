@@ -412,8 +412,14 @@ class TestArtifactIdentity:
             assert row["title"] == "Research title"
             assert row["readable"] is True
             assert "last_read_at" not in row
+            assert (
+                client.put(
+                    f"/api/task/{tid}/reader/position",
+                    json={"active": "translated"},
+                ).status_code
+                == HTTPStatus.OK
+            )
             pos = app.state.runner.task_dir(tid) / "reading.json"
-            pos.write_text("{}", encoding="utf-8")
             assert item()["last_read_at"] == pos.stat().st_mtime
             client.portal.call(
                 partial(app.state.store.files.delete_file, tid, "zh_pdf")

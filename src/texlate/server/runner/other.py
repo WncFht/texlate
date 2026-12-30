@@ -31,6 +31,7 @@ from texlate.pipeline.pdf import (
 )
 from texlate.pipeline.pdf import default_timeout as babeldoc_default_timeout
 from texlate.pipeline.tex import build_dual_and_seqpos
+from texlate.server.runner.emitter import ChunkEventEmitter
 from texlate.server.runner.state import (
     PROGRESS,
     RunContext,
@@ -41,7 +42,6 @@ from texlate.server.runner.state import (
 from texlate.server.runner.translate import run_translate_stage
 from texlate.server.runner.translators import (
     aclose_translator,
-    live_token_breakdown,
     load_task_glossary,
     new_usage_meter,
     record_usage_delta,
@@ -161,7 +161,7 @@ async def run_html_task(
         )
 
 
-async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
+async def run_doc_task(  # noqa: PLR0915 -- 文档插译完整生命周期
     runner: TaskRunner,
     task_id: str,
     row: dict[str, Any],
@@ -208,18 +208,11 @@ async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
         )
 
     is_mock = isinstance(translator, MockTranslator)
-    prior_usage = runner.store.usage.usage_for(task_id)
-    prior_prompt = int(prior_usage["prompt_tokens"]) if prior_usage is not None else 0
-    prior_completion = (
-        int(prior_usage["completion_tokens"]) if prior_usage is not None else 0
-    )
-    prior_cached = int(prior_usage["cached_tokens"]) if prior_usage is not None else 0
-    prior_real_tokens = prior_prompt + prior_completion
+    emitter = ChunkEventEmitter(runner, task_id, row, usage, is_mock=is_mock)
     total_cnt = 0
     seq_by_id: dict[str, int] = {}
     done_cnt = 0
     failed_cnt = 0
-    tokens_est = int(row.get("tokens") or 0)
 
     def on_chunks(chunk_ids: list[str]) -> None:
         nonlocal total_cnt, seq_by_id
@@ -229,7 +222,7 @@ async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
             runner.store.tasks.update_fields(task_id, total_chunks=total_cnt)
 
     def on_result(r: ChunkResult) -> None:
-        nonlocal done_cnt, failed_cnt, tokens_est
+        nonlocal done_cnt, failed_cnt
         done_cnt += 1
         if r.status in ("skipped", "fault"):
             failed_cnt += 1
@@ -239,43 +232,30 @@ async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
             if total_cnt > 0
             else min(hi - 1, lo + done_cnt)
         )
+        emitter.add_mock_tokens(r.source, r.translation)
+        breakdown = emitter.breakdown()
         upd_fields: dict[str, Any] = {
             "done_chunks": done_cnt,
             "failed_chunks": failed_cnt,
             "progress": pct,
         }
-        live_real, live_prompt, live_completion, live_cached = live_token_breakdown(
-            usage,
-            prior_prompt=prior_prompt,
-            prior_completion=prior_completion,
-            prior_cached=prior_cached,
-        )
-        if is_mock:
-            tokens_est += (len(r.source) + len(r.translation)) // 4
-            upd_fields["tokens"] = tokens_est
-        elif live_real > 0:
-            upd_fields["tokens"] = prior_real_tokens + live_real
+        if breakdown.db_tokens is not None:
+            upd_fields["tokens"] = breakdown.db_tokens
         runner.store.tasks.update_fields(task_id, **upd_fields)
         seq = seq_by_id.get(r.chunk_id, done_cnt - 1)
-        payload: dict[str, Any] = {
-            "done": done_cnt,
-            "total": total_cnt,
-            "cached": 0,
-            "failed": failed_cnt,
-            "items": [
+        emitter.emit(
+            done=done_cnt,
+            total=total_cnt,
+            cached=0,
+            failed=failed_cnt,
+            items=[
                 {
                     "seq": seq,
                     "status": PIPE_TO_DB.get(r.status, "failed"),
                 }
             ],
-        }
-        if is_mock:
-            payload["tokens"] = tokens_est
-        elif live_prompt > 0 or live_completion > 0:
-            payload["prompt_tokens"] = live_prompt
-            payload["completion_tokens"] = live_completion
-            payload["cached_tokens"] = live_cached
-        runner.bus.publish(task_id, "chunk", payload)
+            breakdown=breakdown,
+        )
 
     glossary = load_task_glossary(task_root / "base", cfg_json, opts)
     cb = PipelineCallbacks(
@@ -310,8 +290,6 @@ async def run_doc_task(  # noqa: C901, PLR0915 -- 文档插译完整生命周期
         "done_chunks": report.translated + report.unchanged,
         "failed_chunks": n_bad,
     }
-    if is_mock:
-        final_fields["tokens"] = tokens_est
     runner.store.tasks.update_fields(task_id, **final_fields)
     err = (
         {

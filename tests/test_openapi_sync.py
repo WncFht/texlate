@@ -22,7 +22,7 @@ import ast
 import importlib.util
 from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, get_args
 
 import pytest
 from starlette.testclient import TestClient
@@ -32,15 +32,17 @@ from texlate.llm.channels.schema import ChannelInput, ModelEntry, RouteConfig
 from texlate.llm.channels.store import ChannelStore
 from texlate.server import runner
 from texlate.server.app import create_app
-from texlate.server.http import errors as http_errors
 from texlate.server.routers.files import _MEDIA
 from texlate.server.schemas import (
     ENGINE_NAMES,
+    ERROR_CODES,
     KIND_URL,
     RESERVED_OPTION_KEYS,
     SNAPSHOT_OPTS_DROP,
     SSE_EVENT_TYPES,
     URL_KIND,
+    DbArtifactKind,
+    UrlArtifactKind,
 )
 from texlate.server.store import common as store_common
 
@@ -193,7 +195,8 @@ def test_single_source_constants_and_layer0_schemas_isolation() -> None:
     assert isinstance(ROUTE_ENGINE_NAMES, tuple)
     assert ROUTE_ENGINE_NAMES == ("auto", "hjfy-pdflatex", "xelatex")
     assert ENGINE_NAMES is ROUTE_ENGINE_NAMES
-    assert http_errors._RESERVED_OPTION_KEYS is RESERVED_OPTION_KEYS  # noqa: SLF001 -- single-source identity gate
+    assert set(get_args(DbArtifactKind)) == set(KIND_URL)
+    assert set(get_args(UrlArtifactKind)) == set(URL_KIND)
     assert store_common._SNAPSHOT_OPTS_DROP is SNAPSHOT_OPTS_DROP  # noqa: SLF001 -- single-source identity gate
     assert RESERVED_OPTION_KEYS | frozenset({"idempotency_key"}) == SNAPSHOT_OPTS_DROP
     assert runner.KIND_URL is KIND_URL
@@ -223,6 +226,114 @@ def test_single_source_constants_and_layer0_schemas_isolation() -> None:
                 assert sub not in forbidden_server_mods, (
                     f"{py_file.name} imports forbidden server.{sub}"
                 )
+
+
+def _call_name(node: ast.Call) -> str:
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    return ""
+
+
+def _call_code_arg(node: ast.Call, pos: int) -> str | None:
+    if (
+        len(node.args) > pos
+        and isinstance(node.args[pos], ast.Constant)
+        and isinstance(node.args[pos].value, str)
+    ):
+        return node.args[pos].value
+    for kw in node.keywords:
+        if (
+            kw.arg == "code"
+            and isinstance(kw.value, ast.Constant)
+            and isinstance(kw.value.value, str)
+        ):
+            return kw.value.value
+    return None
+
+
+def _codes_in_node(filename: str, node: ast.AST) -> set[str]:
+    found: set[str] = set()
+    if isinstance(node, ast.Call):
+        fn = _call_name(node)
+        pos = (
+            2
+            if fn in ("ApiError", "json_error", "SrcCutError")
+            else 0
+            if fn == "StageError"
+            else -1
+        )
+        if pos >= 0 and (code := _call_code_arg(node, pos)) is not None:
+            found.add(code)
+    elif (
+        filename == "capabilities.py"
+        and isinstance(node, ast.Return)
+        and isinstance(node.value, ast.Tuple)
+        and len(node.value.elts) == 3  # noqa: PLR2004
+        and isinstance(node.value.elts[2], ast.Constant)
+        and isinstance(node.value.elts[2].value, str)
+    ):
+        found.add(node.value.elts[2].value)
+    elif (
+        filename == "app.py"
+        and isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "code" for t in node.targets)
+    ):
+        found.update(
+            sub.value
+            for sub in ast.walk(node.value)
+            if isinstance(sub, ast.Constant)
+            and sub.value in {"not_found", "method_not_allowed"}
+        )
+    return found
+
+
+def _collect_emitted_error_codes() -> set[str]:
+    emitted_codes: set[str] = set()
+    src_root = REPO_ROOT / "src" / "texlate"
+    for py_file in sorted(src_root.rglob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            emitted_codes |= _codes_in_node(py_file.name, node)
+    return emitted_codes
+
+
+def test_routers_error_and_response_hygiene() -> None:
+    """Gate 9: pure AST check — routers never call ``_json_error``/``json_error``/``HTTPException`` or non-passthrough ``JSONResponse``; ``ERROR_CODES`` covers all server/stage error literals."""
+    passthrough_funcs = {"discover_feed", "discover_search", "discover_overview"}
+    routers_dir = REPO_ROOT / "src" / "texlate" / "server" / "routers"
+    for py_file in sorted(routers_dir.glob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        allowed_json_nodes: set[int] = set()
+        if py_file.name == "discover.py":
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name in passthrough_funcs
+                ):
+                    for sub in ast.walk(node):
+                        if (
+                            isinstance(sub, ast.Call)
+                            and _call_name(sub) == "JSONResponse"
+                        ):
+                            allowed_json_nodes.add(id(sub))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = _call_name(node)
+            assert fn not in {"_json_error", "json_error", "HTTPException"}, (
+                f"{py_file.name}:{node.lineno} calls forbidden {fn}()"
+            )
+            if fn == "JSONResponse":
+                assert id(node) in allowed_json_nodes, (
+                    f"{py_file.name}:{node.lineno} calls non-passthrough JSONResponse()"
+                )
+
+    emitted_codes = _collect_emitted_error_codes()
+    assert emitted_codes <= set(ERROR_CODES), (
+        f"missing ErrorCode literals: {sorted(emitted_codes - set(ERROR_CODES))}"
+    )
 
 
 # ---------------------------------------------------------------- Wave 1 Behavioral Tests
@@ -260,6 +371,8 @@ def test_tasks_list_exposes_published_rev_and_engine(tmp_path: Path) -> None:
         item0 = r0.json()["tasks"][0]
         assert item0["published_rev"] == 0
         assert item0["published_engine"] is None
+        assert item0["readable"] is False
+        assert item0["shareable"] is False
 
         expected_rev = 2
 
@@ -370,11 +483,10 @@ def test_channel_clear_credentials_and_update_route_and_no_legacy_path(
     assert cleared.channels[0].key_env == ""
 
 
-def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
+def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(  # noqa: C901 -- mock 桩内聚
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Pass-through discover & client-persisted kept refs must never 500 on type quirks."""
-    from texlate.server.routers import discover as disc_mod  # noqa: PLC0415
 
     class _FakeResp:
         def __init__(self, body: object) -> None:
@@ -385,6 +497,9 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
             return self._body
 
     class _FakeClient:
+        async def aclose(self) -> None:
+            return None
+
         async def get(
             self, path: str, params: dict[str, object] | None = None
         ) -> _FakeResp:
@@ -409,14 +524,19 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(
                 )
             pytest.fail(f"unexpected path: {path}")
 
-    from texlate.server.ttlcache import _TtlCache  # noqa: PLC0415
-
-    monkeypatch.setattr(disc_mod, "_feed_cache", _TtlCache(ttl=60, max_entries=8))
-    monkeypatch.setattr(disc_mod, "_search_cache", _TtlCache(ttl=60, max_entries=8))
-    monkeypatch.setattr(disc_mod, "_overview_cache", _TtlCache(ttl=60, max_entries=8))
-    monkeypatch.setattr(disc_mod, "_client", _FakeClient)
+    from texlate.core.cache import LruTtlCache  # noqa: PLC0415
 
     app = create_app(data_dir=tmp_path, start_worker=False)
+    monkeypatch.setattr(app.state.deps.discover_clients, "_factory", _FakeClient)
+    monkeypatch.setattr(
+        app.state.deps, "discover_feed_cache", LruTtlCache(ttl=60, max_entries=8)
+    )
+    monkeypatch.setattr(
+        app.state.deps, "discover_search_cache", LruTtlCache(ttl=60, max_entries=8)
+    )
+    monkeypatch.setattr(
+        app.state.deps, "discover_overview_cache", LruTtlCache(ttl=60, max_entries=8)
+    )
     with TestClient(app) as client:
         assert client.portal is not None
         r_feed = client.get("/api/discover/feed")

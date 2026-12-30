@@ -24,7 +24,8 @@ from conftest import mk_chunk_row, mk_task_row
 from texlate.server.auth import BYOK_FIELDS, resolve_auth
 from texlate.server.events import EventBus
 from texlate.server.runner import Secrets
-from texlate.server.settings import _FIELD_SPECS, SettingsStore
+from texlate.server.schemas.settings import SettingsModel
+from texlate.server.settings import SettingsStore
 from texlate.server.store import (
     ACTIVE_STATUSES,
     ERROR_CODES,
@@ -336,7 +337,7 @@ class TestSettingsLoadCache:
         s = _mk_settings(tmp_path)
         s.save({"cors_origins": ["https://a.example"]})
         s.load()  # 暖缓存
-        pub = s.public()
+        pub = s.load()
         pub["cors_origins"].append("https://evil.example")
         assert s.load()["cors_origins"] == ["https://a.example"]
 
@@ -829,24 +830,23 @@ class TestSettingsScalarGate:
 
     def test_str_fields_reject_containers(self, tmp_path: Path) -> None:
         s = _mk_settings(tmp_path)
-        # 字段集由 _FIELD_SPECS 派生（同 BYOK_FIELDS 钉板手法）——
-        # 新增 str 标量字段自动进闸，不再靠手抄名单
-        for f in [spec.name for spec in _FIELD_SPECS if spec.scalar is str]:
-            with pytest.raises(ValueError, match="必须是字符串"):
+        for f in ("target_lang", "glossary", "glossary_dir", "engine"):
+            assert f in SettingsModel.model_fields
+            with pytest.raises(ValueError, match="Input should be"):
                 s.save({f: {"x": 1}})
-            with pytest.raises(ValueError, match="必须是字符串"):
+            with pytest.raises(ValueError, match="Input should be"):
                 s.save({f: ["a"]})
 
     def test_engine_dict_was_typeerror(self, tmp_path: Path) -> None:
         """dict 撞 frozenset 枚举校验曾是 TypeError→500；现在统一 ValueError→400。"""
         s = _mk_settings(tmp_path)
-        with pytest.raises(ValueError, match="必须是字符串"):
+        with pytest.raises(ValueError, match="Input should be"):
             s.save({"engine": {"x": 1}})
 
     def test_context_guidance_requires_bool(self, tmp_path: Path) -> None:
         s = _mk_settings(tmp_path)
         for bad in ("yes", 1, ["x"], {"a": 1}):
-            with pytest.raises(ValueError, match="布尔"):
+            with pytest.raises(ValueError, match="boolean"):
                 s.save({"context_guidance": bad})
         assert s.save({"context_guidance": False})["context_guidance"] is False
         assert s.load()["context_guidance"] is False
@@ -859,9 +859,9 @@ class TestSettingsScalarGate:
         assert out["retention_days"] == 30  # noqa: PLR2004 -- 样本值
         assert out["retention_max_gb"] == 10  # noqa: PLR2004 -- 同上
         assert s.load()["retention_days"] == 30  # noqa: PLR2004 -- 持久化回读
-        with pytest.raises(ValueError, match="非负整数"):
+        with pytest.raises(ValueError, match="greater than or equal to 0"):
             s.save({"retention_days": -1})
-        with pytest.raises(ValueError, match="非负整数"):
+        with pytest.raises(ValueError, match="valid integer"):
             s.save({"retention_max_gb": {"x": 1}})
 
 
@@ -876,7 +876,7 @@ class TestLoadDeepCopy:
         got["cors_origins"].clear()
         again = s.load()  # 标记命中缓存路径
         assert again["cors_origins"] == ["http://a.example"]
-        assert s.public()["cors_origins"] == ["http://a.example"]
+        assert s.load()["cors_origins"] == ["http://a.example"]
 
 
 class TestSnapshotUserOptions:

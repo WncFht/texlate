@@ -46,10 +46,24 @@ PublishedEngine = Literal["hjfy-pdflatex", "xelatex", "html", "babeldoc"]
 TargetLang = Literal["zh-CN", "zh-TW", "en"]
 ErrorCode = Literal[
     "arxiv_fetch",
+    "arxiv_not_found",
+    "arxiv_upstream",
     "invalid_arxiv_id",
+    "invalid_request",
+    "invalid_state",
+    "invalid_transition",
+    "forbidden",
+    "method_not_allowed",
     "no_latex_source",
     "no_html_source",
+    "no_source",
     "not_found",
+    "duplicate_active",
+    "channel_changed",
+    "discover_upstream",
+    "quota_exceeded",
+    "revision_unavailable",
+    "version_mismatch",
     "parse",
     "translate",
     "provider_auth",
@@ -65,7 +79,9 @@ ErrorCode = Literal[
     "fixloop_reject",
     "internal",
     "auth_required",
+    "body_too_large",
     "unsupported_format",
+    "unsupported_media_type",
     "upload_too_large",
     "timeout",
     "scanned_pdf",
@@ -74,6 +90,10 @@ ErrorCode = Literal[
     "degraded",
     "env_judge",
     "logfix_reverted",
+    "share_invalid",
+    "share_pack_artifacts",
+    "share_pack_failed",
+    "share_pack_rejected",
     "share_verify",
     "share_miss",
 ]
@@ -146,8 +166,8 @@ CHUNK_STATUSES: Final[tuple[str, ...]] = get_args(ChunkStatus)
 #: 服务端发射的全部 SSE 事件类型。
 SSE_EVENT_TYPES: Final[tuple[str, ...]] = get_args(SseEventType)
 
-#: 数据库产物 kind 与 HTTP 下载路径后缀的双向白名单映射。
-KIND_URL: Final[dict[str, str]] = {
+#: 数据库产物 kind 与 HTTP 下载路径后缀的双向白名单映射（``DbArtifactKind``/``UrlArtifactKind`` 同源约束）。
+KIND_URL: Final[dict[DbArtifactKind, UrlArtifactKind]] = {
     "src_tar": "src.tar",
     "en_pdf": "en.pdf",
     "zh_pdf": "zh.pdf",
@@ -163,7 +183,9 @@ KIND_URL: Final[dict[str, str]] = {
     "zh_html": "zh.html",
     "share_zip": "share.zip",
 }
-URL_KIND: Final[dict[str, str]] = {v: k for k, v in KIND_URL.items()}
+URL_KIND: Final[dict[UrlArtifactKind, DbArtifactKind]] = {
+    v: k for k, v in KIND_URL.items()
+}
 
 #: 任务 ``options`` 的系统保留键（用户入参提交时剥离）。
 RESERVED_OPTION_KEYS: Final[frozenset[str]] = frozenset(
@@ -203,7 +225,7 @@ class ApiErrorBody(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     detail: str
-    code: str | None = omit_none()
+    code: ErrorCode | None = omit_none()
     task_id: str | None = omit_none()
 
 

@@ -797,6 +797,7 @@ class TestUnifiedAutoGlossaryWiring:
             *,
             model: str = "",
             reasoning_effort: str = "",
+            **_kw: object,
         ) -> dict[str, str]:
             extract_calls.append(
                 {

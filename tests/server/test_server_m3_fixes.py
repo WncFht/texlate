@@ -179,13 +179,13 @@ class TestSettingsSaveLock:
         load→merge→write 不能再靠事件循环单线程隐式串行。"""
         store = SettingsStore(tmp_path)
         entered = threading.Event()
-        orig = store._save  # noqa: SLF001
+        orig = store.load
 
-        def spy(updates: dict[str, Any]) -> dict[str, Any]:
+        def spy() -> dict[str, Any]:
             entered.set()
-            return orig(updates)
+            return orig()
 
-        monkeypatch.setattr(store, "_save", spy)
+        monkeypatch.setattr(store, "load", spy)
         store._save_lock.acquire()  # noqa: SLF001
         t = threading.Thread(target=store.save, args=({"glossary": "g2.yaml"},))
         t.start()

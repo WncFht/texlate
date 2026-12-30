@@ -66,8 +66,8 @@ class Alignment(BaseModel):
 class ReaderDoc(BaseModel):
     """阅读器单侧文档描述。"""
 
-    version: str
-    pages: int
+    version: str = ""
+    pages: int = 0
     url: str
 
 

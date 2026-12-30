@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from starlette.datastructures import Headers
 from starlette.middleware.gzip import GZipResponder
 
-from texlate.server.http.errors import _json_error
+from texlate.server.http.errors import json_error
 
 if TYPE_CHECKING:
     from fastapi.responses import JSONResponse
@@ -78,13 +78,13 @@ async def _read_bounded_json_body(
                 return (
                     b"",
                     False,
-                    _json_error(413, f"body > {cap}B", "body_too_large"),
+                    json_error(413, f"body > {cap}B", "body_too_large"),
                 )
             if ctype != "application/json":
                 return (
                     b"",
                     False,
-                    _json_error(
+                    json_error(
                         415,
                         "Content-Type 须为 application/json",
                         "unsupported_media_type",
@@ -95,7 +95,7 @@ async def _read_bounded_json_body(
             break
     body = b"".join(chunks)
     if body.strip() == b"null":
-        return b"", False, _json_error(400, "body 须为 JSON object", "invalid_request")
+        return b"", False, json_error(400, "body 须为 JSON object", "invalid_request")
     return body, disconnected, None
 
 
@@ -124,7 +124,7 @@ class JsonBodyCapMiddleware:
         headers = Headers(scope=scope)
         clen = headers.get("content-length", "")
         if clen.isdigit() and int(clen) > cap:
-            resp = _json_error(413, f"body > {cap}B", "body_too_large")
+            resp = json_error(413, f"body > {cap}B", "body_too_large")
             await resp(scope, receive, send)
             return
         ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()

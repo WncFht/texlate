@@ -5,10 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import stat
-import threading
-from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
+from texlate.core.cache import LruTtlCache
 from texlate.core.fs import atomic_json, sha256_file
 from texlate.core.sent_split import normalize_sent_groups
 from texlate.llm.protocol.prompts import PaperPromptPrefix, normalize_kind
@@ -94,25 +93,20 @@ _INPUT_EXTS = FIX_OVERLAY_EXTS | {
 
 
 _SUPPORT_HASH_CACHE_MAX = 4096
-_SUPPORT_HASH_CACHE: OrderedDict[tuple[str, int, int, int, int], str] = OrderedDict()
-_SUPPORT_HASH_LOCK = threading.Lock()
+_SUPPORT_HASH_CACHE: LruTtlCache[tuple[str, int, int, int, int], str] = LruTtlCache(
+    max_entries=_SUPPORT_HASH_CACHE_MAX
+)
 
 
 def _cached_sha256_file(path: Path, st: os.stat_result | None = None) -> str:
     """按 ``(path, dev, ino, size, mtime_ns)`` 缓存文件 SHA-256，避免重复哈希未变资源。"""
     cur = st if st is not None else path.stat()
     key = (str(path), cur.st_dev, cur.st_ino, cur.st_size, cur.st_mtime_ns)
-    with _SUPPORT_HASH_LOCK:
-        hit = _SUPPORT_HASH_CACHE.get(key)
-        if hit is not None:
-            _SUPPORT_HASH_CACHE.move_to_end(key)
-            return hit
+    hit = _SUPPORT_HASH_CACHE.get(key)
+    if hit is not None:
+        return hit
     digest = sha256_file(path)
-    with _SUPPORT_HASH_LOCK:
-        _SUPPORT_HASH_CACHE[key] = digest
-        _SUPPORT_HASH_CACHE.move_to_end(key)
-        while len(_SUPPORT_HASH_CACHE) > _SUPPORT_HASH_CACHE_MAX:
-            _SUPPORT_HASH_CACHE.popitem(last=False)
+    _SUPPORT_HASH_CACHE.put(key, digest)
     return digest
 
 

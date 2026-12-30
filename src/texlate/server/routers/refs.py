@@ -7,11 +7,10 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request, Response
-from fastapi.responses import JSONResponse
 
 from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
 from texlate.server.common import norm_doi, src_tar_path
-from texlate.server.http import _api_error
+from texlate.server.http import ApiError
 from texlate.server.reader import bibexport
 from texlate.server.schemas.refs import (
     KeptRef,
@@ -23,7 +22,6 @@ from texlate.server.schemas.refs import (
     RefsLookupResponse,
 )
 from texlate.server.store import StoreError
-from texlate.server.ttlcache import LoopClientPool, _TtlCache
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -48,11 +46,6 @@ _MAX_DOI = 256
 _MAX_ARXIV = 64
 
 
-_meta_cache = _TtlCache[dict[str, Any]](ttl=86400, max_entries=4096)
-_neg_cache = _TtlCache[dict[str, Any]](ttl=600, max_entries=2048)
-_src_index_cache = _TtlCache[bibexport.SrcIndex](ttl=600, max_entries=64)
-
-
 def _src_index_cache_key(task_id: str, src_path: Path | None) -> str | None:
     """构造 ``SrcIndex`` 缓存键；源包缺失或无法 stat 时返回 ``None``。"""
     if src_path is None:
@@ -65,46 +58,19 @@ def _src_index_cache_key(task_id: str, src_path: Path | None) -> str | None:
 
 
 async def _load_src_index_cached(
-    task_id: str, src_path: Path | None
+    deps: AppDeps, task_id: str, src_path: Path | None
 ) -> bibexport.SrcIndex:
     """按 ``(task_id, path, mtime_ns, size, ino)`` 缓存 ``SrcIndex``，源文件变更或删除自动失效。"""
     key = await asyncio.to_thread(_src_index_cache_key, task_id, src_path)
     if key is None:
         return bibexport.SrcIndex()
-    hit = _src_index_cache.get(key)
+    hit = deps.refs_src_index_cache.get(key)
     if hit is not None:
         return hit
     idx = await asyncio.to_thread(bibexport.load_src_index, src_path)
-    # 仅在源文件未被并发替换/删除时回填，防止将新旧混态写入旧键。
     if await asyncio.to_thread(_src_index_cache_key, task_id, src_path) == key:
-        _src_index_cache.put(key, idx)
+        deps.refs_src_index_cache.put(key, idx)
     return idx
-
-
-def _new_client() -> httpx.AsyncClient:
-    """本环懒建 refs 上游 client（S2/Crossref 共用一条连接池）。"""
-    import httpx  # noqa: PLC0415 -- 重依赖惰性加载
-
-    return httpx.AsyncClient(
-        timeout=httpx.Timeout(15.0),
-        follow_redirects=True,
-        headers={
-            "User-Agent": "texlate-refs (mailto:texlate@localhost)",
-        },
-    )
-
-
-_clients = LoopClientPool(_new_client, label="refs")
-
-
-def _client() -> httpx.AsyncClient:
-    """取当前环的共享 client——测试经 monkeypatch 本面注入 MockTransport。"""
-    return _clients.get()
-
-
-async def aclose_clients() -> None:
-    """尽力关闭全部事件循环桶内的上游 HTTP 客户端，供应用 lifespan 收尾调用。"""
-    await _clients.aclose_all()
 
 
 def _s2_to_meta(paper: dict[str, Any]) -> dict[str, Any]:
@@ -178,20 +144,18 @@ def _cr_to_meta(msg: dict[str, Any]) -> dict[str, Any]:  # noqa: C901 -- 字段�
     return out
 
 
-async def _s2_batch(ids: list[str]) -> dict[str, dict[str, Any] | None]:
-    """S2 /paper/batch：id → meta|None（None=该 id 未解析）。
-
-    整批失败抛异常——调用方归并 degraded。
-    """
+async def _s2_batch(
+    client: httpx.AsyncClient, ids: list[str]
+) -> dict[str, dict[str, Any] | None]:
+    """S2 /paper/batch：id → meta|None（整批失败抛异常，调用方归并 degraded）。"""
     out: dict[str, dict[str, Any] | None] = {}
-    resp = await _client().post(
+    resp = await client.post(
         _S2_BATCH,
         params={"fields": _S2_FIELDS},
         json={"ids": ids},
     )
     resp.raise_for_status()
     arr = resp.json()
-    # 非 list 响应（如 {"error":...}）按整批失败抛错，防误写入负缓存
     if not isinstance(arr, list):
         msg = "s2 batch: non-list body"
         raise TypeError(msg)
@@ -200,9 +164,9 @@ async def _s2_batch(ids: list[str]) -> dict[str, dict[str, Any] | None]:
     return out
 
 
-async def _cr_work(doi: str) -> dict[str, Any] | None:
+async def _cr_work(client: httpx.AsyncClient, doi: str) -> dict[str, Any] | None:
     """Crossref /works/{doi} 单条；miss/失败 → None。"""
-    msg = await bibexport.crossref_get_message(_client(), f"{_CR_WORKS}{doi}")
+    msg = await bibexport.crossref_get_message(client, f"{_CR_WORKS}{doi}")
     return _cr_to_meta(msg) if msg is not None else None
 
 
@@ -229,16 +193,18 @@ def _collect_jobs(refs: list[RefLookupItem]) -> list[tuple[str, str, str | None]
 
 
 async def _s2_resolve(
+    deps: AppDeps,
     todo: list[tuple[str, str, str | None]],
     meta: dict[str, dict[str, Any]],
 ) -> tuple[list[tuple[str, str]], bool]:
     """Semantic Scholar 批量查询：解析 todo 并写入缓存，返回未命中的 DOI 列表与降级标志。"""
     s2_miss_doi: list[tuple[str, str]] = []
     degraded = False
+    client = deps.refs_clients.get()
     for i in range(0, len(todo), _S2_BATCH_MAX):
         batch = todo[i : i + _S2_BATCH_MAX]
         try:
-            got = await _s2_batch([sid for _, sid, _ in batch])
+            got = await _s2_batch(client, [sid for _, sid, _ in batch])
         except Exception as e:  # noqa: BLE001 -- 上游整挂=degraded 不炸端点
             log.info("s2 batch failed: %s: %s", type(e).__name__, e)
             degraded = True
@@ -246,40 +212,41 @@ async def _s2_resolve(
             continue
         for key, sid, doi in batch:
             if sid not in got:
-                # 数组截短视为未回包，不写负缓存，DOI 仍走 Crossref 兜底
                 degraded = True
                 if doi:
                     s2_miss_doi.append((key, doi))
                 continue
             m = got[sid]
             if m:
-                _meta_cache.put(sid, m)
+                deps.refs_meta_cache.put(sid, m)
                 meta[key] = m
             else:
-                _neg_cache.put(sid, {})
+                deps.refs_neg_cache.put(sid, {})
                 if doi:
                     s2_miss_doi.append((key, doi))
     return s2_miss_doi, degraded
 
 
 async def _cr_fallback(
+    deps: AppDeps,
     s2_miss_doi: list[tuple[str, str]],
     meta: dict[str, dict[str, Any]],
 ) -> bool:
     """Crossref DOI 兜底查询：对 S2 未命中的 DOI 逐条补齐（并发上限 4，单批上限 24）。"""
     if not s2_miss_doi:
         return False
+    client = deps.refs_clients.get()
     sem = asyncio.Semaphore(_CR_CONCURRENCY)
 
     async def one(key: str, doi: str) -> None:
         async with sem:
-            m = await _cr_work(doi)
+            m = await _cr_work(client, doi)
         sid = f"DOI:{doi}"
         if m:
-            _meta_cache.put(sid, m)
+            deps.refs_meta_cache.put(sid, m)
             meta[key] = m
         else:
-            _neg_cache.put(sid, {})
+            deps.refs_neg_cache.put(sid, {})
 
     await asyncio.gather(
         *(one(k, d) for k, d in s2_miss_doi[:_CR_FALLBACK_MAX]),
@@ -288,19 +255,19 @@ async def _cr_fallback(
     return len(s2_miss_doi) > _CR_FALLBACK_MAX
 
 
-async def _lookup(payload: RefsLookupRequest) -> dict[str, Any]:
+async def _lookup(deps: AppDeps, payload: RefsLookupRequest) -> dict[str, Any]:
     jobs = _collect_jobs(payload.refs)
     meta: dict[str, dict[str, Any]] = {}
     todo: list[tuple[str, str, str | None]] = []
     for key, s2id, _doi in jobs:
-        hit = _meta_cache.get(s2id)
+        hit = deps.refs_meta_cache.get(s2id)
         if hit is not None:
             meta[key] = hit
-        elif _neg_cache.get(s2id) is None:
+        elif deps.refs_neg_cache.get(s2id) is None:
             todo.append((key, s2id, _doi))
 
-    s2_miss_doi, degraded = await _s2_resolve(todo, meta)
-    if await _cr_fallback(s2_miss_doi, meta):
+    s2_miss_doi, degraded = await _s2_resolve(deps, todo, meta)
+    if await _cr_fallback(deps, s2_miss_doi, meta):
         degraded = True
     return {"meta": meta, "degraded": degraded}
 
@@ -327,7 +294,7 @@ async def _kept_put(
     try:
         deps.store.kept.kept_put(task_id, req.key, raw_payload)
     except StoreError as e:
-        raise _api_error(400, str(e), "invalid_request") from e
+        raise ApiError(400, str(e), "invalid_request") from e
     return {"kept": True}
 
 
@@ -337,7 +304,7 @@ def _kept_delete(
     """按 key 删 kept（``:path`` 容纳 key 内 ``/``）；未命中 → 404。"""
     deps.get_task(request, task_id)
     if not deps.store.kept.kept_delete(task_id, key):
-        raise _api_error(404, "kept ref not found", "not_found")
+        raise ApiError(404, "kept ref not found", "not_found")
     return {"kept": False}
 
 
@@ -347,7 +314,7 @@ def _qint(request: Request, name: str) -> int:
     try:
         return int(raw)
     except ValueError as e:
-        raise _api_error(400, f"{name}: int flag", "invalid_request") from e
+        raise ApiError(400, f"{name}: int flag", "invalid_request") from e
 
 
 async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
@@ -357,7 +324,7 @@ async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
     all_flag = _qint(request, "all")
     download = _qint(request, "download")
     kept = deps.store.kept.kept_list(task_id)
-    idx = await _load_src_index_cached(task_id, src_tar_path(deps, task_id))
+    idx = await _load_src_index_cached(deps, task_id, src_tar_path(deps, task_id))
 
     if keys:
         wanted = [k.strip() for k in keys.split(",") if k.strip()]
@@ -372,7 +339,9 @@ async def _refs_bib(deps: AppDeps, request: Request, task_id: str) -> Response:
     items = bibexport.plan_items(wanted, idx, kept)
     remote_items = [it for it in items if it.verbatim is None and it.remote_worthy]
     remote = (
-        await bibexport.resolve_remote(_client(), remote_items) if remote_items else {}
+        await bibexport.resolve_remote(deps.refs_clients.get(), remote_items)
+        if remote_items
+        else {}
     )
     body, degraded = bibexport.build_bib(
         items, remote, idx.strings, truncated=truncated
@@ -396,15 +365,15 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         response_model_exclude_none=True,
     )
     async def refs_lookup(payload: RefsLookupRequest) -> dict[str, Any]:
-        return await _lookup(payload)
+        return await _lookup(deps, payload)
 
     @app.get(
         "/api/task/{task_id}/refs/kept",
         response_model=KeptRefsResponse,
         response_model_exclude_none=True,
     )
-    async def refs_kept_list(request: Request, task_id: str) -> Response:
-        return JSONResponse(_kept_list(deps, request, task_id))
+    async def refs_kept_list(request: Request, task_id: str) -> dict[str, Any]:
+        return _kept_list(deps, request, task_id)
 
     @app.put(
         "/api/task/{task_id}/refs/kept",

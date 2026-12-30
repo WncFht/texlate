@@ -359,7 +359,7 @@ class TestUsage:
             assert {"idempotency_key", "published_rev", "published_engine"} <= task_cols
             assert "idx_tasks_idem" in indexes
             assert "idx_events_task_type_seq" in indexes
-            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
+            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 7  # noqa: PLR2004
         finally:
             s.close()
 
@@ -382,9 +382,44 @@ class TestUsage:
         s2 = Store(fresh)
         s2.open()
         try:
-            assert s2.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
+            assert s2.conn.execute("PRAGMA user_version").fetchone()[0] == 7  # noqa: PLR2004
         finally:
             s2.close()
+
+    def test_migrate_v6_to_v7_backfills_last_read_at(self, tmp_path: Path) -> None:
+        import sqlite3  # noqa: PLC0415
+
+        from texlate.server.store.common import DDL  # noqa: PLC0415
+
+        db_path = tmp_path / "texlate.db"
+        v6_ddl = DDL.replace("  last_read_at REAL\n", "").replace(
+            "started_at REAL, finished_at REAL,\n",
+            "started_at REAL, finished_at REAL\n",
+        )
+        conn = sqlite3.connect(str(db_path))
+        conn.executescript(v6_ddl)
+        conn.execute(
+            "INSERT INTO tasks (id, kind, status, target_lang, model, created_at, updated_at)"
+            " VALUES ('t_0011223344556677', 'arxiv', 'done', 'zh-CN', 'm', 1.0, 2.0)"
+        )
+        conn.execute("PRAGMA user_version = 6")
+        conn.commit()
+        conn.close()
+
+        pos = tmp_path / "tasks" / "t_0011223344556677" / "reading.json"
+        pos.parent.mkdir(parents=True)
+        pos.write_text("{}", encoding="utf-8")
+        expected_mtime = pos.stat().st_mtime
+
+        s = Store(db_path)
+        s.open()
+        try:
+            assert s.conn.execute("PRAGMA user_version").fetchone()[0] == 7  # noqa: PLR2004
+            row = s.get("t_0011223344556677")
+            assert row is not None
+            assert row["last_read_at"] == expected_mtime
+        finally:
+            s.close()
 
 
 class TestCachePutBatch:
@@ -460,6 +495,8 @@ class TestSnapshot:
         assert snap["artifacts"] == {"zh_pdf": "/x"}
         assert snap["counters"]["total"] == 0
         assert snap["error"] is None
+        assert snap["readable"] is False
+        assert snap["shareable"] is False
         assert snap["last_seq"] == 0
 
     def test_warnings_replayed(self, store: Store) -> None:

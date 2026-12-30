@@ -14,12 +14,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request, Response  # noqa: TC002 -- FastAPI 注册期解析端点签名注解
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 
 from texlate.core.fs import safe_filename
 from texlate.pipeline.config import front_matter_of, zh_slot
 from texlate.server.common import confine_task_path, published_input_root
-from texlate.server.http import _json_error
+from texlate.server.http import ApiError
 from texlate.server.runner import KIND_URL, URL_KIND
 from texlate.server.schemas.files import FileManifestResponse
 from texlate.server.store import row_json
@@ -205,7 +205,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
     """挂载产物文件端点。"""
 
     @app.get("/api/files/{task_id}", response_model=FileManifestResponse)
-    async def files_list(request: Request, task_id: str) -> Response:
+    async def files_list(request: Request, task_id: str) -> dict[str, Any]:
         """产物清单（db kind → bytes/sha256/created_at/url）。"""
         deps.get_task(request, task_id)
         out = {
@@ -217,10 +217,10 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
             }
             for kind, rec in deps.store.files.list_files(task_id).items()
         }
-        return JSONResponse({"artifacts": out})
+        return {"artifacts": out}
 
     @app.get("/api/files/{task_id}/{kind}")
-    async def file_get(  # noqa: C901, PLR0911 -- 校验阶梯每层一个早退 return
+    async def file_get(  # noqa: C901 -- 校验阶梯每层一个早退 raise/return
         request: Request,
         task_id: str,
         kind: str,
@@ -231,12 +231,12 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
         row = deps.get_task(request, task_id)
         db_kind = URL_KIND.get(kind)
         if db_kind is None:
-            return _json_error(404, f"unknown kind {kind!r}", "not_found")
+            raise ApiError(404, f"unknown kind {kind!r}", "not_found")
         rec = deps.store.files.file_record(task_id, db_kind)
         if rec is None:
-            return _json_error(404, f"no artifact {kind}", "not_found")
+            raise ApiError(404, f"no artifact {kind}", "not_found")
         if version and rec.get("sha256") and version != rec["sha256"]:
-            return _json_error(
+            raise ApiError(
                 409,
                 f"version mismatch: have {rec['sha256'][:12]}",
                 "version_mismatch",
@@ -264,16 +264,16 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
                 )
                 if rebuilt_resp is not None:
                     return rebuilt_resp
-            return _json_error(404, "artifact file missing", "not_found")
+            raise ApiError(404, "artifact file missing", "not_found")
         try:
             media = (
                 _src_tar_media(str(row["kind"]), path)
                 if kind == "src.tar"
                 else _MEDIA.get(kind, "application/octet-stream")
             )
-        except OSError:
+        except OSError as e:
             # src.tar 魔数嗅探 open() 竞删——与 stat 同归 404
-            return _json_error(404, "artifact file missing", "not_found")
+            raise ApiError(404, "artifact file missing", "not_found") from e
         if media.startswith("text/html"):
             # 同源 HTML 产物挂 CSP sandbox 禁用脚本（服务端纵深兜底）
             headers = {**(headers or {}), "Content-Security-Policy": "sandbox"}

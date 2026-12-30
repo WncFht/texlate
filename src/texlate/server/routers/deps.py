@@ -9,8 +9,8 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from fastapi import HTTPException, Request
-
+from texlate.arxiv.fetch import DEFAULT_UA
+from texlate.core.cache import LruTtlCache
 from texlate.core.config import ENV_TRANSLATOR, env_str
 from texlate.llm.channels.validate import validate_model
 from texlate.llm.gateway.client import AuthError
@@ -23,7 +23,7 @@ from texlate.server.auth import (
     resolve_auth,
     routed_auth,
 )
-from texlate.server.http import _api_error, _options_json_checked
+from texlate.server.http import ApiError, LoopClientPool, options_json_checked
 from texlate.server.runner import Secrets, artifact_urls
 from texlate.server.schemas.common import TARGET_LANGS
 from texlate.server.settings import server_mode
@@ -31,6 +31,9 @@ from texlate.server.store import new_task_id, valid_task_id
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import httpx
+    from fastapi import Request
 
     from texlate.llm.channels import ChannelStore
     from texlate.server.events import EventBus
@@ -40,11 +43,43 @@ if TYPE_CHECKING:
 
 #: per-IP 配额兜底桶上限，防换 key 轮转洪泛
 _IP_QUOTA_MAX_PEERS = 4096
+_AX_API = "https://api.alphaxiv.org"
+
+
+def _new_discover_client() -> httpx.AsyncClient:
+    import httpx  # noqa: PLC0415 -- 重依赖惰性加载
+
+    return httpx.AsyncClient(
+        base_url=_AX_API,
+        timeout=httpx.Timeout(10.0),
+        follow_redirects=True,
+        headers={"User-Agent": "texlate-discover"},
+    )
+
+
+def _new_refs_client() -> httpx.AsyncClient:
+    import httpx  # noqa: PLC0415 -- 重依赖惰性加载
+
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(15.0),
+        follow_redirects=True,
+        headers={"User-Agent": "texlate-refs (mailto:texlate@localhost)"},
+    )
+
+
+def _new_arxiv_client() -> httpx.AsyncClient:
+    import httpx  # noqa: PLC0415 -- 重依赖惰性加载
+
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(10.0),
+        follow_redirects=True,
+        headers={"User-Agent": DEFAULT_UA, "Accept": "*/*"},
+    )
 
 
 @dataclass(slots=True)
 class AppDeps:
-    """路由共享装配依赖（``ip_quota`` 按对端地址兜底限制 key 轮转）。"""
+    """路由共享装配与生命周期容器（托管上游 HTTP 客户端池、有界缓存与 per-IP 配额）。"""
 
     root: Path
     store: Store
@@ -57,6 +92,47 @@ class AppDeps:
     babeldoc: str | None
     ip_quota: OrderedDict[str, dict[str, int]] = field(default_factory=OrderedDict)
     task_peer: dict[str, str] = field(default_factory=dict)
+    discover_clients: LoopClientPool[httpx.AsyncClient] = field(
+        default_factory=lambda: LoopClientPool(_new_discover_client, label="discover")
+    )
+    refs_clients: LoopClientPool[httpx.AsyncClient] = field(
+        default_factory=lambda: LoopClientPool(_new_refs_client, label="refs")
+    )
+    arxiv_clients: LoopClientPool[httpx.AsyncClient] = field(
+        default_factory=lambda: LoopClientPool(
+            _new_arxiv_client, label="arxiv_versions"
+        )
+    )
+    discover_feed_cache: LruTtlCache[str, dict[str, Any]] = field(
+        default_factory=lambda: LruTtlCache(ttl=600, max_entries=64)
+    )
+    discover_search_cache: LruTtlCache[str, list[dict[str, Any]]] = field(
+        default_factory=lambda: LruTtlCache(ttl=120, max_entries=256)
+    )
+    discover_overview_cache: LruTtlCache[str, dict[str, Any]] = field(
+        default_factory=lambda: LruTtlCache(ttl=1800, max_entries=256)
+    )
+    discover_og_cache: LruTtlCache[str, bytes] = field(
+        default_factory=lambda: LruTtlCache(ttl=86400, max_entries=64)
+    )
+    refs_meta_cache: LruTtlCache[str, dict[str, Any]] = field(
+        default_factory=lambda: LruTtlCache(ttl=86400, max_entries=4096)
+    )
+    refs_neg_cache: LruTtlCache[str, dict[str, Any]] = field(
+        default_factory=lambda: LruTtlCache(ttl=600, max_entries=2048)
+    )
+    refs_src_index_cache: LruTtlCache[str, Any] = field(
+        default_factory=lambda: LruTtlCache(ttl=600, max_entries=64)
+    )
+    arxiv_versions_cache: LruTtlCache[str, dict[str, Any]] = field(
+        default_factory=lambda: LruTtlCache(ttl=1800, max_entries=256)
+    )
+
+    async def aclose(self) -> None:
+        """尽力关闭托管的全部上游 HTTP 客户端池。"""
+        await self.discover_clients.aclose_all()
+        await self.refs_clients.aclose_all()
+        await self.arxiv_clients.aclose_all()
 
     def auth(self, request: Request) -> AuthContext:
         """解析并按请求缓存 ``AuthContext``（失败不缓存）；local 非 header 且无 env 覆盖时走渠道路由。"""
@@ -73,7 +149,7 @@ class AppDeps:
                 key_env_lookup=self.channels_store.key_env_for,
             )
         except ValueError as e:
-            raise _api_error(400, str(e), "invalid_request") from e
+            raise ApiError(400, str(e), "invalid_request") from e
         if (
             auth.source != "header"
             and server_mode() == "local"
@@ -94,7 +170,7 @@ class AppDeps:
         """Id 形态 + 存在 + tenant 隔离三检；不过 → 404。"""
         row = self.store.get(task_id) if valid_task_id(task_id) else None
         if row is None or row["tenant"] != self.auth(request).tenant:
-            raise HTTPException(404, "task not found")
+            raise ApiError(404, "task not found", "not_found")
         return row
 
     def secrets_for(self, request: Request, row: dict[str, Any]) -> Secrets:
@@ -102,9 +178,9 @@ class AppDeps:
         try:
             pinned = self.runner.pinned_secrets(row, headers=request.headers)
         except ValueError as e:
-            raise _api_error(400, str(e), "invalid_request") from e
+            raise ApiError(400, str(e), "invalid_request") from e
         except AuthError as e:
-            raise _api_error(401, str(e), "auth_required") from e
+            raise ApiError(401, str(e), "auth_required") from e
         if pinned is not None:
             return pinned
         return Secrets.from_auth(self.auth(request), model=str(row["model"]))
@@ -120,7 +196,7 @@ class AppDeps:
     ) -> tuple[str, str]:
         """解析并校验 ``(model, target_lang)``；空值回落 ``auth(request)`` 快照，非法抛 400。"""
         try:
-            if "channel_id" in options:
+            if options.get("channel_id"):
                 auth = pinned_auth(
                     self.channels_store,
                     options["channel_id"],
@@ -134,10 +210,10 @@ class AppDeps:
                 auth = self.auth(request)
             model = validate_model(model_raw or auth.model)
         except ValueError as e:
-            raise _api_error(400, str(e), "invalid_request") from e
+            raise ApiError(400, str(e), "invalid_request") from e
         target_lang = lang_raw or str(auth.settings["target_lang"])
         if target_lang not in TARGET_LANGS:
-            raise _api_error(
+            raise ApiError(
                 400, f"target_lang ∈ {sorted(TARGET_LANGS)}", "invalid_request"
             )
         return model, target_lang
@@ -178,13 +254,9 @@ class AppDeps:
             return
         usage = self.store.files.tenant_usage(auth.tenant)
         if q_tasks and usage["tasks"] >= q_tasks:
-            raise _api_error(
-                429, f"tenant 任务配额已用尽（{q_tasks}）", "quota_exceeded"
-            )
+            raise ApiError(429, f"tenant 任务配额已用尽（{q_tasks}）", "quota_exceeded")
         if q_bytes and usage["bytes"] + incoming_bytes > q_bytes:
-            raise _api_error(
-                429, f"tenant 字节配额超限（{q_bytes}B）", "quota_exceeded"
-            )
+            raise ApiError(429, f"tenant 字节配额超限（{q_bytes}B）", "quota_exceeded")
         if not peer:
             return
         bucket = self.ip_quota.get(peer)
@@ -200,11 +272,9 @@ class AppDeps:
                 q_bytes and sum(bucket.values()) + incoming_bytes > q_bytes
             )
         if tasks_over:
-            raise _api_error(
-                429, f"同 IP 任务配额已用尽（{q_tasks}）", "quota_exceeded"
-            )
+            raise ApiError(429, f"同 IP 任务配额已用尽（{q_tasks}）", "quota_exceeded")
         if bytes_over:
-            raise _api_error(429, f"同 IP 字节配额超限（{q_bytes}B）", "quota_exceeded")
+            raise ApiError(429, f"同 IP 字节配额超限（{q_bytes}B）", "quota_exceeded")
 
     def record_ip_quota(self, peer: str, task_id: str, incoming_bytes: int) -> None:
         """在任务落库后登记 per-IP 配额占用，避免被拒或失败建行泄漏配额。"""
@@ -266,7 +336,7 @@ class AppDeps:
             # shared 模式跨租户 dedup 会暴露论文存在性；需要隔离时设 TEXLATE_CACHE_SCOPE=per_key
             active = store.tasks.find_active_by_cache_key(cache_key)
             if active is not None:
-                raise _api_error(
+                raise ApiError(
                     409,
                     f"active task {active['id']} exists",
                     "duplicate_active",
@@ -307,7 +377,7 @@ class AppDeps:
         if auth.pinned is not None:
             config.update(channel_id=auth.channel_id, dialect=auth.dialect)
             options["reasoning_effort"] = auth.pinned.entry.reasoning_effort
-            _options_json_checked(options)
+        options_json_checked(options)
         kw: dict[str, Any] = {
             "task_id": tid,
             "kind": kind,
@@ -329,7 +399,7 @@ class AppDeps:
                 # 并发撞 ACTIVE 唯一索引归一为 duplicate_active
                 active = store.tasks.find_active_by_cache_key(cache_key)
                 if active is not None:
-                    raise _api_error(
+                    raise ApiError(
                         409,
                         f"active task {active['id']} exists",
                         "duplicate_active",

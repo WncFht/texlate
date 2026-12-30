@@ -58,7 +58,7 @@ class KeptRef(BaseModel):
 class KeptRefsResponse(BaseModel):
     """``GET /api/task/{task_id}/refs/kept`` 响应。"""
 
-    kept: dict[str, KeptRef]
+    kept: dict[str, KeptRef | dict[str, Any]]
 
 
 class KeptRefPutRequest(BaseModel):

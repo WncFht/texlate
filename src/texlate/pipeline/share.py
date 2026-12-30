@@ -11,7 +11,6 @@ import os
 import secrets
 import shutil
 import tempfile
-import threading
 import zipfile
 import zlib
 from collections import defaultdict, deque
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.core.archive import ZipCapError, bounded_zip_read
+from texlate.core.cache import LruTtlCache
 from texlate.core.config import (
     ENV_CACHE_SCOPE,
     ENV_ENV_JUDGE,
@@ -30,6 +30,7 @@ from texlate.core.config import (
     opt_switch,
     utc_now,
 )
+from texlate.core.contracts import DEFAULT_AUTO_GLOSSARY
 from texlate.core.fs import safe_is_file, safe_resolve, sha256_file
 from texlate.core.text import CJK_RX, append_jsonl
 from texlate.llm.protocol.prompts import PROMPT_VERSION
@@ -167,7 +168,9 @@ def _artifact_options(
         "main": str(options.get("main") or ""),
         "glossary": glossary,
         "glossary_dir": str(config.get("glossary_dir") or "") if glossary else "",
-        "auto_glossary": opt_switch(options, "auto_glossary", lambda: True),
+        "auto_glossary": opt_switch(
+            options, "auto_glossary", lambda: DEFAULT_AUTO_GLOSSARY
+        ),
         "context_guidance": context_guidance_of(options, config),
         "retry_model": str(options.get("retry_model") or "").strip(),
         "custom_system_prompt": str(options.get("custom_system_prompt") or ""),
@@ -678,8 +681,9 @@ def index_append(
 
 
 _INDEX_CACHE_MAX: Final = 8
-_INDEX_CACHE_LOCK = threading.Lock()
-_INDEX_CACHE: dict[Path, tuple[int, int, dict[str, dict[str, Any]]]] = {}
+_INDEX_CACHE: LruTtlCache[Path, tuple[int, int, dict[str, dict[str, Any]]]] = (
+    LruTtlCache(max_entries=_INDEX_CACHE_MAX)
+)
 
 
 def _index_rows(text: str) -> tuple[dict[str, dict[str, Any]], list[int]]:
@@ -708,24 +712,16 @@ def index_lookup(index_path: Path, share_key: str) -> dict[str, Any] | None:
     try:
         with key_path.open("r", encoding="utf-8") as fh:
             st = os.fstat(fh.fileno())
-            with _INDEX_CACHE_LOCK:
-                hit = _INDEX_CACHE.get(key_path)
-                if (
-                    hit is not None
-                    and hit[0] == st.st_mtime_ns
-                    and hit[1] == st.st_size
-                ):
-                    return hit[2].get(share_key)
+            hit = _INDEX_CACHE.get(key_path)
+            if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+                return hit[2].get(share_key)
             text = fh.read()
     except FileNotFoundError:
         return None
     rows, bad_lines = _index_rows(text)
     if bad_lines:
         log.warning("share index %s: skipped malformed lines %s", key_path, bad_lines)
-    with _INDEX_CACHE_LOCK:
-        if len(_INDEX_CACHE) >= _INDEX_CACHE_MAX:
-            _INDEX_CACHE.clear()
-        _INDEX_CACHE[key_path] = (st.st_mtime_ns, st.st_size, rows)
+    _INDEX_CACHE.put(key_path, (st.st_mtime_ns, st.st_size, rows))
     return rows.get(share_key)
 
 

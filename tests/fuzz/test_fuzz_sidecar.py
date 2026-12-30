@@ -86,6 +86,7 @@ from texlate.llm.gateway.client import DEFAULT_MODEL
 from texlate.pipeline import pdf as bd
 from texlate.pipeline.share import cache_scope
 from texlate.server import auth, settings
+from texlate.server.schemas.settings import SettingsModel, parse_origin
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -216,7 +217,7 @@ class TestValidateBaseUrl:
             "http://localhost:99999",
             "http://@localhost",
         ):
-            assert settings._parse_origin(url) is None, url  # noqa: SLF001
+            assert parse_origin(url) is None, url
             with pytest.raises(ValueError, match=r"."):
                 validate.validate_base_url(url)
 
@@ -255,15 +256,15 @@ class TestValidateModel:
 
 
 class TestCorsOrigins:
-    """``_check_cors_origins``/``_parse_origin`` 校验面。"""
+    """``SettingsModel.cors_origins`` / ``parse_origin`` 校验面。"""
 
     def test_dedupe_and_shape(self) -> None:
         raw = ["http://a.com", "https://b.com:8443", "http://a.com", "http://a.com/"]
-        out = settings._check_cors_origins(raw)  # noqa: SLF001
+        out = SettingsModel.model_validate({"cors_origins": raw}).cors_origins
         assert out == ["http://a.com", "https://b.com:8443"]
         for value in ("http://a.com", ["http://a.com", 123], [None], [["x"]]):
             with pytest.raises(ValueError, match=r"."):
-                settings._check_cors_origins(value)  # noqa: SLF001
+                SettingsModel.model_validate({"cors_origins": value})
 
     def test_origin_corpus(self) -> None:
         for raw in (
@@ -277,7 +278,7 @@ class TestCorsOrigins:
             "//h",
             "",
         ):
-            assert settings._parse_origin(raw) is None, raw  # noqa: SLF001
+            assert parse_origin(raw) is None, raw
         for raw in (
             "http://h",
             "https://h:8443",
@@ -286,17 +287,17 @@ class TestCorsOrigins:
             "http://h/",  # 尾斜杠剥除
             "http://localhost:8080",
         ):
-            out = settings._parse_origin(raw)  # noqa: SLF001
+            out = parse_origin(raw)
             assert out is not None, raw
             assert out == out.rstrip("/"), raw
 
     def test_origin_case_normalized(self) -> None:
         """大写 scheme/host 归一化为小写——原样存就是永不命中的死条目。"""
         for raw in ("HTTP://EXAMPLE.COM", "http://EXAMPLE.COM"):
-            out = settings._parse_origin(raw)  # noqa: SLF001
+            out = parse_origin(raw)
             assert out in (None, raw.lower()), raw
         # 大小写折叠与默认端口剥除复合（端口契约归 test_fuzz_server 钉）
-        assert settings._parse_origin("Https://H.COM:443") == "https://h.com"  # noqa: SLF001
+        assert parse_origin("Https://H.COM:443") == "https://h.com"
 
 
 # ---------------------------------------------------------------- store 容错读
@@ -352,7 +353,7 @@ class TestLoadTolerance:
                 "cors_origins": [{"o": 1}],
                 "quota_max_tasks": "9",
             },
-        ).public()
+        ).load()
         json.dumps(data)
         assert "api_key" not in data
 
@@ -403,7 +404,7 @@ class TestStoreSemantics:
                 "concurrency": 7,
                 "engine": "hjfy-pdflatex",
                 "target_lang": "zh-TW",
-                "quota_max_tasks": "5",
+                "quota_max_tasks": 5,
                 "cors_origins": ["http://a.com", "https://b.com:9"],
                 "context_guidance": False,
             }
@@ -411,7 +412,7 @@ class TestStoreSemantics:
         loaded = store.load()
         for k in merged:
             assert loaded[k] == merged[k], k
-        assert loaded["quota_max_tasks"] == 5  # noqa: PLR2004 -- str→int 收编
+        assert loaded["quota_max_tasks"] == 5  # noqa: PLR2004 -- int 严格落盘
         if sys.platform != "win32":  # win32 chmod 近 no-op——mode 位断言无意义
             mode = stat.S_IMODE((tmp_path / "settings.json").stat().st_mode)
             assert mode == stat.S_IRUSR | stat.S_IWUSR
@@ -421,7 +422,7 @@ class TestStoreSemantics:
         store = _store_with(
             tmp_path, {"api_key": "sk-x", "base_url": "http://x", "model": "m"}
         )
-        pub = store.public()
+        pub = store.load()
         assert "api_key" not in pub
         assert "base_url" not in pub
         assert "model" not in pub
@@ -478,8 +479,11 @@ class TestStoreSemantics:
 
     def test_save_concurrency_clamps(self, tmp_path: Path) -> None:
         store = settings.SettingsStore(tmp_path)
-        for raw, expected in ((99, 16), (-3, 1), ("8", 8), (2.9, 2)):
+        for raw, expected in ((99, 16), (-3, 1)):
             assert store.save({"concurrency": raw})["concurrency"] == expected, raw
+        for bad in ("8", 2.9, True):
+            with pytest.raises(ValueError, match=r"."):
+                store.save({"concurrency": bad})
 
     def test_wrong_type_escapes(
         self,

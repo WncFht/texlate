@@ -1,11 +1,9 @@
-"""有界 LRU TTL 缓存与按 running loop 对象分桶的客户端池。"""
+"""按 running loop 对象分桶的异步客户端池（``server/http/pool.py``）。"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import time
-from collections import OrderedDict
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -13,38 +11,11 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-
-class _TtlCache[T]:
-    """key → (expires_monotonic, value)，容量有界 LRU 头出。"""
-
-    def __init__(self, ttl: float, max_entries: int) -> None:
-        """``ttl`` 秒；超 ``max_entries`` 逐最旧键。"""
-        self.ttl = ttl
-        self.max_entries = max_entries
-        self._d: OrderedDict[str, tuple[float, T]] = OrderedDict()
-
-    def get(self, key: str) -> T | None:
-        """命中返值；缺席/过期返 ``None``（顺手摘除）。"""
-        hit = self._d.get(key)
-        if hit is None:
-            return None
-        exp, val = hit
-        if exp < time.monotonic():
-            self._d.pop(key, None)
-            return None
-        self._d.move_to_end(key)
-        return val
-
-    def put(self, key: str, val: T) -> None:
-        """写入 + LRU 排序 + 容量逐出。"""
-        self._d[key] = (time.monotonic() + self.ttl, val)
-        self._d.move_to_end(key)
-        while len(self._d) > self.max_entries:
-            self._d.popitem(last=False)
+__all__ = ["LoopClientPool"]
 
 
 class _Aclosable(Protocol):
-    """``aclose()`` 鸭形面——``httpx.AsyncClient``/``ChatClient`` 同签名。"""
+    """``aclose()`` 鸭形面——``httpx.AsyncClient`` / ``ChatClient`` 同签名。"""
 
     async def aclose(self) -> None: ...
 

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from fastapi import Request  # noqa: TC002 -- FastAPI 注册期解析端点签名注解
 
 from texlate.server.common import published_input_root, src_tar_path, task_file_path
-from texlate.server.http import _api_error
+from texlate.server.http import ApiError
 from texlate.server.reader import srccut
 from texlate.server.schemas.srccut import LatexCutRequest, LatexCutResponse
 
@@ -36,7 +36,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         """
         row = deps.get_task(request, task_id)
         if str(row["kind"]) == "arxiv_html":
-            raise _api_error(422, "arxiv_html 链无 LaTeX 源", "no_latex_source")
+            raise ApiError(422, "arxiv_html 链无 LaTeX 源", "no_latex_source")
         req = srccut.LatexRequest(
             seqs=tuple(payload.seqs),
             head=(payload.head or "")[: srccut.ANCHOR_MAX],
@@ -46,14 +46,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         )
         rows = deps.store.chunks.spans_by_seqs(task_id, list(req.seqs))
         task_dir = deps.task_dir(task_id)
-        try:
-            return await asyncio.to_thread(
-                srccut.cut_latex,
-                task_dir=published_input_root(task_dir, row),
-                src_tar=src_tar_path(deps, task_id),
-                dual_path=task_file_path(deps, task_id, "dual_json"),
-                rows=rows,
-                req=req,
-            )
-        except srccut.SrcCutError as e:
-            raise _api_error(e.status, e.detail, e.code) from e
+        return await asyncio.to_thread(
+            srccut.cut_latex,
+            task_dir=published_input_root(task_dir, row),
+            src_tar=src_tar_path(deps, task_id),
+            dual_path=task_file_path(deps, task_id, "dual_json"),
+            rows=rows,
+            req=req,
+        )

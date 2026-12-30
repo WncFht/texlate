@@ -12,12 +12,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from texlate.server.http import _ApiError
+from texlate.core.cache import LruTtlCache
+from texlate.server.http import ApiError
 from texlate.server.routers import discover as discover_mod
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-
     from starlette.testclient import TestClient
 
 
@@ -49,7 +48,9 @@ def _stub_ax(
     """``discover._ax_get`` 打桩成 path→回包/异常 路由表；返回调用日志。"""
     calls: list[tuple[str, dict[str, Any] | None]] = []
 
-    async def fake(path: str, params: dict[str, Any] | None = None) -> _Resp:
+    async def fake(
+        _client: object, path: str, params: dict[str, Any] | None = None
+    ) -> _Resp:
         calls.append((path, params))
         out = routes.get(path, _Resp(404))
         if isinstance(out, Exception):
@@ -60,37 +61,21 @@ def _stub_ax(
     return calls
 
 
-@pytest.fixture(autouse=True)
-def _clear_caches() -> Iterator[None]:
-    """模块级 TTL 缓存前后清场——同键残留会让上游桩漏调/串用例。"""
-    caches = (
-        discover_mod._feed_cache,  # noqa: SLF001
-        discover_mod._search_cache,  # noqa: SLF001
-        discover_mod._overview_cache,  # noqa: SLF001
-        discover_mod._og_cache,  # noqa: SLF001
-    )
-    for c in caches:
-        c._d.clear()  # noqa: SLF001
-    yield
-    for c in caches:
-        c._d.clear()  # noqa: SLF001
-
-
 class TestTtlCache:
     def test_hit_and_miss(self) -> None:
-        c = discover_mod._TtlCache[int](ttl=60, max_entries=4)  # noqa: SLF001
+        c = LruTtlCache[str, int](ttl=60, max_entries=4)
         assert c.get("a") is None
         c.put("a", 1)
         assert c.get("a") == 1
 
     def test_expiry(self) -> None:
-        c = discover_mod._TtlCache[int](ttl=-1.0, max_entries=4)  # noqa: SLF001
+        c = LruTtlCache[str, int](ttl=-1.0, max_entries=4)
         c.put("a", 1)
         assert c.get("a") is None  # 过期即缺席
         assert "a" not in c._d  # noqa: SLF001 -- 顺手摘除是契约的一部分
 
     def test_lru_evict(self) -> None:
-        c = discover_mod._TtlCache[int](ttl=60, max_entries=2)  # noqa: SLF001
+        c = LruTtlCache[str, int](ttl=60, max_entries=2)
         c.put("a", 1)
         c.put("b", 2)
         assert c.get("a") == 1  # touch → b 沉底成逐出候选
@@ -129,10 +114,10 @@ class TestCheckedArxivId:
         ],
     )
     def test_reject(self, raw: str) -> None:
-        with pytest.raises(_ApiError) as exc_info:
+        with pytest.raises(ApiError) as exc_info:
             discover_mod._checked_arxiv_id(raw)  # noqa: SLF001
         assert exc_info.value.status == HTTPStatus.BAD_REQUEST
-        assert exc_info.value.body["code"] == "invalid_request"
+        assert exc_info.value.code == "invalid_request"
 
 
 class TestFeed:
@@ -212,11 +197,7 @@ class TestFeed:
     ) -> None:
         _stub_ax(
             monkeypatch,
-            {
-                "/papers/v3/feed": _ApiError(
-                    502, {"detail": "boom", "code": "discover_upstream"}
-                )
-            },
+            {"/papers/v3/feed": ApiError(502, "boom", "discover_upstream")},
         )
         r = client.get("/api/discover/feed")
         assert r.status_code == HTTPStatus.BAD_GATEWAY

@@ -167,6 +167,59 @@
         "description": "非 2xx HTTP 响应的统一 JSON 错误体。",
         "properties": {
           "code": {
+            "enum": [
+              "arxiv_fetch",
+              "arxiv_not_found",
+              "arxiv_upstream",
+              "invalid_arxiv_id",
+              "invalid_request",
+              "invalid_state",
+              "invalid_transition",
+              "forbidden",
+              "method_not_allowed",
+              "no_latex_source",
+              "no_html_source",
+              "no_source",
+              "not_found",
+              "duplicate_active",
+              "channel_changed",
+              "discover_upstream",
+              "quota_exceeded",
+              "revision_unavailable",
+              "version_mismatch",
+              "parse",
+              "translate",
+              "provider_auth",
+              "provider_rate",
+              "provider_timeout",
+              "provider_error",
+              "validate",
+              "placeholder_mismatch",
+              "compile",
+              "inject_reject",
+              "route_reject",
+              "fixloop_exhausted",
+              "fixloop_reject",
+              "internal",
+              "auth_required",
+              "body_too_large",
+              "unsupported_format",
+              "unsupported_media_type",
+              "upload_too_large",
+              "timeout",
+              "scanned_pdf",
+              "babeldoc_translate",
+              "zero_tokens",
+              "degraded",
+              "env_judge",
+              "logfix_reverted",
+              "share_invalid",
+              "share_pack_artifacts",
+              "share_pack_failed",
+              "share_pack_rejected",
+              "share_verify",
+              "share_miss"
+            ],
             "title": "Code",
             "type": "string"
           },
@@ -1458,7 +1511,15 @@
         "properties": {
           "kept": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/KeptRef"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/KeptRef"
+                },
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              ]
             },
             "title": "Kept",
             "type": "object"
@@ -2036,6 +2097,7 @@
         "description": "阅读器单侧文档描述。",
         "properties": {
           "pages": {
+            "default": 0,
             "title": "Pages",
             "type": "integer"
           },
@@ -2044,13 +2106,12 @@
             "type": "string"
           },
           "version": {
+            "default": "",
             "title": "Version",
             "type": "string"
           }
         },
         "required": [
-          "version",
-          "pages",
           "url"
         ],
         "title": "ReaderDoc",
@@ -2459,7 +2520,7 @@
       },
       "SettingsPutRequest": {
         "additionalProperties": true,
-        "description": "设置局部更新请求体；未识别的额外键不落盘并在响应 ``ignored`` 中回显。",
+        "description": "设置局部更新请求体；未识别额外键不落盘并在响应 ``ignored`` 中回显。",
         "properties": {
           "compile_timeout": {
             "title": "Compile Timeout",
@@ -2952,6 +3013,59 @@
         "description": "持久化在 ``tasks.error_json`` 中的结构化错误对象。",
         "properties": {
           "code": {
+            "enum": [
+              "arxiv_fetch",
+              "arxiv_not_found",
+              "arxiv_upstream",
+              "invalid_arxiv_id",
+              "invalid_request",
+              "invalid_state",
+              "invalid_transition",
+              "forbidden",
+              "method_not_allowed",
+              "no_latex_source",
+              "no_html_source",
+              "no_source",
+              "not_found",
+              "duplicate_active",
+              "channel_changed",
+              "discover_upstream",
+              "quota_exceeded",
+              "revision_unavailable",
+              "version_mismatch",
+              "parse",
+              "translate",
+              "provider_auth",
+              "provider_rate",
+              "provider_timeout",
+              "provider_error",
+              "validate",
+              "placeholder_mismatch",
+              "compile",
+              "inject_reject",
+              "route_reject",
+              "fixloop_exhausted",
+              "fixloop_reject",
+              "internal",
+              "auth_required",
+              "body_too_large",
+              "unsupported_format",
+              "unsupported_media_type",
+              "upload_too_large",
+              "timeout",
+              "scanned_pdf",
+              "babeldoc_translate",
+              "zero_tokens",
+              "degraded",
+              "env_judge",
+              "logfix_reverted",
+              "share_invalid",
+              "share_pack_artifacts",
+              "share_pack_failed",
+              "share_pack_rejected",
+              "share_verify",
+              "share_miss"
+            ],
             "title": "Code",
             "type": "string"
           },
@@ -3115,6 +3229,11 @@
             "title": "Readable",
             "type": "boolean"
           },
+          "shareable": {
+            "default": false,
+            "title": "Shareable",
+            "type": "boolean"
+          },
           "source_name": {
             "title": "Source Name",
             "type": "string"
@@ -3179,21 +3298,17 @@
           "task_id",
           "kind",
           "status",
-          "stage",
           "progress",
           "message",
-          "title",
-          "arxiv_id",
-          "source_name",
-          "target_lang",
-          "model",
           "created_at",
           "updated_at",
           "counters",
-          "error",
           "published_rev",
-          "published_engine",
-          "last_seq"
+          "last_seq",
+          "title",
+          "source_name",
+          "target_lang",
+          "model"
         ],
         "title": "TaskListItem",
         "type": "object"
@@ -3347,8 +3462,15 @@
             "type": "object"
           },
           "arxiv_id": {
-            "title": "Arxiv Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arxiv Id"
           },
           "counters": {
             "$ref": "#/components/schemas/TaskCounters"
@@ -3384,6 +3506,10 @@
             "title": "Kind",
             "type": "string"
           },
+          "last_read_at": {
+            "title": "Last Read At",
+            "type": "number"
+          },
           "last_seq": {
             "title": "Last Seq",
             "type": "integer"
@@ -3397,21 +3523,30 @@
             "type": "string"
           },
           "options": {
-            "$ref": "#/components/schemas/TaskOptions"
+            "additionalProperties": true,
+            "title": "Options",
+            "type": "object"
           },
           "progress": {
             "title": "Progress",
             "type": "integer"
           },
           "published_engine": {
-            "enum": [
-              "hjfy-pdflatex",
-              "xelatex",
-              "html",
-              "babeldoc"
+            "anyOf": [
+              {
+                "enum": [
+                  "hjfy-pdflatex",
+                  "xelatex",
+                  "html",
+                  "babeldoc"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Published Engine",
-            "type": "string"
+            "title": "Published Engine"
           },
           "published_rev": {
             "title": "Published Rev",
@@ -3421,19 +3556,36 @@
             "title": "Queue Position",
             "type": "integer"
           },
+          "readable": {
+            "default": false,
+            "title": "Readable",
+            "type": "boolean"
+          },
+          "shareable": {
+            "default": false,
+            "title": "Shareable",
+            "type": "boolean"
+          },
           "source_name": {
             "title": "Source Name",
             "type": "string"
           },
           "stage": {
-            "enum": [
-              "fetching",
-              "parsing",
-              "translating",
-              "compiling"
+            "anyOf": [
+              {
+                "enum": [
+                  "fetching",
+                  "parsing",
+                  "translating",
+                  "compiling"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Stage",
-            "type": "string"
+            "title": "Stage"
           },
           "status": {
             "enum": [
@@ -3493,11 +3645,10 @@
           "created_at",
           "updated_at",
           "counters",
-          "warnings",
-          "error",
-          "artifacts",
           "published_rev",
-          "last_seq"
+          "last_seq",
+          "warnings",
+          "artifacts"
         ],
         "title": "TaskSnapshot",
         "type": "object"
@@ -3713,6 +3864,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedResponse"
+                }
+              }
+            },
+            "description": "Accepted"
           },
           "422": {
             "content": {
@@ -4417,6 +4578,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedResponse"
+                }
+              }
+            },
+            "description": "Accepted"
           }
         },
         "summary": "Share Import"
@@ -4424,7 +4595,7 @@
     },
     "/api/task/{task_id}": {
       "delete": {
-        "description": "终态任务删除：DB 行（FK 级联子表）+ ``tasks/{id}/`` 工作目录。\n\nACTIVE 态 409——进行中任务先 ``POST cancel`` 收敛再删；删前补一条\n``done{status:\"deleted\"}`` 事件让在听的 SSE 流正常收尾（事件随\n行级联删，只服务实时订阅者）。内存 ``secrets`` 一并摘。",
+        "description": "终态任务删除：DB 行（FK 级联子表）+ ``tasks/{id}/`` 工作目录。",
         "operationId": "task_delete_api_task__task_id__delete",
         "parameters": [
           {
@@ -4587,7 +4758,7 @@
     },
     "/api/task/{task_id}/chunk/{seq}/retranslate": {
       "post": {
-        "description": "终态任务单块重译入队——202 ``{task_id, seq, status:\"queued\"}``。\n\n客户端可提供当前段的 chunk_id 和 dual.json URL 中的 dual_version。\n与已发布内容不符时返回 409。将响应游标带到单段查询以确认发布。",
+        "description": "终态任务单块重译入队——202 ``{task_id, seq, status:\"queued\"}``。",
         "operationId": "chunk_retranslate_api_task__task_id__chunk__seq__retranslate_post",
         "parameters": [
           {
@@ -4677,7 +4848,7 @@
     },
     "/api/task/{task_id}/chunks": {
       "get": {
-        "description": "分块分页与单段重译结果查询。\n\n返回 ``{chunks: [{seq, kind, status, en, zh}], total}``——pending\n块 ``zh`` 为空串；``total`` 是全集大小供前端翻页/进度条。\n``?seqs=1,2,3`` 定点模式：只回命中 seq 的行（个数 ≤CHUNKS_PAGE_MAX，\n非整数/超限 400），total 语义不变。",
+        "description": "分块分页与单段重译结果查询。",
         "operationId": "task_chunks_api_task__task_id__chunks_get",
         "parameters": [
           {
@@ -4866,7 +5037,7 @@
     },
     "/api/task/{task_id}/reader/position": {
       "put": {
-        "description": "阅读位置落盘（``tasks/{id}/reading.json``）；版本不符 409。",
+        "description": "阅读位置落盘（``tasks/{id}/reading.json``）并同步 DB ``last_read_at``；版本不符 409。",
         "operationId": "reader_put_api_task__task_id__reader_position_put",
         "parameters": [
           {
@@ -5087,7 +5258,7 @@
     },
     "/api/task/{task_id}/retry": {
       "post": {
-        "description": "终态/needs_auth → queued 重入队；body 只收 ``{main, options}``。\n\n``model``/``target_lang`` 是 cache_key 口径成员——换值得新建任务，\n静默丢弃比报错糟，故 body 白名单外的键一律 400。",
+        "description": "终态/needs_auth → queued 重入队；body 只收 ``{main, options}``。",
         "operationId": "task_retry_api_task__task_id__retry_post",
         "parameters": [
           {
@@ -5110,7 +5281,7 @@
           }
         },
         "responses": {
-          "200": {
+          "202": {
             "content": {
               "application/json": {
                 "schema": {
@@ -5184,7 +5355,7 @@
     },
     "/api/task/{task_id}/share/pack": {
       "post": {
-        "description": "终态任务事后打 ``.share.zip``。\n\n与 runner ``maybe_share_pack`` 完成钩同口径：key_parts 由\n``share_pack_manifest_for_row`` 从任务行现值派生，产物取\n``tasks/{id}/`` 下 ``REQUIRED_ARTIFACTS``（zh.pdf 缺席落 partial\n包）。已发布任务只复用本版登记过且摘要相同的包。``kind=share``（导入产物不自包）/``arxiv_html``\n（html 链产不出 zh-src.zip，且 HTML chunk 与 share 包 TeX chunk\n不对版不可比对）与 reuse 命中任务（产物物化自他任务、生效术语表\n不可知）→ 422；非 done/partial → 409；缺必需产物 → 422。\n响应 ``{share_key, url, bytes}``——``url`` 与 index 行同口径\n（包文件名）。",
+        "description": "终态任务事后打 ``.share.zip``。\n\n与 runner ``maybe_share_pack`` 完成钩同口径：资格判定与 ``TaskCore.shareable``\n共享 ``share_pack_reject_reason``。",
         "operationId": "share_pack_api_task__task_id__share_pack_post",
         "parameters": [
           {
@@ -5224,7 +5395,7 @@
     },
     "/api/tasks": {
       "get": {
-        "description": "Tenant 过滤任务列表（``?status=`` 枚举校验再过滤；``limit``/``offset`` 分页）。\n\n``total`` = 过滤后全集大小（非本页行数），前端分页条用。\n非法 ``status`` 值 400——不校验会静默返空 200，调用方无从分辨\n「无匹配」与「参数打错」。",
+        "description": "Tenant 过滤任务列表（零磁盘 IO，直接读取 DB ``last_read_at`` 与能力字段）。",
         "operationId": "tasks_list_api_tasks_get",
         "parameters": [
           {
@@ -5288,7 +5459,7 @@
     },
     "/api/tasks/slim": {
       "post": {
-        "description": "批量瘦身：终态任务 ``tasks/{id}/`` 清未登记字节，产物/记录全留。\n\n白名单 = files 表登记路径（``file_get`` 可服务面）；done/partial\n追加 ``zh``/``base`` 整树——单块重译（``_ensure_scans`` 重解析\nbase/ + resplice 写 zh/）与 share 打包的 glossary 指纹都读活树。\n清理期间同任务的重试、单块重译返回 409。\n\n``?dry=1`` 同口径只算不删——给 UI 出「约可释放 X」预估。",
+        "description": "批量瘦身：终态任务 ``tasks/{id}/`` 清未登记字节，产物/记录全留。",
         "operationId": "tasks_slim_api_tasks_slim_post",
         "responses": {
           "200": {
@@ -5319,6 +5490,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcceptedResponse"
+                }
+              }
+            },
+            "description": "Accepted"
           }
         },
         "summary": "Upload"

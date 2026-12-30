@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from texlate.arxiv.fetch import normalize_arxiv_id
 from texlate.core.config import ENV_COMPILE_TIMEOUT, env_float, opt_switch
+from texlate.core.contracts import DEFAULT_AUTO_GLOSSARY
 from texlate.core.fs import sha256_file
 from texlate.core.logging import scrub
 from texlate.core.sent_split import normalize_sent_groups
@@ -542,7 +543,7 @@ def make_segment_cache(  # noqa: PLR0913 -- 段级缓存键构造显式参数面
         local_layer=local_layer,
         fallback_user=user_glossary_path(),
     )
-    ag = opt_switch(options, "auto_glossary", lambda: False)
+    ag = opt_switch(options, "auto_glossary", lambda: DEFAULT_AUTO_GLOSSARY)
     context = context_guidance_of(options, cfg)
     material = (
         f"{CACHE_SCHEMA_VERSION}|{PROMPT_VERSION}|{model}|{target_lang}|ctx={int(context)}|"

@@ -78,6 +78,9 @@ class FlakyEngine:
     def rebuild_fontmaps(self) -> bool:
         return False
 
+    def env(self) -> dict[str, str]:
+        return {}
+
     def prepare(
         self,
         root: Path,

@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from texlate.core.fs import sha256_file
 from texlate.server.store.cache import CacheRepo
+from texlate.server.store.capabilities import is_readable_artifacts, is_shareable
 from texlate.server.store.chunks import ChunkRepo
 from texlate.server.store.common import (
     _SCHEMA_VERSION,
@@ -29,6 +29,7 @@ from texlate.server.store.common import (
     StoreError,
     TransitionError,
     new_task_id,
+    normalize_task_error,
     row_json,
     slim_task_dir,
     usage_cache_hit_rate,
@@ -134,12 +135,38 @@ class Store:
                 raise RuntimeError(msg)
             conn.executescript(DDL)
             conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        elif ver == 6:  # noqa: PLR2004 -- v6 → v7 原地无损升级
+            self._migrate_6_to_7(conn)
         elif ver != _SCHEMA_VERSION:
             msg = (
                 f"unsupported database schema version {ver} at {self.path} "
                 f"(expected {_SCHEMA_VERSION}); recreate the database"
             )
             raise RuntimeError(msg)
+
+    def _migrate_6_to_7(self, conn: sqlite3.Connection) -> None:
+        """原地升级 v6 → v7：补 ``last_read_at`` 列并从 ``reading.json`` 回填 ``st_mtime``。"""
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            cols = {
+                str(r[1]) for r in conn.execute("PRAGMA table_info(tasks)").fetchall()
+            }
+            if "last_read_at" not in cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN last_read_at REAL")
+            tasks_root = self.path.parent / "tasks"
+            for (tid,) in conn.execute("SELECT id FROM tasks").fetchall():
+                with suppress(OSError):
+                    mtime = (tasks_root / str(tid) / "reading.json").stat().st_mtime
+                    conn.execute(
+                        "UPDATE tasks SET last_read_at = ? WHERE id = ?",
+                        (mtime, tid),
+                    )
+            conn.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -325,12 +352,7 @@ class Store:
         row = self.tasks.get(task_id)
         if row is None:
             return {}
-        error_raw = row.get("error_json")
-        try:
-            err_obj = json.loads(error_raw) if error_raw else None
-        except json.JSONDecodeError:
-            err_obj = None
-        error = err_obj if isinstance(err_obj, dict) else None
+        readable = is_readable_artifacts(artifacts)
         snap: dict[str, Any] = {
             "task_id": row["id"],
             "kind": row["kind"],
@@ -347,27 +369,18 @@ class Store:
                 "tokens": int(row["tokens"]),
             },
             "warnings": self.events._warnings(task_id),  # noqa: SLF001 -- 同包快照拼装
-            "error": error,
+            "error": normalize_task_error(row.get("error_json")),
             "artifacts": artifacts,
             "published_rev": int(row.get("published_rev") or 0),
             "last_seq": self.events.last_seq(task_id),
+            "readable": readable,
+            "shareable": is_shareable(row, file_kinds=artifacts.keys()),
         }
-        if row.get("published_engine"):
-            snap["published_engine"] = row["published_engine"]
+        if readable and row.get("last_read_at") is not None:
+            snap["last_read_at"] = float(row["last_read_at"])
         usage = self.usage.usage_for(task_id)
         if usage is not None:
             snap["usage"] = usage
-        if row["stage"]:
-            snap["stage"] = row["stage"]
-        for opt_key, snap_key in (
-            ("title", "title"),
-            ("arxiv_id", "arxiv_id"),
-            ("source_name", "source_name"),
-            ("target_lang", "target_lang"),
-            ("model", "model"),
-        ):
-            if row.get(opt_key):
-                snap[snap_key] = row[opt_key]
         if row["status"] == "queued" and row.get("auth_source") != "header":
             pos = self.tasks.queue_position(task_id, float(row["created_at"]))
             if pos > 0:
@@ -377,7 +390,12 @@ class Store:
 
     @staticmethod
     def _snapshot_user_fields(row: dict[str, Any], snap: dict[str, Any]) -> None:
-        """回显用户提交的 options 与 glossary，剔除内部审计键与一次性幂等键。"""
+        """回显可空契约标量、可选标量、用户 options 与 glossary，剔除内部键。"""
+        for nullable_col in ("published_engine", "stage", "arxiv_id"):
+            snap[nullable_col] = row.get(nullable_col) or None
+        for col in ("title", "source_name", "target_lang", "model"):
+            if row.get(col):
+                snap[col] = row[col]
         opts = row_json(row, "options_json")
         user_opts = {k: v for k, v in opts.items() if k not in _SNAPSHOT_OPTS_DROP}
         if user_opts:

@@ -12,6 +12,7 @@ from texlate.compile.log.judge import judge
 from texlate.compile.log.texlog import log_text_of
 from texlate.compile.project.probe import target_probe
 from texlate.core.config import ENV_AUTO_GLOSSARY, ENV_ENV_JUDGE, env_switch
+from texlate.core.contracts import DEFAULT_AUTO_GLOSSARY
 from texlate.llm.engine.runner import XlatPipeline
 from texlate.llm.engine.state import StateStore
 from texlate.llm.gateway.client import chain_usage_sink
@@ -208,7 +209,9 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
                     target_lang=config.target_lang,
                 )
             ag_on = not specialized and env_switch(
-                ENV_AUTO_GLOSSARY, explicit=config.auto_glossary, default=False
+                ENV_AUTO_GLOSSARY,
+                explicit=config.auto_glossary,
+                default=DEFAULT_AUTO_GLOSSARY,
             )
             client = getattr(tr, "client", None)
             ag_fn = (

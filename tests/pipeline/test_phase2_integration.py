@@ -117,7 +117,7 @@ class TestStoreUpgradeAndSingleSourceUsage:
         store = Store(db_path)
         store.open()
         try:
-            assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
+            assert store.conn.execute("PRAGMA user_version").fetchone()[0] == 7  # noqa: PLR2004
             task_cols = {r[1] for r in store.conn.execute("PRAGMA table_info(tasks)")}
             assert {"is_mock", "published_input"} <= task_cols
             usage_cols = {
@@ -182,7 +182,7 @@ class TestStoreUpgradeAndSingleSourceUsage:
         # 二次打开幂等无异常
         store2 = Store(db_path)
         store2.open()
-        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 6  # noqa: PLR2004
+        assert store2.conn.execute("PRAGMA user_version").fetchone()[0] == 7  # noqa: PLR2004
         store2.close()
 
     def test_record_usage_merges_stages_and_syncs_tasks_tokens_atomically(

@@ -210,13 +210,23 @@ class TestKeptTenant:
 # ------------------------------------------------------------ refs.bib
 
 
+def _install_refs_client(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    handler: Callable[[httpx.Request], httpx.Response],
+) -> None:
+    pool = client.app.state.deps.refs_clients
+    pool._clients.clear()  # noqa: SLF001
+    monkeypatch.setattr(pool, "_factory", lambda: _mock_client(handler))
+
+
 class TestRefsBib:
     def test_lane_a_verbatim(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """.bib 命中 → verbatim 直出 + @STRING defs 闭包置顶。"""
         tid = _mk_src_task(client)
-        monkeypatch.setattr(refs, "_client", lambda: _mock_client(_fail_all))
+        _install_refs_client(client, monkeypatch, _fail_all)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=Alpha2024")
         assert r.status_code == HTTPStatus.OK
         assert r.headers["content-type"].startswith("text/x-bibtex")
@@ -240,7 +250,7 @@ class TestRefsBib:
                 "  title = {Gamma Paper},\n  year = {2023}\n}",
             )
 
-        monkeypatch.setattr(refs, "_client", lambda: _mock_client(handler))
+        _install_refs_client(client, monkeypatch, handler)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=Gamma2023")
         assert r.headers["X-Refs-Degraded"] == "0"
         assert "@article{Gamma2023," in r.text
@@ -251,7 +261,7 @@ class TestRefsBib:
     ) -> None:
         """远端臂全挂 → 自动退 ``@misc{note={text}}`` + degraded 头/注释。"""
         tid = _mk_src_task(client)
-        monkeypatch.setattr(refs, "_client", lambda: _mock_client(_fail_all))
+        _install_refs_client(client, monkeypatch, _fail_all)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=Gamma2023")
         assert r.status_code == HTTPStatus.OK  # 绝不 502
         assert r.headers["X-Refs-Degraded"] == "1"
@@ -273,7 +283,7 @@ class TestRefsBib:
     ) -> None:
         """keys 缺省=kept 全集；``all=1``=全可解 key；kept meta 合成字段。"""
         tid = _mk_src_task(client)
-        monkeypatch.setattr(refs, "_client", lambda: _mock_client(_fail_all))
+        _install_refs_client(client, monkeypatch, _fail_all)
         client.put(
             f"/api/task/{tid}/refs/kept",
             json={
@@ -300,7 +310,7 @@ class TestRefsBib:
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         tid = _mk_src_task(client)
-        monkeypatch.setattr(refs, "_client", lambda: _mock_client(_fail_all))
+        _install_refs_client(client, monkeypatch, _fail_all)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=Alpha2024&download=1")
         cd = r.headers["Content-Disposition"]
         assert cd.startswith('attachment; filename="texlate-')
@@ -328,7 +338,7 @@ class TestRefsBib:
             # doi.org 回一个标题零重叠的 bibtex → 门控应拒
             return httpx.Response(200, text="@article{x,\n title = {Quantum Zebra},\n}")
 
-        monkeypatch.setattr(refs, "_client", lambda: _mock_client(handler))
+        _install_refs_client(client, monkeypatch, handler)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=Delta2022")
         assert r.headers["X-Refs-Degraded"] == "1"
         assert "Quantum Zebra" not in r.text  # 门控拒收
@@ -339,7 +349,7 @@ class TestRefsBib:
     ) -> None:
         """``/refs.bib`` 缓存 ``SrcIndex``，源包替换或删除后自动失效。"""
         tid = _mk_src_task(client)
-        monkeypatch.setattr(refs, "_client", lambda: _mock_client(_fail_all))
+        _install_refs_client(client, monkeypatch, _fail_all)
         real_loader = refs.bibexport.load_src_index
         calls = 0
 

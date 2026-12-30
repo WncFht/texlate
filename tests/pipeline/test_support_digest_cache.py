@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
+from texlate.core.cache import LruTtlCache
 from texlate.pipeline.tex import revision
 
 if TYPE_CHECKING:
@@ -22,12 +23,13 @@ def test_support_digest_memoizes_and_invalidates(
     sty = base / "macros.sty"
     fig.write_bytes(b"%PDF-fig-v1")
     sty.write_text("\\newcommand{\\foo}{bar}\n", encoding="utf-8")
-    # 位于 scans 中的文件不参与 support digest
     main = base / "main.tex"
     main.write_text("\\documentclass{article}", encoding="utf-8")
     scans = {"main.tex": object()}
 
-    cache = type(revision._SUPPORT_HASH_CACHE)()  # noqa: SLF001 -- 测试隔离缓存
+    cache: LruTtlCache[tuple[str, int, int, int, int], str] = LruTtlCache(
+        max_entries=4096
+    )
     monkeypatch.setattr(revision, "_SUPPORT_HASH_CACHE", cache)
     calls: list[Path] = []
     real_sha = revision.sha256_file
@@ -64,9 +66,8 @@ def test_support_digest_memoizes_and_invalidates(
 def test_support_digest_cache_is_bounded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cache = type(revision._SUPPORT_HASH_CACHE)()  # noqa: SLF001 -- 测试隔离缓存
+    cache: LruTtlCache[tuple[str, int, int, int, int], str] = LruTtlCache(max_entries=2)
     monkeypatch.setattr(revision, "_SUPPORT_HASH_CACHE", cache)
-    monkeypatch.setattr(revision, "_SUPPORT_HASH_CACHE_MAX", 2)
 
     paths = [tmp_path / f"f{i}.pdf" for i in range(3)]
     for i, p in enumerate(paths):
@@ -74,7 +75,7 @@ def test_support_digest_cache_is_bounded(
         revision._cached_sha256_file(p)  # noqa: SLF001
 
     assert len(cache) == 2  # noqa: PLR2004 -- 验证上限驱逐
-    remaining_paths = {k[0] for k in cache}
+    remaining_paths = {k[0] for k in cache._d}  # noqa: SLF001
     assert str(paths[0]) not in remaining_paths
     assert str(paths[1]) in remaining_paths
     assert str(paths[2]) in remaining_paths
