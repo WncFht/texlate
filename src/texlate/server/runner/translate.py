@@ -133,14 +133,14 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
     extra_ph_frags: Mapping[str, dict[str, str]] | None = None,
     translator: Translator | None = None,
     usage_meter: tuple[dict[str, Any], Callable[[UsageRecord], None]] | None = None,
-) -> tuple[PaperPromptPrefix | None, SegmentCache | NullSegmentCache]:
-    """驱动 ``XlatPipeline`` 翻译待译块，周期性刷新进度与用量，返回冻结前缀与段级缓存供后续阶段复用。"""
+) -> tuple[PaperPromptPrefix | None, SegmentCache | NullSegmentCache, bool]:
+    """驱动 ``XlatPipeline`` 翻译待译块，周期性刷新进度与用量，返回冻结前缀、段级缓存与本次是否 mock。"""
     rows = working.rows if working is not None else runner.store.all_chunks(task_id)
     if not rows:
         runner.emit_stage(
             task_id, "translating", "无可译块", PROGRESS["translating"][1]
         )
-        return None, NullSegmentCache()
+        return None, NullSegmentCache(), False
     progress = PROGRESS["translating"][0]
 
     def report(message: str) -> None:
@@ -168,8 +168,10 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             on_warning=lambda c, m: runner.emit_warning(task_id, c, m, secrets.api_key),
             on_served=_on_served,
         )
-    if isinstance(translator, MockTranslator):
-        if working is not None:
+    is_mock = isinstance(translator, MockTranslator)
+    if is_mock:
+        if row.get("published_rev"):
+            # 已发布修订存在时 is_mock 只随发布事务原子更新，这里仅置内存 opts
             opts["mock_run"] = 1
         elif not opts.get("mock_run") or not row.get("is_mock"):
             opts = runner.merge_options(
@@ -218,7 +220,6 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
         reasoning_effort=effort,
         tenant=str(row.get("tenant") or "local"),
     )
-    is_mock = isinstance(translator, MockTranslator)
     sse_items: list[dict[str, Any]] = []
     emitter = ChunkEventEmitter(runner, task_id, row, usage, is_mock=is_mock)
     last_flush = time.monotonic()
@@ -387,7 +388,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
             f"{failed} 块回退原文（fallback_orig/failed）",
             secrets.api_key,
         )
-    return frozen_prefix, seg_cache
+    return frozen_prefix, seg_cache, is_mock
 
 
 async def apply_share_reconcile(

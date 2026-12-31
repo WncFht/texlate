@@ -121,7 +121,7 @@ async def run_html_task(
         runner.store.chunks.insert_chunks(task_id, html_chunk_rows(html_doc))
         runner.emit_stage(task_id, "parsing", "解析完成", PROGRESS["parsing"][1])
 
-    await run_translate_stage(
+    _prefix, _seg_cache, is_mock = await run_translate_stage(
         runner,
         task_id,
         row,
@@ -153,7 +153,7 @@ async def run_html_task(
         zh_html=emitted["zh_html"],
         dual_json=emitted["dual_json"],
     )
-    runner.publish_artifacts_atomic(task_id, rev, "html", arts)
+    runner.publish_artifacts_atomic(task_id, rev, "html", arts, is_mock=is_mock)
     failed = runner.store.chunks.chunk_counts(task_id)["failed"]
     if failed == 0:
         runner.finish_terminal(task_id, row, "done")
@@ -454,7 +454,8 @@ async def run_pdf_task(  # noqa: C901, PLR0915 -- BabelDOC 完整生命周期
         dual_pdf=files_map.get("dual_pdf"),
         dual_json=dual_path,
     )
-    runner.publish_artifacts_atomic(task_id, rev, "babeldoc", arts)
+    # BabelDOC 翻译不走本地 translator，产出恒为真实译文
+    runner.publish_artifacts_atomic(task_id, rev, "babeldoc", arts, is_mock=False)
     status = "done" if run.status == "ok" else "partial"
     err = (
         {

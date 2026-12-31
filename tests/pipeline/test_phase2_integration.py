@@ -505,7 +505,7 @@ class TestPreTranslationEnvJudgeAndUnifiedFixer:
             tdir = tmp_path / "tasks" / tid
             (tdir / "base").mkdir(parents=True)
 
-            prefix, _seg_cache = asyncio.run(
+            prefix, _seg_cache, _is_mock = asyncio.run(
                 run_translate_stage(
                     runner,
                     tid,

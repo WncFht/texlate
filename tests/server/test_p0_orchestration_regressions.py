@@ -421,8 +421,10 @@ def test_p0_7_and_8_compile_closes_llm_and_lf_merges_usage_and_syncs_logfix_chun
         {"total": 2, "done": 2, "cached": 0, "failed": 0, "tokens": 0, "progress": 85},
     )
 
-    async def _fake_translate_stage(*_a: object, **_k: object) -> tuple[None, None]:
-        return None, None
+    async def _fake_translate_stage(
+        *_a: object, **_k: object
+    ) -> tuple[None, None, bool]:
+        return None, None, False
 
     async def _fake_compile(**kw: object) -> RunResult:
         # 单任务唯一 Translator 共享给 translate / resid_sweep / logfix / llm_hook
@@ -545,6 +547,7 @@ def test_task_retry_main_preserves_published_rev_and_engine(
                     "sha256": "aa",
                 }
             },
+            is_mock=False,
         )
         store.transition(tid, "fault", force=True)
 

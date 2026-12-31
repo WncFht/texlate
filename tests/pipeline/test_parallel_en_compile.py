@@ -126,11 +126,11 @@ def test_en_prefetch_overlaps_translate_and_is_reused_without_recompile(
 
     async def _fake_translate_stage(
         *_args: object, **_kwargs: object
-    ) -> tuple[None, None]:
+    ) -> tuple[None, None, bool]:
         # 等到 en 预取线程实际启动，证明与翻译阶段重叠执行
         assert await asyncio.to_thread(en_started.wait, 5.0)
         seen_overlap["ok"] = True
-        return None, None
+        return None, None, False
 
     monkeypatch.setattr(runner_tex, "compile_en_pdf", _fake_compile_en)
     monkeypatch.setattr(tex_compile, "compile_en_pdf", _fake_compile_en)

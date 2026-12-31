@@ -557,8 +557,9 @@ class TaskRunner:
         execution_no: int | None = None,
         chunk_rows: list[dict[str, Any]] | None = None,
         revision_input: RevisionInput | None = None,
+        is_mock: bool,
     ) -> None:
-        """计算产物文件大小与哈希后，在事件循环线程原子发布修订版。"""
+        """计算产物文件大小与哈希后，在事件循环线程原子发布修订版（含本稿 ``is_mock``）。"""
         task_root = self.task_dir(task_id).resolve()
         file_specs: dict[str, dict[str, Any]] = {}
         for kind, path in artifacts.files.items():
@@ -596,6 +597,7 @@ class TaskRunner:
                 chunk_rows=chunk_rows,
                 retranslate=force,
                 revision_input=revision_input,
+                is_mock=is_mock,
             )
 
         self.on_loop(_commit)

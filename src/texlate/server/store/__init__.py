@@ -75,7 +75,6 @@ class RevisionInput(NamedTuple):
 
     name: str
     main_tex: str
-    is_mock: bool
 
 
 class StalePublicationError(StoreError):
@@ -281,8 +280,9 @@ class Store:
         chunk_rows: list[dict[str, Any]] | None = None,
         retranslate: bool = False,
         revision_input: RevisionInput | None = None,
+        is_mock: bool,
     ) -> dict[str, dict[str, Any]]:
-        """单事务原子发布修订版：同步更新 ``files`` 与 ``tasks.published_rev``。"""
+        """单事务原子发布修订版：同步更新 ``files``、``tasks.published_rev`` 与本稿 ``is_mock``。"""
         prepared = self._prepare_revision_files(files, data_dir)
 
         now = time.time()
@@ -291,6 +291,7 @@ class Store:
             claimed = conn.execute(
                 # 重新取译、单块重译或离线换引擎后，原请求键不再代表这份产物。
                 "UPDATE tasks SET published_rev = :rev, published_engine = :engine, updated_at = :now,"
+                " is_mock = :is_mock,"
                 " published_options_json = CASE WHEN :retranslate THEN published_options_json ELSE options_json END,"
                 " cache_key = CASE WHEN (published_rev > 0 OR :retranslate) AND :run IS NOT NULL"
                 " THEN NULL ELSE cache_key END"
@@ -304,6 +305,7 @@ class Store:
                     "id": task_id,
                     "run": execution_no,
                     "retranslate": retranslate,
+                    "is_mock": int(is_mock),
                 },
             )
             if not claimed.rowcount:
@@ -314,7 +316,7 @@ class Store:
                 raise StalePublicationError(msg)
             if revision_input is not None:
                 conn.execute(
-                    "UPDATE tasks SET published_input=?, main_tex=?, is_mock=?, cached_chunks=0 WHERE id=?",
+                    "UPDATE tasks SET published_input=?, main_tex=?, cached_chunks=0 WHERE id=?",
                     (*revision_input, task_id),
                 )
             if chunk_rows is not None:

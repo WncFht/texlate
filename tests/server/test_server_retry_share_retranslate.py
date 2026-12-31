@@ -245,6 +245,7 @@ class TestShareZipArtifact:
                 data_dir=tdir,
                 retranslate=rev > 1,
                 execution_no=row["execution_no"] if rev > 1 else None,
+                is_mock=False,
             )
 
         (tdir / "dual-1.json").write_bytes(b'{"rev":1}')

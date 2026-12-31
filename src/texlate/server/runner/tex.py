@@ -184,6 +184,7 @@ def _finalize_tex_result(  # noqa: PLR0913 -- 终态判定所需显式上下文
     share_stats: dict[str, int] | None,
     fixloop_emitted: bool,
     revision_input: RevisionInput | None = None,
+    is_mock: bool,
 ) -> None:
     """根据编译结果、修复记录与块失败数推进任务终态并落盘修复样本。"""
     if result.artifacts is not None:
@@ -199,6 +200,7 @@ def _finalize_tex_result(  # noqa: PLR0913 -- 终态判定所需显式上下文
                 rows,
                 cancel_flag,
                 revision_input=revision_input,
+                is_mock=is_mock,
             )
         else:
             shutil.rmtree(result.artifacts.build_dir, ignore_errors=True)
@@ -295,6 +297,7 @@ def _publish_tex(  # noqa: PLR0913 -- 修订版原子发布显式参数面
     *,
     retranslate: bool = False,
     revision_input: RevisionInput | None = None,
+    is_mock: bool,
 ) -> None:
     """只接收本轮封存的新目录。提交失败时丢弃该候选。"""
     task_id = row["id"]
@@ -311,6 +314,7 @@ def _publish_tex(  # noqa: PLR0913 -- 修订版原子发布显式参数面
             chunk_rows=rows,
             force=retranslate,
             revision_input=revision_input,
+            is_mock=is_mock,
         )
     except BaseException:
         if artifacts.build_dir.parent == runner.task_dir(task_id) / "builds":
@@ -376,6 +380,8 @@ async def _rebuild_only(
         share_sourced=False,
         share_stats=None,
         fixloop_emitted=False,
+        # 仅重放已发布译稿换引擎，不改变任务级 mock 归属
+        is_mock=bool(row.get("is_mock")),
     )
 
 
@@ -502,6 +508,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
     task_usage, task_usage_sink = new_usage_meter()
     served_by: dict[str, int] = {}
     prefix: PaperPromptPrefix | None = None
+    stage_is_mock = False
     seg_cache: SegmentCache | NullSegmentCache | None = None
     resid_cache: SegmentCache | NullSegmentCache | None = None
     en_abort = threading.Event()
@@ -585,7 +592,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                     )
 
             if not share_sourced:
-                prefix, seg_cache = await run_translate_stage(
+                prefix, seg_cache, stage_is_mock = await run_translate_stage(
                     runner,
                     task_id,
                     row,
@@ -744,11 +751,8 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
         share_sourced=share_sourced,
         share_stats=share_stats,
         fixloop_emitted=fixloop_emitted,
-        revision_input=RevisionInput(
-            input_root.name, main_rel, isinstance(task_translator, MockTranslator)
-        )
-        if published
-        else None,
+        revision_input=RevisionInput(input_root.name, main_rel) if published else None,
+        is_mock=stage_is_mock,
     )
     if (
         published
@@ -853,6 +857,8 @@ async def execute_retranslate(  # noqa: PLR0913, PLR0917 -- 单块重译显式�
             res.effective_rows,
             cancel_flag,
             retranslate=True,
+            # 单块重译不改变任务级 mock 归属
+            is_mock=bool(row.get("is_mock")),
         )
         counts = runner.store.chunks.chunk_counts(task_id)
         runner.bus.publish(

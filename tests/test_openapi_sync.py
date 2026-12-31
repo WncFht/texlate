@@ -388,6 +388,7 @@ def test_tasks_list_exposes_published_rev_and_engine(tmp_path: Path) -> None:
                         "sha256": "aa",
                     }
                 },
+                is_mock=False,
             )
 
         client.portal.call(_publish)

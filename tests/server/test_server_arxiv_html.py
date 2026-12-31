@@ -42,6 +42,18 @@ def html_client(
         yield c
 
 
+class _RealTranslator:
+    """非 MockTranslator 的最小真实翻译替身（is_mock 归属回归用）。"""
+
+    model = "deepseek-v4.1-flash"
+
+    def __init__(self) -> None:
+        self._inner = MockTranslator()
+
+    async def translate(self, **kwargs: object) -> str:
+        return await self._inner.translate(**kwargs)  # type: ignore[arg-type]
+
+
 def _post_html(client: TestClient, arxiv_id: str = "2401.00009") -> str:
     r = client.post(
         f"/api/arxiv/{arxiv_id}/translate",
@@ -185,3 +197,45 @@ class TestArxivHtmlE2E:
             lambda: [store.get(tid_v1), store.get(tid_v2), store.get(tid_eprint)]
         )
         assert len({r["cache_key"] for r in rows}) == len(rows)
+
+    def test_retry_flips_is_mock_atomically_on_publish(
+        self, html_client: TestClient
+    ) -> None:
+        """mock 任务重试换真实 translator：is_mock 随发布事务翻 0。"""
+        tid = _post_html(html_client)
+        assert wait_terminal(html_client, tid)["status"] == "done"
+        store = html_client.app.state.store  # type: ignore[attr-defined]
+        assert html_client.portal.call(lambda: store.get(tid)["is_mock"]) == 1
+
+        runner = html_client.app.state.runner  # type: ignore[attr-defined]
+        runner.translator_factory = lambda _ctx: _RealTranslator()
+        r = html_client.post(f"/api/task/{tid}/retry", json={})
+        assert r.status_code == HTTPStatus.ACCEPTED, r.text
+        assert wait_terminal(html_client, tid)["status"] == "done"
+        assert html_client.portal.call(lambda: store.get(tid)["is_mock"]) == 0
+
+    def test_published_retry_with_mock_keeps_is_mock_until_publish(
+        self, html_client: TestClient, clean_env: pytest.MonkeyPatch
+    ) -> None:
+        """已发布真实任务以 mock 重试且编译失败：翻译阶段不得提前写 is_mock。"""
+        runner = html_client.app.state.runner  # type: ignore[attr-defined]
+        runner.translator_factory = lambda _ctx: _RealTranslator()
+        tid = _post_html(html_client)
+        assert wait_terminal(html_client, tid)["status"] == "done"
+        store = html_client.app.state.store  # type: ignore[attr-defined]
+        assert html_client.portal.call(lambda: store.get(tid)["is_mock"]) == 0
+
+        runner.translator_factory = lambda _ctx: MockTranslator()
+
+        def _boom(*_a: object, **_k: object) -> object:
+            msg = "emit failed"
+            raise RuntimeError(msg)
+
+        clean_env.setattr("texlate.server.runner.other.emit_html_artifacts", _boom)
+        html_client.portal.call(lambda: store.transition(tid, "partial", force=True))
+        r = html_client.post(f"/api/task/{tid}/retry", json={})
+        assert r.status_code == HTTPStatus.ACCEPTED, r.text
+        snap = wait_terminal(html_client, tid)
+        assert snap["status"] == "fault"
+        assert snap["published_rev"] == 1
+        assert html_client.portal.call(lambda: store.get(tid)["is_mock"]) == 0

@@ -71,6 +71,7 @@ class TestPublishRevisionAtomicity:
                     "dual_json": "builds/rev-1-hjfy-pdflatex/dual.json",
                 },
                 data_dir=tdir,
+                is_mock=False,
             )
             got = store.get("t_rev0000000000001")
             assert got is not None
@@ -88,6 +89,7 @@ class TestPublishRevisionAtomicity:
                     1,
                     "xelatex",
                     {"zh_pdf": "builds/rev-1-xelatex/zh.pdf"},
+                    is_mock=False,
                 )
             assert store.files.list_files("t_missing000000000") == {}
         finally:
@@ -111,6 +113,7 @@ class TestPublishRevisionAtomicity:
                     {"zh_pdf": label},
                     execution_no=row["execution_no"],
                     chunk_rows=[mk_chunk_row(0, status="ok", translation=label)],
+                    is_mock=False,
                 )
             except StoreError as exc:
                 if "stale publication" not in str(exc):
@@ -130,13 +133,13 @@ class TestPublishRevisionAtomicity:
         store.transition(tid, "cancelled")
         with pytest.raises(StoreError, match="stale publication"):
             store.publish_revision(
-                tid, 2, "xelatex", {}, execution_no=row["execution_no"]
+                tid, 2, "xelatex", {}, execution_no=row["execution_no"], is_mock=False
             )
         retry = store.transition(tid, "queued")
         store.transition(tid, "compiling", force=True)
         with pytest.raises(StoreError, match="stale publication"):
             store.publish_revision(
-                tid, 2, "xelatex", {}, execution_no=row["execution_no"]
+                tid, 2, "xelatex", {}, execution_no=row["execution_no"], is_mock=False
             )
 
         # 触发器在块与版本已更新后中止写文件，验证事务能完整回滚。
@@ -151,7 +154,8 @@ class TestPublishRevisionAtomicity:
                 {"zh_pdf": "wrong"},
                 execution_no=retry["execution_no"],
                 chunk_rows=[],
-                revision_input=RevisionInput("inputs-new", "other.tex", is_mock=True),
+                revision_input=RevisionInput("inputs-new", "other.tex"),
+                is_mock=True,
             )
         assert store.files.list_files(tid)["zh_pdf"]["path"] == winner
         assert store.all_chunks(tid)[0]["translation"] == winner
@@ -228,6 +232,7 @@ class TestReaderPublishedRevResolution:
                         "dual_json": "builds/rev-2-xelatex/dual.json",
                     },
                     data_dir=tdir,
+                    is_mock=False,
                 )
             )
             r = c.get(f"/api/task/{tid}/reader")

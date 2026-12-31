@@ -89,7 +89,7 @@ def test_warm_cache_recovers_actual_prefix(tmp_path: Path) -> None:
                 ),
             ],
         )
-        prefix, cache = asyncio.run(
+        prefix, cache, _is_mock = asyncio.run(
             run_translate_stage(
                 runner,
                 tid,
