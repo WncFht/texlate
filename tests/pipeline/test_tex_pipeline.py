@@ -26,6 +26,8 @@ from texlate.pipeline.tex import (
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    import pytest
+
 
 def _write_src(tmp_path: Path, body: str = MINI_TEX) -> Path:
     src = tmp_path / "src"
@@ -481,23 +483,22 @@ def test_phase3_parse_outcome_caches_math_once_and_build_artifacts_view(
     assert arts.files["dual_json"] == arts.build_dir / "dual.json"
 
 
-def test_sandbox_kpathsea_dirs_single_expand_var_call(monkeypatch: object) -> None:
+def test_sandbox_kpathsea_dirs_single_expand_var_call(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """``_kpathsea_dirs`` 将 9 次串行 ``kpsewhich`` 合并为单次 ``--expand-var``（关 stderr），``_texmfdist`` 复用缓存。"""
-    import pytest  # noqa: PLC0415
-
     from texlate.core import sandbox as sb  # noqa: PLC0415
 
-    assert isinstance(monkeypatch, pytest.MonkeyPatch)
+    rw_dirs = [str(tmp_path / name) for name in ("texmf", "var", "cfg")]
+    ro_dirs = [
+        str(tmp_path / name) for name in ("sysvar", "syscfg", "local", "dist", "main")
+    ]
     sb_calls: list[tuple[list[str], object]] = []
 
     def _fake_run(cmd: list[str], **kw: object) -> tuple[int, str, float, bool]:
         sb_calls.append((cmd, kw.get("merge_stderr")))
-        return (
-            0,
-            "/h/texmf|/h/var|/h/cfg|/v/texmf|/e/texmf|/l/texmf|/d/texmf|/m/texmf|",
-            0.0,
-            False,
-        )
+        # TEXMFINIT 留空，覆盖 kpathsea 返回空串变量的分支
+        return 0, "|".join([*rw_dirs, *ro_dirs, ""]), 0.0, False
 
     sb._kpathsea_dirs.cache_clear()  # noqa: SLF001
     sb._texmfdist.cache_clear()  # noqa: SLF001
@@ -506,13 +507,13 @@ def test_sandbox_kpathsea_dirs_single_expand_var_call(monkeypatch: object) -> No
         monkeypatch.setattr(sb, "find_tool", lambda _n: "/usr/bin/kpsewhich")
         monkeypatch.setattr(sb, "run_process", _fake_run)
         rw, ro = sb._kpathsea_dirs()  # noqa: SLF001
-        assert sb._texmfdist() == "/d/texmf"  # noqa: SLF001
+        assert sb._texmfdist() == ro_dirs[3]  # noqa: SLF001
         assert len(sb_calls) == 1
         assert sb_calls[0][0][1] == "--expand-var"
         assert "${TEXMFDIST}" in sb_calls[0][0][2]
         assert sb_calls[0][1] is False
-        assert rw == ["/h/texmf", "/h/var", "/h/cfg"]
-        assert "/d/texmf" in ro
+        assert rw == rw_dirs
+        assert ro_dirs[3] in ro
     finally:
         sb._kpathsea_dirs.cache_clear()  # noqa: SLF001
         sb._texmfdist.cache_clear()  # noqa: SLF001
