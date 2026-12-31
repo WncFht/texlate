@@ -19,6 +19,7 @@ from texlate.llm.gateway import client as cl
 from texlate.llm.gateway import dialects as dial
 from texlate.llm.mock import MockTranslator
 from texlate.llm.protocol import prompts
+from texlate.llm.protocol.sent_groups import annotate_source_sentences
 from texlate.llm.terms import autogloss as ag
 from texlate.llm.types import (
     SINGLE_TRUNC_FALLBACK_MAX_TOKENS,
@@ -714,8 +715,6 @@ class TestBisectDedupBudgetAndWarmup:
         pipe = XlatPipeline(_TruncLongSingle())
         res = asyncio.run(pipe.run([ChunkIn("big", src, "para")]))
         assert res[0].status == "partial"
-        from texlate.llm.protocol.sent_groups import annotate_source_sentences  # noqa: PLC0415
-
         expected_first, _ = annotate_source_sentences(src, "para")
         assert len(seen_lens) == 3  # noqa: PLR2004 -- 整块截断 1 + 左右半各 1
         assert seen_lens[0] == len(expected_first)

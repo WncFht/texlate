@@ -332,7 +332,8 @@ class TestDocPipeline:
                     "total": 0,
                     "cached": 0,
                     "failed": 0,
-                    "items": [{"seq": 1, "status": "ok"}],
+                    "items": [{"seq": 0, "status": "ok"}],
+                    "tokens": 3,
                 }
             ]
             # translating 区间 (25,85)：逐 unit 自增 25+1=26，不再钉 25

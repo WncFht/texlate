@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -193,6 +194,9 @@ def test_oxide_leading_label_needs_both_tex_and_dom_boundaries(tmp_path: Path) -
     assert soup.p.text == "效率。 节省 50% 的时间。"
 
 
+@pytest.mark.skipif(
+    sys.platform != "linux", reason="oxide 沙箱依赖 Linux bwrap/prlimit"
+)
 def test_oxide_convert_uses_core_sandbox(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -626,7 +626,6 @@ class ChatClient:
         result: ChatResult | None = None,
         *,
         error: ChatError | None = None,
-        fallback_model: str = "",
         latency_s: float = 0.0,
     ) -> None:
         """向 ``usage_sink`` 记账：成功往返记 ``ok``，HTTP 200 终态违约记 ``truncated/empty/filtered``。"""
@@ -635,7 +634,7 @@ class ChatClient:
             return
         if result is not None:
             model, usage, lat, outcome = (
-                result.model or fallback_model,
+                result.model,
                 result.usage,
                 result.latency_s,
                 "ok",
@@ -650,7 +649,7 @@ class ChatClient:
                     break
             if outcome_hit is None:
                 return
-            model = error.model or fallback_model
+            model = error.model
             usage, lat, outcome = error.usage, latency_s, outcome_hit
         try:
             sink(
@@ -754,11 +753,9 @@ class ChatClient:
             try:
                 result = self._parse_payload(payload, latency)
             except ChatError as e:
-                self.emit_usage(
-                    error=e, fallback_model=model, latency_s=round(latency, 3)
-                )
+                self.emit_usage(error=e, latency_s=round(latency, 3))
                 raise
-            self.emit_usage(result, fallback_model=model)
+            self.emit_usage(result)
             return result
 
         msg = "_chat_once: unreachable"

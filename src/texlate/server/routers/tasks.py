@@ -525,9 +525,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 端
                 upd_fields["cache_key"] = None
             if (change_main or mock_done) and not row["published_rev"]:
                 await _wipe_retry_artifacts(deps, task_id)
-            if mock_done:
-                upd_fields["is_mock"] = 0
-                upd_fields["tokens"] = 0
+                if mock_done:
+                    upd_fields["is_mock"] = 0
+                    upd_fields["tokens"] = 0
             deps.store.events.clear_warnings(task_id)
             deps.store.events.append_event(task_id, "round", {})
             deps.store.tasks.update_fields(task_id, **upd_fields)
