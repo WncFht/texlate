@@ -59,7 +59,7 @@ beforeEach(() => {
 
 describe("createHtmlFallback.can()", () => {
     it("放行：arxiv kind + arxiv_id + 取源段错误码", () => {
-        for (const code of ["arxiv_fetch", "no_latex_source"]) {
+        for (const code of ["arxiv_fetch", "no_latex_source"] as const) {
             const a = createHtmlFallback({
                 task: () => snap({ error: { code, message: "x" } }),
             });

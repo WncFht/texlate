@@ -17,13 +17,12 @@ import {
     createPdfAlignBinding,
 } from "../reader/state/alignController";
 import { EscStack } from "../reader/cmd/keymap";
-import { Registry } from "../reader/cmd/commands";
 import type { ReaderStore } from "../reader/state/readerStore";
 import type { NavController } from "../reader/state/navController";
-import type { CommandBus } from "../reader/state/commandBus";
 import type { PaneHandle } from "../reader/pdf/pdfAnchors";
 import type { Pos } from "../reader/logic/alignment";
 import { DarkBlender } from "../reader/pdf/blender";
+import { stubPdfHandle } from "./_handlekit";
 
 const rectOf = (left: number, top: number, width: number, height: number) =>
     ({
@@ -341,8 +340,7 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
         onFlashAtPos?: (pos: Pos) => void,
     ): PaneHandle => {
         let cur: Pos = { page: 1, fraction: 0 };
-        return {
-            kind: "pdf",
+        return stubPdfHandle({
             side,
             el: fx.container,
             pages: () =>
@@ -351,13 +349,9 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
                     top: (p - 1) * 1000,
                     height: 1000,
                 })),
-            session: null,
             sentOverlay: fx.overlay,
             numPages: () => fx.pageMap.size,
             pageNumber: () => cur.page,
-            gotoPage: () => {},
-            setScaleValue: () => {},
-            setScale: () => {},
             capture: () => ({ ...cur }),
             jump(pos, vf) {
                 cur = { page: pos.page, fraction: pos.fraction, x: pos.x };
@@ -371,7 +365,7 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
                 onFlashAtPos?.(pos);
                 return [];
             },
-        };
+        });
     };
 
     it("悬停联动 hot/peer；点击 0ms 同步 jump + active + flash + holdAfterJump + recordJump + landRects", () => {
@@ -827,7 +821,6 @@ describe("createPdfAlignBinding 0ms 同步跨跳 / 自动分栏 / EscStack / 兜
             original: enHandle,
             translated: zhHandle,
         });
-        const reg = new Registry();
         const escStack = new EscStack();
         const store = {
             handles,

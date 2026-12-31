@@ -19,7 +19,8 @@ import {
 } from "../reader/pdf/pdfSentOverlay";
 import { createOverlayHost } from "../reader/state/overlayHost";
 import { taskStore } from "../stores/tasks";
-import { snap } from "./fakes";
+import { snap, summary } from "./fakes";
+import { stubHtmlHandle, stubPdfHandle } from "./_handlekit";
 
 const makeBus = () => {
     const handlers = new Map<
@@ -54,14 +55,17 @@ afterEach(() => {
 
 describe("Phase 2: taskStore patchCore 双槽同步与 resetLive reconcile", () => {
     it("patchCore 同步更新 summaries 与 details，upsertDetail 将标量核心字段同步至已存在 summary", async () => {
-        const s0 = snap("p2_sync", {
+        const s0Over = {
             status: "translating",
             progress: 10,
             message: "init",
             last_seq: 1,
             shareable: false,
-        });
-        vi.spyOn(api, "tasks").mockResolvedValueOnce([s0]);
+        } as const;
+        const s0 = snap("p2_sync", s0Over);
+        vi.spyOn(api, "tasks").mockResolvedValueOnce([
+            summary("p2_sync", s0Over),
+        ]);
         await taskStore.refresh();
         taskStore.upsertDetail(s0);
 
@@ -143,7 +147,7 @@ describe("Phase 2: overlayHost 三槽正交分离与完整 8 层 Esc 塌陷序",
             ov.openLightbox({
                 side: "original",
                 pdfPage: fakePage,
-                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "figure", page: 1 },
+                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "raster" },
                 pageNum: 1,
                 figLabel: "Fig. 1",
             });
@@ -214,7 +218,7 @@ describe("Phase 2: overlayHost 三槽正交分离与完整 8 层 Esc 塌陷序",
                         cancel: vi.fn(),
                     }),
                 },
-                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "figure", page: 1 },
+                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "raster" },
                 pageNum: 1,
                 figLabel: "Fig. 1",
             });
@@ -273,33 +277,8 @@ describe("Phase 2: overlayHost 三槽正交分离与完整 8 层 Esc 塌陷序",
 
 describe("Phase 2: AnyHandle 封闭判别联合与 null 安全几何操作", () => {
     it("el/bodyEl 为 null 时 capturePos/scrollTopFor/jumpTo 永不抛错且判别分支完备", () => {
-        const nullPdf: AnyHandle = {
-            kind: "pdf",
-            side: "original",
-            el: null,
-            pages: () => [],
-            gotoPage: vi.fn(),
-            capture: () => ({ page: 1, fraction: 0 }),
-            jump: vi.fn(),
-            scrollTopFor: () => 0,
-            session: null,
-            sentOverlay: null,
-            numPages: () => 0,
-            pageNumber: () => 1,
-            setScaleValue: vi.fn(),
-            setScale: vi.fn(),
-        };
-        const nullHtml: AnyHandle = {
-            kind: "html",
-            side: "translated",
-            el: null,
-            bodyEl: null,
-            pages: () => [],
-            gotoPage: vi.fn(),
-            capture: () => ({ page: 1, fraction: 0 }),
-            jump: vi.fn(),
-            scrollTopFor: () => 0,
-        };
+        const nullPdf: AnyHandle = stubPdfHandle();
+        const nullHtml: AnyHandle = stubHtmlHandle();
         const labelOf = (h: AnyHandle): string => {
             if (h.kind === "pdf") return "pdf";
             if (h.kind === "dom") return "dom";
@@ -397,13 +376,14 @@ describe("Phase 2 Neon Review 回归：三槽失效 / 全局 token / onClose 语
             },
         );
         const id = "nr_evict";
-        const base = snap(id, {
+        const baseOver = {
             status: "done",
             published_rev: 1,
             last_seq: 10,
             last_read_at: 500,
-        });
-        vi.spyOn(api, "tasks").mockResolvedValueOnce([base]);
+        } as const;
+        const base = snap(id, baseOver);
+        vi.spyOn(api, "tasks").mockResolvedValueOnce([summary(id, baseOver)]);
         await taskStore.refresh();
         taskStore.upsertDetail(base);
 
@@ -421,7 +401,7 @@ describe("Phase 2 Neon Review 回归：三槽失效 / 全局 token / onClose 语
 
         // 另一标签发布 rev 2 → refreshList 驱逐过期 details[id]
         vi.spyOn(api, "tasks").mockResolvedValueOnce([
-            snap(id, {
+            summary(id, {
                 status: "done",
                 published_rev: 2,
                 last_seq: 20,
@@ -496,7 +476,7 @@ describe("Phase 2 Neon Review 回归：三槽失效 / 全局 token / onClose 语
             ov.openLightbox({
                 side: "original",
                 pdfPage: fakePage,
-                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "figure", page: 1 },
+                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "raster" },
                 pageNum: 1,
                 figLabel: "Fig. 1",
             });
@@ -508,7 +488,7 @@ describe("Phase 2 Neon Review 回归：三槽失效 / 全局 token / onClose 语
             ov.openLightbox({
                 side: "translated",
                 pdfPage: fakePage,
-                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "figure", page: 1 },
+                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "raster" },
                 pageNum: 1,
                 figLabel: "Fig. 2",
             });
@@ -521,7 +501,7 @@ describe("Phase 2 Neon Review 回归：三槽失效 / 全局 token / onClose 语
             ov.openLightbox({
                 side: "original",
                 pdfPage: fakePage,
-                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "figure", page: 1 },
+                box: { x0: 0, y0: 0, x1: 1, y1: 1, kind: "raster" },
                 pageNum: 1,
                 figLabel: "Fig. 3",
             });

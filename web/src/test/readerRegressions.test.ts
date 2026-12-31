@@ -33,7 +33,7 @@ import { api, type ReaderInfo } from "../api/client";
 import { taskStore } from "../stores/tasks";
 import { paperTheme } from "../theme/preferences";
 import { settingsStore } from "../stores/settings";
-import { snap } from "./fakes";
+import { snap, summary } from "./fakes";
 
 afterEach(() => {
     document.body.innerHTML = "";
@@ -255,7 +255,7 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
             snap("t_rev", { status: "done", published_rev: 1 }),
         );
         vi.spyOn(api, "tasks").mockResolvedValue([
-            snap("t_rev", { status: "done", published_rev: 1 }),
+            summary("t_rev", { status: "done", published_rev: 1 }),
         ]);
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
         const readerSpy = vi
@@ -636,7 +636,9 @@ describe("P0 #6: Blender 正确性 + 1×1 采样 + detach 还原", () => {
 describe("生命周期与 3 级懒加载回归", () => {
     it("SyncEngine: ignoreTop 在 250ms TTL 过期后自动解锁，不再永久卡死同步", async () => {
         vi.useFakeTimers();
-        const mkPane = (side: "original" | "translated"): PaneLike => {
+        const mkPane = (
+            side: "original" | "translated",
+        ): PaneLike & { el: HTMLElement } => {
             const el = document.createElement("div");
             let top = 0;
             Object.defineProperty(el, "scrollTop", {

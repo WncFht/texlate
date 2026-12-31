@@ -196,9 +196,6 @@ describe("router history.state.texlateIdx 与 goBack()", () => {
     });
 
     it("Reader A → Reader B → Reader C 通过 history.state.texlateFrom 保留回程链且不写 ?from=", () => {
-        const backSpy = vi
-            .spyOn(window.history, "back")
-            .mockImplementation(() => {});
         navigate({ page: "reader", taskId: "A" });
         expect(currentHistoryIdx()).toBe(1);
         expect(currentHistoryFrom()).toBeUndefined();

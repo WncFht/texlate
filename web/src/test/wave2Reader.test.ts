@@ -278,7 +278,7 @@ describe("Wave 2 Part 1: 2-Slot 常驻懒初始化 PDFWorker 与外部链接 tar
             expect(viewer.defaultRenderingQueue).toBe(true);
             expect(viewer.currentScale).toBe(1.5);
             expect(viewer.update).toHaveBeenCalledTimes(1);
-            expect(h.el.scrollTop).toBe(1500);
+            expect(h.el?.scrollTop).toBe(1500);
 
             // 隐藏态返回 false
             setVisible(false);

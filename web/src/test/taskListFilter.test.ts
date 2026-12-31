@@ -592,7 +592,7 @@ describe("论文库交付与查找", () => {
                 target_lang: "en",
                 status: "fault",
                 readable: false,
-                error: { code: "E_TEX", message: "boom" },
+                error: { code: "compile", message: "boom" },
             }),
         ]);
         const wrapOf = (title: string) =>
@@ -626,7 +626,9 @@ describe("论文库交付与查找", () => {
             "xelatex",
         );
         expect(failed.querySelector(".task-lang")?.textContent).toBe("en");
-        expect(failed.querySelector(".task-err")?.textContent).toBe("[E_TEX]");
+        expect(failed.querySelector(".task-err")?.textContent).toBe(
+            "[compile]",
+        );
     });
     it("primaryEdition 排序优先级：last_read_at > done > 更高 v* > created_at", () => {
         const unreadUnverOld = snap("unver-old", {

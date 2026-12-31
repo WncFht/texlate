@@ -14,6 +14,7 @@ import {
     api,
     ApiError,
     type DualChunk,
+    type Health,
     type ReaderInfo,
     type TaskSnapshot,
 } from "../api/client";
@@ -23,14 +24,15 @@ import { PH_TOKEN_RX } from "../reader/logic/markdown";
 import { createReaderStore } from "../reader/state/readerStore";
 import { settingsStore } from "../stores/settings";
 import { POLL_INTERVAL_MS, taskStore } from "../stores/tasks";
-import { snap } from "./fakes";
+import { snap, summary } from "./fakes";
 
-const localHealth = {
+const localHealth: Health = {
     ok: true,
     version: "1.0",
     commit: "abc",
     started_at: "2026-01-01T00:00:00Z",
     data_dir: "/tmp",
+    mode: "local",
     compilers: { babeldoc: true, "hjfy-pdflatex": true, xelatex: true },
 };
 
@@ -640,17 +642,17 @@ describe("4. taskStore 三槽物理隔离 / pollListWanted 单批归并 / taskBy
             status: "fault",
             last_seq: 12,
             error: {
-                code: "compile_failed",
+                code: "compile",
                 message: longMsg,
                 retryable: true,
             },
         });
-        const truncated = snap("t_err", {
+        const truncated = summary("t_err", {
             status: "fault",
             last_seq: 12,
             updated_at: 200,
             error: {
-                code: "compile_failed",
+                code: "compile",
                 message: shortMsg,
                 retryable: true,
             },
@@ -665,13 +667,13 @@ describe("4. taskStore 三槽物理隔离 / pollListWanted 单批归并 / taskBy
 
     it("pollListWanted 单批归并保留未变行引用、保留 pin 行并收敛完成任务", async () => {
         vi.useFakeTimers();
-        const r1 = snap("pl_1", {
+        const r1 = summary("pl_1", {
             status: "translating",
             last_seq: 5,
             updated_at: 100,
             progress: 50,
         });
-        const r2 = snap("pl_2", {
+        const r2 = summary("pl_2", {
             status: "translating",
             last_seq: 8,
             updated_at: 100,
@@ -684,7 +686,7 @@ describe("4. taskStore 三槽物理隔离 / pollListWanted 单批归并 / taskBy
         // 下一拍 pl_1 关键字段完全未变（新对象实例），pl_2 终态完成
         vi.spyOn(api, "tasks").mockResolvedValueOnce([
             { ...r1, counters: { ...r1.counters } },
-            snap("pl_2", {
+            summary("pl_2", {
                 status: "done",
                 last_seq: 10,
                 updated_at: 120,

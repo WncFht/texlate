@@ -376,7 +376,7 @@ describe("armed 揭示", () => {
         });
         stubEfp(() => page);
         key("keydown", ACCEL);
-        expect(hP.el.style.cursor).toBe("pointer");
+        expect(hP.el?.style.cursor).toBe("pointer");
         s2.dispose();
         stubEfp(null);
         s.ctl.dispose();

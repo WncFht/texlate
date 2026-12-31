@@ -273,7 +273,10 @@ describe("单栏自动分栏与 navController planModeChange 防竞态", () => {
 
 describe("holdAfterJump 与持久化高亮", () => {
     it("onJumpSettled → SyncEngine.holdAfterJump：跳后 1px 残余滚动绝不反向拉回源栏，用户 wheel 后恢复同步", async () => {
-        const makePane = (side: DocId, scrollTop: number): PaneLike => {
+        const makePane = (
+            side: DocId,
+            scrollTop: number,
+        ): PaneLike & { el: HTMLElement } => {
             const el = document.createElement("div");
             Object.defineProperty(el, "clientHeight", { value: 500 });
             el.scrollTop = scrollTop;

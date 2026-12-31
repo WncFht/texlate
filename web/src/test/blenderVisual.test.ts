@@ -349,21 +349,21 @@ describe("DarkBlender gamut mapping, 64x64 probe, and 15-theme paperRenderMode",
     });
 
     it("全 15 套纸色渲染模式正确分治，且零 Blender 模式间 applyPdfTheme 0ms 跳过 reset/update", () => {
-        const expectedLight: PaperThemeChoice[] = [
+        const expectedLight = [
             "paper",
             "sepia",
             "flexoki",
             "dawn",
             "jade",
             "snow",
-        ];
-        const expectedDark: PaperThemeChoice[] = [
+        ] as const satisfies readonly PaperThemeChoice[];
+        const expectedDark = [
             "dark",
             "onedark",
             "github",
             "mocha",
             "rose",
-        ];
+        ] as const satisfies readonly PaperThemeChoice[];
         expect(paperRenderMode(resolvePaper("none"))).toBe("none");
         expect(paperRenderMode(PAPER_THEMES.black)).toBe("css-invert");
         expect(
