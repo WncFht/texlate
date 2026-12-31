@@ -106,7 +106,9 @@ def bounded_zip_read(
 
 def norm_archive_rel(name: str) -> str | None:
     """``src_file``/归档成员名 → posix 相对路径；``..``/绝对/控字/空 → ``None``。"""
-    from texlate.core.fs import safe_rel  # noqa: PLC0415 -- 避免与 core.fs 重导出互引成环
+    from texlate.core.fs import (  # noqa: PLC0415 -- 避免与 core.fs 重导出互引成环
+        safe_rel,
+    )
 
     rel = safe_rel(name, strip_dot_prefix=True, reject_ctrl=True)
     return rel.as_posix() if rel is not None else None

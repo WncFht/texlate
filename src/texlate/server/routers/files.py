@@ -103,8 +103,13 @@ def _build_zh_src_zip_temp(
     front_matter: frozenset[str],
 ) -> tuple[Path, Path] | None:
     """从 ``base/`` 与已译分块按需重建临时 ``zh-src.zip``，返回 ``(tmp_root, zip_path)``。"""
-    from texlate.pipeline.tex.artifacts import splice_zh_tree, zip_zh_sources  # noqa: PLC0415 -- 仅在缺失回退时惰性加载 TeX 管线
-    from texlate.pipeline.tex.base import parse_base  # noqa: PLC0415 -- 仅在缺失回退时惰性加载 TeX 管线
+    from texlate.pipeline.tex.artifacts import (  # noqa: PLC0415 -- 仅在缺失回退时惰性加载 TeX 管线
+        splice_zh_tree,
+        zip_zh_sources,
+    )
+    from texlate.pipeline.tex.base import (  # noqa: PLC0415 -- 仅在缺失回退时惰性加载 TeX 管线
+        parse_base,
+    )
 
     tmp_root = Path(tempfile.mkdtemp(prefix="texlate-zh-src-"))
     try:

@@ -107,7 +107,9 @@ async def run_html_task(
         runner.emit_stage(task_id, "fetching", "取源完成", PROGRESS["fetching"][1])
         html_doc = fetched.doc
     else:
-        from texlate.arxiv.html import parse_arxiv_html  # noqa: PLC0415 -- 仅续跑命中分支按需加载
+        from texlate.arxiv.html import (  # noqa: PLC0415 -- 仅续跑命中分支按需加载
+            parse_arxiv_html,
+        )
 
         html_doc = parse_arxiv_html(
             (src_dir / "index.html").read_text(encoding="utf-8"),

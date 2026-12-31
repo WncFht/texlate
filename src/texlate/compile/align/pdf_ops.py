@@ -645,7 +645,9 @@ def _extract_stream_ops(
             fast = _tokenize_content_stream(bytes(raw))
             if fast is not None:
                 return fast
-    from pypdf.generic import ContentStream  # noqa: PLC0415 -- 嵌套括号/内联图像回落时懒载
+    from pypdf.generic import (  # noqa: PLC0415 -- 嵌套括号/内联图像回落时懒载
+        ContentStream,
+    )
 
     return [
         (op, list(operands))

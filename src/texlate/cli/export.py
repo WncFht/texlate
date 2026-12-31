@@ -102,7 +102,9 @@ def _export_translator(model: str | None, *, mock: bool) -> Translator:
         env_credentials,
     )
     from texlate.llm.mock import MockTranslator  # noqa: PLC0415 -- 重依赖延迟导入
-    from texlate.llm.translator import GatewayTranslator  # noqa: PLC0415 -- 重依赖延迟导入
+    from texlate.llm.translator import (  # noqa: PLC0415 -- 重依赖延迟导入
+        GatewayTranslator,
+    )
 
     force = translator_mode()
     env_url, api_key, env_model, env_dialect = env_credentials()

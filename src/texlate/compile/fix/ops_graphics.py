@@ -82,7 +82,9 @@ def graphic_ext_relax(
 def eps_to_pdf(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionResult:
     """``ps_image`` → 宿主机 ``gs`` 预转 EPS/PS 为 PDF 并剥引用后缀。"""
     _ = (eng, payload)
-    from texlate.compile.engine.hjfy import preconvert_eps_ps  # noqa: PLC0415 -- 避免模块级循环/重依赖
+    from texlate.compile.engine.hjfy import (  # noqa: PLC0415 -- 避免模块级循环/重依赖
+        preconvert_eps_ps,
+    )
 
     info = preconvert_eps_ps(ctx.wdir)
     raw_conv = info.get("converted", 0)

@@ -82,7 +82,9 @@ def _main(
     ] = 0,
 ) -> None:
     """texlate。"""
-    from texlate.cli.output import console as _cli_console  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动轻量
+    from texlate.cli.output import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动轻量
+        console as _cli_console,
+    )
     from texlate.core.logging import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动轻量
         configure_logging,
         level_from_flags,

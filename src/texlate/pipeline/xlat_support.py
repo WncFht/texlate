@@ -56,7 +56,9 @@ def resolve_glossary_layers(
     confined: bool = True,
 ) -> tuple[Path | None, Path | None, bool]:
     """解析 ``(user_layer, local_layer, user_rejected)``；``confined=True`` 限制在允许根目录内。"""
-    from texlate.llm.terms.glossary import LOCAL_GLOSSARY_NAME  # noqa: PLC0415 -- 延迟加载术语表模块
+    from texlate.llm.terms.glossary import (  # noqa: PLC0415 -- 延迟加载术语表模块
+        LOCAL_GLOSSARY_NAME,
+    )
 
     user_layer: Path | None = None
     user_rejected = False
@@ -83,7 +85,9 @@ def load_glossary(  # noqa: PLR0913 -- 显式分层术语表入参
     on_error: Callable[[Exception], None] | None = None,
 ) -> Glossary | None:
     """按内建 + 学科分类 + 用户层 + 工程本地层加载并合并 ``Glossary``。"""
-    from texlate.llm.terms.glossary import Glossary  # noqa: PLC0415 -- 延迟加载术语表模块
+    from texlate.llm.terms.glossary import (  # noqa: PLC0415 -- 延迟加载术语表模块
+        Glossary,
+    )
 
     user_path, local_path, rejected = resolve_glossary_layers(
         base_dir, gpath=gpath, gdir=gdir, confined=True
@@ -118,7 +122,9 @@ def auto_glossary_fn(  # noqa: PLR0913 -- 术语抽取回调显式配置面
     store: dict[str, Any] = {} if memo is None else memo
 
     async def _fn(texts: list[str]) -> dict[str, str]:
-        from texlate.llm.terms.autogloss import extract_terms  # noqa: PLC0415 -- 仅启用自动术语时导入
+        from texlate.llm.terms.autogloss import (  # noqa: PLC0415 -- 仅启用自动术语时导入
+            extract_terms,
+        )
 
         if memo_key not in store:
             store[memo_key] = await extract_terms(
@@ -219,7 +225,9 @@ def save_prompt_prefix(path: Path, prefix: PaperPromptPrefix) -> None:
 
 def load_prompt_prefix(path: Path) -> PaperPromptPrefix | None:
     """从磁盘加载已持久化的 ``PaperPromptPrefix``；文件缺失或损坏时返回 ``None``。"""
-    from texlate.llm.protocol.prompts import PaperPromptPrefix  # noqa: PLC0415 -- 延迟加载 prompts 模块
+    from texlate.llm.protocol.prompts import (  # noqa: PLC0415 -- 延迟加载 prompts 模块
+        PaperPromptPrefix,
+    )
 
     if not safe_is_file(path):
         return None
@@ -249,7 +257,9 @@ def materialize_prompt_prefix(  # noqa: PLR0913 -- 重建冻结前缀可选参�
     context_guidance: bool = True,
 ) -> PaperPromptPrefix:
     """当 ``prefix.json`` 缺席时，根据分块输入、自动/人工术语表重建 ``PaperPromptPrefix``。"""
-    from texlate.llm.protocol.prompts import document_prefix  # noqa: PLC0415 -- 延迟加载 prompts 模块
+    from texlate.llm.protocol.prompts import (  # noqa: PLC0415 -- 延迟加载 prompts 模块
+        document_prefix,
+    )
 
     return document_prefix(
         ((str(r.get("kind") or ""), str(r.get("src_text") or "")) for r in chunk_rows),

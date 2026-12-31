@@ -244,7 +244,9 @@ def _write_state_cell(sid: str, key: str, results: list[dict]) -> Path:
 
 def test_rebuild_from_vault(broot: Path) -> None:  # noqa: ARG001 -- fixture 副作用 (隔离 bench root)
     from texlate.llm.engine.state import segment_key  # noqa: PLC0415 -- 同上
-    from texlate.llm.protocol import placeholders  # noqa: PLC0415 -- 随 kernel 侧惰载口径：texlate.xlat 重依赖不进模块顶层
+    from texlate.llm.protocol import (  # noqa: PLC0415 -- 随 kernel 侧惰载口径：texlate.xlat 重依赖不进模块顶层
+        placeholders,
+    )
 
     src = "The [[MATH_3]] result holds."  # placeholder-bearing source
     zh = "[[MATH_3]] 结果成立。"

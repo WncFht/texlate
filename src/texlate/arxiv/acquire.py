@@ -84,7 +84,9 @@ def _stale_warnings(fetcher: Fetcher, base: str, hit_ver: int) -> list[str]:
     """best-effort 探测远端是否存在更新版本（不自动升级）。"""
     if not hasattr(fetcher, "get_url"):
         return []
-    from texlate.arxiv.meta import resolve_version  # noqa: PLC0415 -- 延迟加载 defusedxml 依赖
+    from texlate.arxiv.meta import (  # noqa: PLC0415 -- 延迟加载 defusedxml 依赖
+        resolve_version,
+    )
 
     latest = resolve_version(base, fetcher=fetcher)
     if latest is not None and latest > hit_ver:

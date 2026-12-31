@@ -127,7 +127,9 @@ _HJFY_CJK_SLOTS = (
 
 def _doc_hjfy_cjk_slots() -> tuple[int, list[str]]:
     """探测 ``hjfy-pdflatex`` 的 6 个中文字体槽位，返回 ``(已解析数, 缺失槽位列表)``。"""
-    from texlate.compile.engine.hjfy import HjfyPdflatexEngine  # noqa: PLC0415 -- 延迟加载引擎模块
+    from texlate.compile.engine.hjfy import (  # noqa: PLC0415 -- 延迟加载引擎模块
+        HjfyPdflatexEngine,
+    )
 
     try:
         resolved = HjfyPdflatexEngine().resolve_cjk_fonts()

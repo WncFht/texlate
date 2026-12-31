@@ -99,7 +99,9 @@ def _attach_usage_meter(
 
 def _usage_report_dict(model: str, usage: Mapping[str, Any]) -> dict[str, Any]:
     """将计量字典投影为 CLI JSON 报告的 ``usage`` 摘要对象。"""
-    from texlate.core.contracts import format_usage_summary  # noqa: PLC0415 -- 延迟加载报表投影
+    from texlate.core.contracts import (  # noqa: PLC0415 -- 延迟加载报表投影
+        format_usage_summary,
+    )
 
     return format_usage_summary(model, dict(usage))
 

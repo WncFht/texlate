@@ -288,7 +288,9 @@ class DBStateBridge:
         term_dict: object = None,
     ) -> None:
         """将可选的诊断映射文件持久化到 ``state_dir``。"""
-        from texlate.core.fs import atomic_json  # noqa: PLC0415 -- 延迟导入避开冷路径开销
+        from texlate.core.fs import (  # noqa: PLC0415 -- 延迟导入避开冷路径开销
+            atomic_json,
+        )
 
         out = self._state_dir
         if out is None:

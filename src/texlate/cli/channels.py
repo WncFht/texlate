@@ -30,7 +30,9 @@ _PROBE_LIST_MAX = 4
 
 def _view() -> tuple[list[ChannelRecord], RouteConfig, ChannelStore]:
     """加载 ``(channels, route, ChannelStore)``，缺失时先初始化默认配置。"""
-    from texlate.llm.channels import ChannelStore  # noqa: PLC0415 -- 保持 CLI 冷启动轻量
+    from texlate.llm.channels import (  # noqa: PLC0415 -- 保持 CLI 冷启动轻量
+        ChannelStore,
+    )
 
     cstore = ChannelStore(toolchain.data_root())
     cstore.bootstrap()
@@ -45,7 +47,9 @@ def _find(channels: list[ChannelRecord], cid: str) -> ChannelRecord | None:
 
 def _cred_text(c: ChannelRecord) -> str:
     """格式化渠道凭据状态：内联 key、环境变量或无凭据。"""
-    from texlate.core.config import env_raw  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动轻量
+    from texlate.core.config import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动轻量
+        env_raw,
+    )
 
     if c.api_key:
         return "Key 已存"

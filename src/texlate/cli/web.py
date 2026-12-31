@@ -33,7 +33,9 @@ def _service_lock(
     root: Path, host: str, port: int
 ) -> tuple[IO[bytes] | None, str | None]:
     """获取 local 模式 ``service.lock`` 单实例锁；返回的句柄须活到进程退出。"""
-    from texlate.server.settings import server_mode  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+    from texlate.server.settings import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+        server_mode,
+    )
 
     if server_mode() == "server":
         return None, None
@@ -104,8 +106,12 @@ def web(
     import uvicorn  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
     from texlate.server.app import create_app  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
-    from texlate.server.http import _exposed_bind_warning  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
-    from texlate.server.settings import data_dir as _data_dir  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+    from texlate.server.http import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+        _exposed_bind_warning,
+    )
+    from texlate.server.settings import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+        data_dir as _data_dir,
+    )
 
     try:
         root = _data_dir()
@@ -124,7 +130,9 @@ def web(
     warning = _exposed_bind_warning(host)
     if warning is not None:
         typer.echo(warning, err=True)
-    from texlate.core.logging import configure_server_logging  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+    from texlate.core.logging import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+        configure_server_logging,
+    )
 
     try:
         configure_server_logging(root)
