@@ -284,6 +284,7 @@ describe("prefs", function () {
         const remote = formatHealthStatus({
           ok: true,
           db: true,
+          mode: "server",
           queue_depth: 3,
         });
         assert.strictEqual(

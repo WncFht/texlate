@@ -141,6 +141,7 @@ describe("contracts", function () {
           commit: "abc",
           started_at: "2026-01-01T00:00:00Z",
           data_dir: "/tmp/texlate",
+          mode: "local",
           compilers: {
             babeldoc: false,
             "hjfy-pdflatex": true,
@@ -148,7 +149,9 @@ describe("contracts", function () {
           },
         }),
       );
-      assert.isFalse(isLocalHealth({ ok: true, db: true, queue_depth: 0 }));
+      assert.isFalse(
+        isLocalHealth({ ok: true, db: true, mode: "server", queue_depth: 0 }),
+      );
     });
   });
 });
