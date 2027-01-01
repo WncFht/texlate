@@ -842,7 +842,7 @@ def test_empty_file_math_starts_and_tlxs_admission(tmp_path: Path) -> None:
     )
     assert (en_work / "sec.tex").read_text(encoding="utf-8") == expected_en_tex
 
-    # P0-2: 同源准入（无 sent_groups 文件剔除、非散文上下文剔除、多句缺 sent_groups 剔除）
+    # P0-2 / Wave 4.1: 同源准入（无 sent_groups 文件与多句缺 sent_groups 块均单组兜底，非散文上下文剔除）
     rows = [
         {
             "chunk_id": "a.tex:0:10",
@@ -884,7 +884,9 @@ def test_empty_file_math_starts_and_tlxs_admission(tmp_path: Path) -> None:
         },
     ]
     sg_out = tex_arts._build_tlxs_sent_groups(rows, {})  # noqa: SLF001
-    assert list(sg_out.keys()) == [0]
+    assert list(sg_out.keys()) == [0, 1, 3]
+    assert sg_out[1] == [[0, 32, 0, 8]]
+    assert sg_out[3] == [[0, 18, 0, 5]]
     assert "\\TlxSB{1001}" in (en_work / "sec.tex").read_text(encoding="utf-8")
 
 

@@ -84,8 +84,14 @@ def test_reconstruct_tlxc_end_to_end() -> None:
     res = parse_tex(src)
     trans = {0: "第一段关于量子力学。", 1: "第二段关于相对论。"}
     out = reconstruct(res, trans, mark_seq0=0)
-    assert "\\leavevmode\\TLXCB{50000}第一段关于量子力学。\\TLXCE{}" in out
-    assert "\\leavevmode\\TLXCB{50001}第二段关于相对论。\\TLXCE{}" in out
+    assert (
+        "\\leavevmode\\TLXCB{50000}\\TlxSB{1}第一段关于量子力学。\\TlxSE{}\\TLXCE{}"
+        in out
+    )
+    assert (
+        "\\leavevmode\\TLXCB{50001}\\TlxSB{1001}第二段关于相对论。\\TlxSE{}\\TLXCE{}"
+        in out
+    )
     assert "\\special{pdf:code" not in out
     assert "\\pdfliteral" not in out
     assert seq_mark_issues(out) == []

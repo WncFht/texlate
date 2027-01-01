@@ -67,7 +67,6 @@ class PhType(Enum):
     CMD = auto()
     HREF = auto()
     MACRO = auto()
-    KEY = auto()
     AUTHOR = auto()
     COMMENT = auto()
     COND = auto()
@@ -117,8 +116,6 @@ class ArgspecEntry:
     arg_roles: tuple[str, ...] = ()
     policy: str = "protect"
     body_role: str = ""
-    guessed: bool = False
-    also_in: frozenset[str] = frozenset()
 
 
 @dataclass(slots=True)

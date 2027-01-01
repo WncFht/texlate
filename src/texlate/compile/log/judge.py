@@ -39,7 +39,6 @@ __all__ = [
     "DEAD_GLYPH_MIN",
     "DIRTY_FIRST_CATEGORIES",
     "Verdict",
-    "count_missing_chars",
     "judge",
     "judge_compile",
     "log_died_mid_doc",
@@ -144,11 +143,6 @@ def pdf_text_stats(pdf: Path, *, timeout: float = 60.0) -> tuple[int, int] | Non
     if to or rc != 0:
         return None
     return len(CJK_RX.findall(out)), out.count("\ufffd")
-
-
-def count_missing_chars(log_text: str) -> int:
-    """通过单遍 ``parse_log_text`` 计算净缺字数（已扣 nullfont 与 C0 扫掠）。"""
-    return parse_log_text(log_text).warnings.misschar_gate
 
 
 def log_died_mid_doc(full_log: str) -> str | None:
@@ -357,8 +351,6 @@ def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
         v.reasons.append(f"errors>{CLEAN_ERR_MAX} ({pl.n_errors})")
     if res.log_truncated:
         v.reasons.append("log_truncated")
-    if res.input_truncated:
-        v.reasons.append("input_truncated")
     if baseline_pdf_bytes and res.pdf_bytes < baseline_pdf_bytes * 0.5:
         v.reasons.append(f"content_regressed:{res.pdf_bytes / baseline_pdf_bytes:.3f}")
     if cat in DIRTY_FIRST_CATEGORIES:

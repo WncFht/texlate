@@ -6,9 +6,7 @@ from functools import cache
 
 from texlate.latex.model import ArgspecEntry
 from texlate.latex.tables.argspec_data import (
-    ALSO_IN,
     ENVS,
-    GUESSED_MACROS,
     LITERAL_PACKAGES,
     MACROS,
 )
@@ -28,8 +26,6 @@ def argspec_tables() -> tuple[dict[str, ArgspecEntry], dict[str, ArgspecEntry]]:
             signature=sig,
             arg_roles=roles,
             policy=policy,
-            guessed=name in GUESSED_MACROS,
-            also_in=ALSO_IN.get(name, frozenset()),
         )
     envs: dict[str, ArgspecEntry] = {
         name: ArgspecEntry(

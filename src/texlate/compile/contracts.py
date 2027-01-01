@@ -86,7 +86,6 @@ class CompRes:
     log_text: str = ""
     parsed_log: ParsedLogLike | None = None
     log_truncated: bool = False
-    input_truncated: bool = False
     timed_out: bool = False
     sentry_reason: str | None = None
     seconds: float = 0.0

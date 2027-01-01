@@ -4,15 +4,11 @@ from __future__ import annotations
 
 import re
 
-from texlate.latex.tables.names import CITE_NAMES, REF_NAMES
-
 CS_RX = re.compile(r"\\[a-zA-Z@]+\*?|\\[^a-zA-Z]")
 NONALPHA_RX = re.compile(r"[^a-zA-Z]")
 WORD_RX = re.compile(r"[a-zA-Z]{2,}")
 
 COND_RX = re.compile(r"^(if[a-zA-Z@]*|else|fi|or)$")
-
-PROTECTED_PARAM_CMDS = CITE_NAMES | REF_NAMES | {"label", "url", "includegraphics"}
 
 # 不含 CatchFileBetweenTags（首参是 \cs，由 gullet 单独处理）
 INPUT_SCAN_CMDS = {

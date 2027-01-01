@@ -8,14 +8,13 @@ from typing import NamedTuple
 from texlate.latex.chars import match_brace, ws_skip
 from texlate.latex.model import ArgSpec, MacroKind
 from texlate.latex.mouth import Mouth
-from texlate.latex.tables import CS_RX, NONALPHA_RX, PROTECTED_PARAM_CMDS, WORD_RX
+from texlate.latex.tables import CS_RX, NONALPHA_RX, WORD_RX
 
 _ENV_BEGIN_RX = re.compile(r"\\begin\{([^}]*)\}")
 _ENV_END_TAIL_RX = re.compile(r"\\end\{([^}]*)\}\s*$")
 # 尾锚定 \csname endX\endcsname 视为 env_end 端点
 _CSNAME_END_TAIL_RX = re.compile(r"\\csname\s*end([a-zA-Z@*]+)\s*\\endcsname\s*$")
 _STRIP_PARAM_RX = re.compile(r"#[1-9]?")
-_PARAM_TOK_RX = re.compile(r"\\[a-zA-Z@]+\*?|#[1-9]|[{}\[\]]")
 
 
 def body_has_text(body: str) -> bool:
@@ -24,40 +23,6 @@ def body_has_text(body: str) -> bool:
     s = CS_RX.sub(" ", s)
     s = NONALPHA_RX.sub(" ", s)
     return bool(WORD_RX.search(s))
-
-
-def protected_param_positions(body: str, nargs: int) -> tuple[bool, ...]:  # noqa: C901 -- token 流状态机
-    r"""标记落在保护命令参数位（组界内或裸单 token）的 ``#i``。"""
-    flags = [False] * nargs
-    if nargs == 0:
-        return ()
-    armed = False
-    bracket = 0
-    gprot: list[bool] = []
-    for m in _PARAM_TOK_RX.finditer(body):
-        tok = m.group(0)
-        if tok == "{":
-            gprot.append(armed)
-            armed = False
-        elif tok == "}":
-            if gprot:
-                gprot.pop()
-            armed = False
-        elif tok == "[":
-            # 仅 armed 时计可选参嵌套，避免游离 '[' 卡住消费
-            if armed:
-                bracket += 1
-        elif tok == "]":
-            bracket = max(bracket - 1, 0)
-        elif tok[0] == "#":
-            idx = int(tok[1]) - 1
-            if idx < nargs and (armed or any(gprot)):
-                flags[idx] = True
-            if armed and not bracket:
-                armed = False
-        else:
-            armed = tok.lstrip("\\").rstrip("*") in PROTECTED_PARAM_CMDS
-    return tuple(flags)
 
 
 def classify_body(body: str) -> tuple[MacroKind, str]:

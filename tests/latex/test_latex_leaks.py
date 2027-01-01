@@ -35,7 +35,6 @@ def test_leak_a_single_token_stops_at_backslash() -> None:
     res = scan_doc("Text \\foo \\barbaz continues.")
     # \foo 未知无参 → 逐字；\barbaz 完整保留不被切断
     assert reconstruct(res) == DOC % "Text \\foo \\barbaz continues."
-    assert not any(w.kind == "letters_cut" for w in res.warnings)
 
 
 def test_leak_a_empty_spec_no_ws_swallow() -> None:
@@ -45,7 +44,6 @@ def test_leak_a_empty_spec_no_ws_swallow() -> None:
         "the \\CX\ngate by conjugating"
     )
     res = scan_doc(body)
-    assert not any(w.kind == "letters_cut" for w in res.warnings)
     assert reconstruct(res) == DOC % body
     assert any(v == "\\CX" for v in res.ph_map.values())
 

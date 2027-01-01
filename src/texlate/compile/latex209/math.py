@@ -235,15 +235,6 @@ def _cite_mbox_edits(
     return [(pos, pos, "".join(strs)) for pos, strs in inserts.items()], n
 
 
-def wrap_math_cites(tex: str) -> tuple[str, int]:
-    r"""将数学域内裸 ``\cite`` 族调用包裹为 ``\mbox{...}``（幂等）。"""
-    vis = visible_tex(tex)
-    edits, n = _cite_mbox_edits(vis, _math_regions(vis))
-    if not edits:
-        return tex, 0
-    return apply_edits(tex, edits), n
-
-
 def _fix_math_209(tex: str) -> tuple[str, int, int]:
     vis = visible_tex(tex)
     regions = _math_regions(vis)

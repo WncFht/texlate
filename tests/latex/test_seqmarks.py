@@ -77,8 +77,8 @@ def test_marks_wrap_chunk_expansion() -> None:
     """译文块引用点包 BDC…EMC——MCID = 50000+seq0+id 字节钉。"""
     res = scan_doc(_BODY2)
     zh = reconstruct(res, dict(_ZH2), mark_seq0=0)
-    assert _mark_open(0) + _ZH2[0] + _MARK_CLOSE in zh
-    assert _mark_open(1) + _ZH2[1] + _MARK_CLOSE in zh
+    assert _mark_open(0) + "\\TlxSB{1}" + _ZH2[0] + "\\TlxSE{}" + _MARK_CLOSE in zh
+    assert _mark_open(1) + "\\TlxSB{1001}" + _ZH2[1] + "\\TlxSE{}" + _MARK_CLOSE in zh
     assert seq_mark_issues(zh) == []
 
 

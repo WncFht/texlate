@@ -189,38 +189,6 @@ LITERAL_PACKAGES: dict[str, frozenset[str]] = {
 
 LITERAL_MACROS: frozenset[str] = frozenset[str]().union(*LITERAL_PACKAGES.values())
 
-# source 含 "guessed-signature" 的宏（族规则推断签名，审计可回滚）。
-# fmt: off
-GUESSED_MACROS: frozenset[str] = frozenset({
-    "CorrectChoice", "DeclareRobustCommand", "Fref", "Gls", "LoadClass",
-    "PassOptionsToPackage", "addbibresource", "alert", "autocite",
-    "beamertemplatenavigationsymbolsempty", "choice", "citeN", "citealp", "citealt",
-    "citeasnoun", "citeauthor", "citenum", "citeonline", "citep", "citet", "citetext",
-    "citeyear", "citeyearnp", "citeyearpar", "doi", "footcite", "fref", "fullcite",
-    "gls", "includeonlyframes", "includepdf", "intertext", "label@beamer",
-    "labelpageref", "mathop", "multirow", "nameref", "nocite", "parencite", "path",
-    "question", "setbeamerfont", "shortcite", "shortintertext", "smartcite",
-    "structure", "subpart", "subref", "supercite", "textbf@beamer", "textcite",
-    "textenv", "titlepage", "upcite", "usecolortheme", "usefonttheme",
-    "useinnertheme", "useoutertheme", "usetheme", "verb", "verb*", "verbatiminput",
-    "vpageref", "vref",
-})
-# fmt: on
-
-# 跨包重名登记：name -> 其他提供包名集合。
-ALSO_IN: dict[str, frozenset[str]] = {
-    "bibitem": frozenset({"beamer"}),
-    "definecolor": frozenset({"xcolor"}),
-    "label": frozenset({"beamer"}),
-    "newcommand": frozenset({"beamer"}),
-    "newenvironment": frozenset({"beamer"}),
-    "pagecolor": frozenset({"xcolor"}),
-    "pageref": frozenset({"hyperref"}),
-    "ref": frozenset({"cleveref"}),
-    "renewcommand": frozenset({"beamer"}),
-    "renewenvironment": frozenset({"beamer"}),
-}
-
 # name -> (package, signature, arg_roles, policy)
 # fmt: off
 MACROS: dict[str, tuple[str, str, tuple[str, ...], str]] = {

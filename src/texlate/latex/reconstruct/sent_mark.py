@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final, Literal
 
-from texlate.core.models import PH_RX
+from texlate.core.models import PH_RX, normalize_kind
 from texlate.core.sent_split import (
     MAX_SENT_GROUPS,
     TLXS_SEQ_STRIDE,
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
 MAX_TLXS_GROUPS: Final = MAX_SENT_GROUPS
-#: ``tlxs.*`` 句级锚点禁标上下文单源集合（``core.py`` 与 ``artifacts.py`` 共用）。
+#: ``tlxs.*`` 句级锚点禁标上下文单源集合（``resolve_chunk_tlxs_groups`` 与 ``core.py`` 共用）。
 TLXS_NON_PROSE_CTX: Final[frozenset[str]] = (
     _MARK_MOVING_CTX | _MARK_SKIP_CTX | frozenset({"table_text"})
 )
@@ -210,12 +210,39 @@ def compute_en_atomic_groups(
         tail = merged[MAX_TLXS_GROUPS - 1 :]
         merged = [*merged[: MAX_TLXS_GROUPS - 1], (tail[0][0], tail[-1][1])]
     out: list[tuple[int, int, int]] = []
-    for idx, (ea, eb) in enumerate(merged, start=1):
+    for ea, eb in merged:
         en_sp = _safe_span(en_text, ea, eb, expand_en)
         if en_sp is None:
             continue
-        out.append((tlxs_id(seq, idx), en_sp[0], en_sp[1]))
+        out.append((tlxs_id(seq, len(out) + 1), en_sp[0], en_sp[1]))
     return out
+
+
+def resolve_chunk_tlxs_groups(  # noqa: PLR0913, PLR0917 -- symmetric EN/ZH inputs and expanders
+    en_text: str,
+    zh_text: str | None,
+    ctx: str,
+    sent_groups: Sequence[Sequence[int]] | None,
+    seq: int,
+    expand_en: Callable[[str], str],
+    expand_zh: Callable[[str], str] | None = None,
+) -> list[tuple[int, int, int, int, int]]:
+    """无状态单源解析分块 ``tlxs.<id>`` 句组（供 ``reconstruct`` 与 ``artifacts`` 共用）。
+
+    - 非散文上下文或空源串返回 ``[]``；
+    - ``zh_text is None`` 表示原文回退块，复用 ``compute_en_atomic_groups`` 发射稠密 1-based 原子句标；
+    - ``zh_text == ""`` 返回 ``[]``；缺 ``sent_groups`` 的译块直接回落整块单组。
+    """
+    if not en_text or ctx.lower() in TLXS_NON_PROSE_CTX:
+        return []
+    if zh_text is None:
+        atoms = compute_en_atomic_groups(en_text, normalize_kind(ctx), seq, expand_en)
+        return [(gid, lo, hi, lo, hi) for gid, lo, hi in atoms]
+    if not zh_text:
+        return []
+    return compute_tlxs_groups(
+        en_text, zh_text, sent_groups, seq, expand_en, expand_zh or expand_en
+    )
 
 
 def apply_tlxs_marks(
@@ -243,5 +270,6 @@ __all__ = [
     "compute_en_atomic_groups",
     "compute_tlxs_groups",
     "expand_ph_map",
+    "resolve_chunk_tlxs_groups",
     "tlxs_id",
 ]

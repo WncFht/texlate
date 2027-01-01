@@ -3,6 +3,7 @@ r"""L0 TeX 词法与结构扫描单源 —— 遮盖视图、文档声明与 cit
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import TYPE_CHECKING, Final, cast
 
@@ -443,9 +444,8 @@ def _find_math_env_end(masked: str, body_start: int, env: str) -> int:
     return n
 
 
-def mask_tex_and_math(s: str, *, unclosed_to_eol: bool = False) -> str:
-    r"""在 ``mask_tex`` 基础上额外等长遮盖行内/显示数学与 ``MATH_ENVS``。"""
-    masked = mask_tex(s)
+def _mask_math_from_masked(masked: str, *, unclosed_to_eol: bool = False) -> str:
+    r"""在已遮盖注释/逐字环境的视图上额外等长遮盖行内/显示数学与 ``MATH_ENVS``。"""
     out = list(masked)
     i, n = 0, len(masked)
     while i < n:
@@ -477,6 +477,42 @@ def mask_tex_and_math(s: str, *, unclosed_to_eol: bool = False) -> str:
         out[i:end] = "\x00" * (end - i)
         i = end
     return "".join(out)
+
+
+def mask_tex_and_math(s: str, *, unclosed_to_eol: bool = False) -> str:
+    r"""在 ``mask_tex`` 基础上额外等长遮盖行内/显示数学与 ``MATH_ENVS``。"""
+    return _mask_math_from_masked(mask_tex(s), unclosed_to_eol=unclosed_to_eol)
+
+
+@dataclass(frozen=True, slots=True)
+class TexMask:
+    r"""单遍 TeX 遮盖视图缓存（按需惰性构建数学遮罩）。"""
+
+    raw: str
+    masked: str
+    mask_dead: bool = True
+    _math_masked: str | None = field(
+        default=None, init=False, repr=False, compare=False
+    )
+
+    @classmethod
+    def build(cls, raw: str, *, mask_dead: bool = True) -> TexMask:
+        """基于 ``raw`` 构建基础注释/逐字/可选失活环境遮盖视图。"""
+        return cls(
+            raw=raw,
+            masked=mask_tex(raw, mask_dead=mask_dead),
+            mask_dead=mask_dead,
+        )
+
+    @property
+    def math_masked(self) -> str:
+        """惰性单次构建并缓存数学等长遮盖视图。"""
+        if self._math_masked is None:
+            base = self.masked if self.mask_dead else mask_tex(self.raw)
+            val = _mask_math_from_masked(base)
+            object.__setattr__(self, "_math_masked", val)
+            return val
+        return self._math_masked
 
 
 # ---------------------------------------------------------------- 文件末尾截断

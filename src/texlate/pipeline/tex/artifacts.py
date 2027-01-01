@@ -19,19 +19,18 @@ from texlate.compile.log.texlog import log_text_of, parse_comp_log
 from texlate.compile.project.layout import inject_anchor_preamble
 from texlate.core.fs import atomic_json, copytree_asset_links, sha256_file
 from texlate.core.models import normalize_kind
-from texlate.core.sent_split import split_en_source
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import (
-    TLXS_NON_PROSE_CTX,
     _Expander,
     compute_en_atomic_groups,
-    compute_tlxs_groups,
     expand_ph_map,
     reconstruct,
     reconstruct_with_spans,
+    resolve_chunk_tlxs_groups,
     seq_mark_issues,
     splice_emit_issues,
     strip_seq_marks,
+    translation_tokens,
 )
 from texlate.pipeline.config import (
     SENTINELS,
@@ -278,46 +277,75 @@ def zip_zh_sources(
     return zip_path
 
 
+def _file_tlxs_expanders(
+    rel: str,
+    sres: ScanResult,
+    zh_by_cid: Mapping[str, str],
+    cache: dict[str, tuple[_Expander, _Expander | None]],
+    *,
+    need_zh: bool,
+) -> tuple[Callable[[str], str], Callable[[str], str] | None]:
+    """按文件惰性缓存 EN/ZH ``_Expander``，确保与 ``reconstruct/core.py`` 同源展开。"""
+    en_exp, zh_exp = cache.get(rel, (None, None))
+    if en_exp is None:
+        en_exp = _Expander(sres, {}, glue_latin=False)
+    if need_zh and zh_exp is None:
+        by_int, _ = collect_chunk_trans_and_sg(rel, sres, zh_by_cid, None)
+        zh_exp = _Expander(sres, translation_tokens(sres, by_int), glue_latin=False)
+    cache[rel] = (en_exp, zh_exp)
+    return en_exp.expand_body, (zh_exp.expand_body if need_zh and zh_exp else None)
+
+
 def _build_tlxs_sent_groups(
     chunk_rows: Sequence[Mapping[str, Any]],
     frag_of: Mapping[str, Mapping[str, str]],
     *,
     scans: Mapping[str, ScanResult] | None = None,
 ) -> dict[int, list[list[int]]]:
-    """按与 ``core.py`` 同源的准入规则计算安全句组偏移，保证 ``eo/zo`` 与 ``zh.pos`` ``sid`` 一一对应。"""
-    files_with_sg = {
-        str(r.get("src_file") or "") for r in chunk_rows if r.get("sent_groups")
-    }
-    if not files_with_sg:
+    """按与 ``core.py`` 同源的 ``resolve_chunk_tlxs_groups`` 计算安全句组偏移，保证 ``eo/zo`` 与 ``zh.pos`` ``sid`` 一一对应。"""
+    zh_by_cid: dict[str, str] = {}
+    files_with_ok: set[str] = set()
+    for r in chunk_rows:
+        if r.get("status") == "ok" and r.get("translation"):
+            zh_by_cid[str(r["chunk_id"])] = str(r["translation"])
+            files_with_ok.add(str(r.get("src_file") or ""))
+    if not files_with_ok:
         return {}
+    scan_map = scans or {}
     ctx_by_cid = {
         chunk_db_id(rel, c.span.start, c.span.end): (c.context or "")
-        for rel, sres in (scans or {}).items()
+        for rel, sres in scan_map.items()
         for c in sres.chunks
     }
+    expander_cache: dict[str, tuple[_Expander, _Expander | None]] = {}
     out: dict[int, list[list[int]]] = {}
     for r in chunk_rows:
-        if str(r.get("src_file") or "") not in files_with_sg:
-            continue
+        rel = str(r.get("src_file") or "")
         seq_val = r.get("seq")
-        if not isinstance(seq_val, int):
+        if rel not in files_with_ok or not isinstance(seq_val, int):
             continue
-        en_s = str(r.get("src_text") or "")
-        zh_s = str(r.get("translation") or "") if r.get("status") == "ok" else ""
-        if not en_s or not zh_s:
-            continue
-        raw_ctx = ctx_by_cid.get(str(r["chunk_id"]), str(r.get("kind") or "para"))
-        if raw_ctx.lower() in TLXS_NON_PROSE_CTX:
-            continue
-        sg = r.get("sent_groups")
-        if not sg and len(split_en_source(en_s, normalize_kind(raw_ctx))) > 1:
-            continue
-        ph_map = frag_of.get(str(r["chunk_id"])) or {}
+        cid = str(r["chunk_id"])
+        zh_s = zh_by_cid.get(cid)
+        if rel in scan_map:
+            expand_en, expand_zh = _file_tlxs_expanders(
+                rel, scan_map[rel], zh_by_cid, expander_cache, need_zh=zh_s is not None
+            )
+        else:
+            ph_map = frag_of.get(cid) or {}
 
-        def _expand(seg: str, _ph: Mapping[str, str] = ph_map) -> str:
-            return expand_ph_map(seg, _ph)
+            def _expand(seg: str, _ph: Mapping[str, str] = ph_map) -> str:
+                return expand_ph_map(seg, _ph)
 
-        groups = compute_tlxs_groups(en_s, zh_s, sg, seq_val, _expand, _expand)
+            expand_en, expand_zh = _expand, None if zh_s is None else _expand
+        groups = resolve_chunk_tlxs_groups(
+            str(r.get("src_text") or ""),
+            zh_s,
+            ctx_by_cid.get(cid, str(r.get("kind") or "para")),
+            r.get("sent_groups"),
+            seq_val,
+            expand_en,
+            expand_zh,
+        )
         if groups:
             out[seq_val] = [[ea, eb, za, zb] for _sid, ea, eb, za, zb in groups]
     return out

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from typing import TYPE_CHECKING, Any, Final
 
 if TYPE_CHECKING:
@@ -25,6 +25,7 @@ __all__ = [
     "TECH_CHAR_RX",
     "append_jsonl",
     "apply_edits",
+    "apply_edits_mapped",
     "in_ranges",
     "is_cjk_cp",
     "merge_intervals",
@@ -78,6 +79,81 @@ def apply_edits(
                 out += "\n" * newlines
         text = text[:start] + out + text[end:]
     return text
+
+
+def _replay_edits_indexed(
+    text: str,
+    edits: Sequence[tuple[int, int, str]],
+    *,
+    preserve_lines: bool,
+) -> tuple[str, list[int], list[int], list[int]]:
+    """顺序回放不重叠编辑，返回输出串与 bisect 坐标映射数组。"""
+    parts: list[str] = []
+    starts: list[int] = []
+    ends: list[int] = []
+    deltas: list[int] = []
+    cursor = 0
+    out_len = 0
+    n = len(text)
+    for start, end, repl in sorted(edits, key=lambda e: (e[0], e[1])):
+        if start < cursor or end < start or end > n:
+            msg = (
+                f"overlapping or invalid edit range: ({start}, {end}) "
+                f"after {cursor} (len={n})"
+            )
+            raise ValueError(msg)
+        if start > cursor:
+            parts.append(text[cursor:start])
+            out_len += start - cursor
+        out = repl
+        if preserve_lines:
+            newlines = text[start:end].count("\n") - repl.count("\n")
+            if newlines > 0:
+                out += "\n" * newlines
+        if out:
+            parts.append(out)
+            out_len += len(out)
+        starts.append(start)
+        ends.append(end)
+        deltas.append(out_len - end)
+        cursor = end
+    if cursor < n:
+        parts.append(text[cursor:])
+    return "".join(parts), starts, ends, deltas
+
+
+def apply_edits_mapped(
+    text: str,
+    edits: Sequence[tuple[int, int, str]],
+    spans: Mapping[int, tuple[int, int]],
+    *,
+    preserve_lines: bool = False,
+) -> tuple[str, dict[int, tuple[int, int]]]:
+    """排序回放不重叠编辑列表，并通过 ``bisect`` 将区间精确投影至输出坐标。"""
+    if not edits:
+        return text, dict(spans)
+    result, starts, ends, deltas = _replay_edits_indexed(
+        text, edits, preserve_lines=preserve_lines
+    )
+
+    def _map_start(pos: int) -> int:
+        idx = bisect_right(starts, pos) - 1
+        if idx < 0:
+            return pos
+        if pos < ends[idx]:
+            return starts[idx] + (deltas[idx - 1] if idx else 0)
+        return pos + deltas[idx]
+
+    def _map_end(pos: int) -> int:
+        idx = bisect_left(starts, pos) - 1
+        return pos if idx < 0 else max(pos, ends[idx]) + deltas[idx]
+
+    mapped: dict[int, tuple[int, int]] = {}
+    for key, (s, e) in spans.items():
+        ns = _map_start(s)
+        ne = _map_end(e)
+        mapped[key] = (ns, max(ns, ne))
+    return result, mapped
 
 
 # ---------------------------------------------------------------- CJK 码点面

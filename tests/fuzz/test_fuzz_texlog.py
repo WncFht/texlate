@@ -46,7 +46,6 @@ from _fuzzkit import fuzz_rng, short, soup_join, soup_pick
 import texlate.compile.log.texlog as texlog_mod
 from texlate.compile.log.texlog import (
     DOS_EPS_MAGIC,
-    file_stack_at,
     is_dos_eps,
     is_project_file,
     looks_like_input_file,
@@ -162,19 +161,6 @@ def test_fuzz_popped_eq_effective_closes() -> None:
             assert p is None or looks_like_input_file(p)
 
 
-def test_fuzz_file_stack_at_eq_incremental() -> None:
-    """``file_stack_at(lines, i, popped)`` == 前缀逐行重放——任意 stop 位。"""
-    rng = fuzz_rng(20260919)
-    for _ in range(800):
-        lines = _gen_lines(rng)
-        for stop in range(len(lines) + 1):
-            stack, popped = _replay(lines[:stop])
-            popped2: list[str | None] = []
-            named = file_stack_at(lines, stop, popped2)
-            assert named == [s for s in stack if s]
-            assert popped2 == popped
-
-
 def test_fuzz_missing_char_lines_are_neutral() -> None:
     """规范 missing-char 行对栈净零；``popped`` 只多收该行自带配对帧的弹出。
 
@@ -237,14 +223,6 @@ def test_stack_linear_on_huge_line() -> None:
     stack, popped = _replay([ln])
     assert stack == []
     assert len(popped) == 20000  # noqa: PLR2004 -- 钉字面配对数
-
-
-def test_file_stack_at_bounds() -> None:
-    """stop 边界：0 → 空栈；超 len → 全量重放。"""
-    lines = ["(./a.tex", "(./b.tex", ")x"]
-    assert file_stack_at(lines, 0) == []
-    assert file_stack_at(lines, 99) == ["./a.tex"]
-    assert file_stack_at([], 0) == []
 
 
 # ---------------------------------------------------------------- patch 回放臂
@@ -385,37 +363,6 @@ def test_fuzz_patch_graphic_top_direct() -> None:
             assert Path(str(stack[-1])).suffix.lower() in _GRAPHIC_EXTS, short(
                 (ln, before)
             )
-
-
-# ---------------------------------------------------------------- 入口边角
-
-
-class TestFileStackAtEdges:
-    """入口边角观察钉——pin 当前契约（非缺陷，定性留裁决）。"""
-
-    def test_negative_stop_is_slice(self) -> None:
-        """观察钉：负 stop 按 ``lines[:stop]`` 切片——尾部行被静默丢。
-
-        stop 的调用方契约是行号索引（logparse 传 ``first_i``≥0）；负值
-        不 clamp/raise，按 Python 切片语义漏掉尾部。PLAUSIBLE——见台账。
-        """
-        lines = ["(./a.tex", "(./b.tex", ")x"]
-        assert file_stack_at(lines, -1) == ["./a.tex", "./b.tex"]
-
-    def test_none_stop_is_full_replay(self) -> None:
-        """观察钉：``stop=None`` 按 ``lines[:None]`` 全量重放——不校验类型。"""
-        lines = ["(./a.tex", "(./b.tex", ")x"]
-        assert file_stack_at(lines, None) == ["./a.tex"]  # type: ignore[arg-type]
-
-    @pytest.mark.parametrize("bad", [1.5, "1"])
-    def test_non_int_stop_typeerror(self, bad: object) -> None:
-        with pytest.raises(TypeError):
-            file_stack_at(["(./a.tex"], bad)  # type: ignore[arg-type]
-
-    @pytest.mark.parametrize("bad", [b"(./a.tex", None, 5])
-    def test_non_str_line_typeerror(self, bad: object) -> None:
-        with pytest.raises(TypeError):
-            file_stack_at([bad], 1)  # type: ignore[list-item]
 
 
 # ---------------------------------------------------------------- 错误行原语

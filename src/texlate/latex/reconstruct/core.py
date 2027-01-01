@@ -7,7 +7,6 @@ import re
 from typing import TYPE_CHECKING
 
 from texlate.core.models import normalize_kind
-from texlate.core.sent_split import split_en_source
 from texlate.core.texscan import BEGIN_DOC_RX, mask_tex, needs_seam_space
 from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.reconstruct.fix import (
@@ -48,7 +47,7 @@ from texlate.latex.reconstruct.sent_mark import (
     TLXS_NON_PROSE_CTX,
     apply_tlxs_marks,
     compute_en_atomic_groups,
-    compute_tlxs_groups,
+    resolve_chunk_tlxs_groups,
 )
 
 if TYPE_CHECKING:
@@ -197,8 +196,10 @@ class _Expander:
             or not (0 <= chunk_idx < len(self.res.chunks))
         ):
             return False
-        if not self._tlxs_en_atomic and (
-            self._tlxs_zh is None or chunk_idx not in self._tlxs_zh
+        if (
+            not self._tlxs_en_atomic
+            and not self._tlxs_is_zh
+            and (self._tlxs_zh is None or chunk_idx not in self._tlxs_zh)
         ):
             return False
         chunk = self.res.chunks[chunk_idx]
@@ -217,23 +218,18 @@ class _Expander:
     def _apply_grouped_tlxs(self, chunk_idx: int, body: str, tlxs_seq: int) -> str:
         chunk = self.res.chunks[chunk_idx]
         raw_zh = self._tlxs_zh.get(chunk_idx) if self._tlxs_zh is not None else None
-        sg = self._tlxs_sg.get(chunk_idx)
-        if raw_zh is None or (
-            not sg
-            and len(split_en_source(chunk.content, normalize_kind(chunk.context))) > 1
-        ):
-            return body
-        groups = compute_tlxs_groups(
+        groups = resolve_chunk_tlxs_groups(
             chunk.content,
             raw_zh,
-            sg,
+            chunk.context or "",
+            self._tlxs_sg.get(chunk_idx),
             tlxs_seq,
             self._get_plain_en().expand_body,
-            self._get_plain_zh().expand_body,
+            None if raw_zh is None else self._get_plain_zh().expand_body,
         )
         if not groups:
             return body
-        if self._tlxs_is_zh:
+        if self._tlxs_is_zh and raw_zh is not None:
             return transform_zh_chunk(
                 self.res.vtex,
                 chunk.span,
@@ -664,9 +660,7 @@ def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
     marking = mark_seq0 is not None
     tlxs_is_zh = translations is not None
     raw_zh_map: Mapping[int, str] | None = (
-        translations
-        if (tlxs_is_zh and sent_groups)
-        else (tlxs_translations if sent_groups else None)
+        translations if tlxs_is_zh else tlxs_translations
     )
     ex = _Expander(
         res,

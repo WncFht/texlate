@@ -52,7 +52,6 @@ __all__ = [
     "ParsedLog",
     "WarningSummary",
     "driver_fatal_line",
-    "file_stack_at",
     "is_dos_eps",
     "is_project_file",
     "is_runaway_output",
@@ -325,17 +324,6 @@ def patch_graphic_top(ln: str, stack: list[str | None]) -> None:
     m = _OPEN_TOKEN_RX.match(ln, lp + 1)
     if m and Path(m.group(0)).suffix.lower() in PS_GRAPHIC_EXTS:
         stack[-1] = m.group(0)
-
-
-def file_stack_at(
-    lines: list[str], stop: int, popped: list[str | None] | None = None
-) -> list[str]:
-    """重放 ``lines[:stop]`` 的文件栈，取 stop 行处仍打开的文件名序列。"""
-    stack: list[str | None] = []
-    for ln in lines[:stop]:
-        update_file_stack(ln, stack, popped)
-        patch_graphic_top(ln, stack)
-    return [s for s in stack if s]
 
 
 # ================================================================ 产生者归因

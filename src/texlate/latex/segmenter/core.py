@@ -134,18 +134,10 @@ class _Core:
         gap, text = self._cover_text(fid, tok_start)
         self._rappend(self._gap_surface(fid, cons0, tok_start), text, gap)
 
-    def _ph(self, typ: PhType, body: str, cut: tuple[int, int] | None = None) -> str:
+    def _ph(self, typ: PhType, body: str) -> str:
         if body == "":
             # 零宽回放无字节可保护，避免签发 dead_ph
             return ""
-        if (
-            cut is not None
-            and cut[1] < len(self.file_texts[cut[0]])
-            and needs_seam_space(body, self.file_texts[cut[0]][cut[1]])
-        ):
-            self.state.warnings.append(
-                ScanWarning("letters_cut", len(self.vt), body[-40:])
-            )
         return self.state.issuer.new(
             typ, body, self.state.ph_map, self.state.ph_reserved
         )

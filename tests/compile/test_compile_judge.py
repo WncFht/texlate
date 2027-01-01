@@ -12,7 +12,7 @@ import pytest
 from conftest import make_comp_res as _res
 
 from texlate.compile.engine import CompRes
-from texlate.compile.log.judge import count_missing_chars, judge, log_died_mid_doc
+from texlate.compile.log.judge import judge, log_died_mid_doc
 
 
 # ---------------------------------------------------------------- judge
@@ -147,11 +147,6 @@ def test_judge_cjk_unverified_not_dirty(
     v = judge(_res(tmp_path, pdf=True), expect_cjk=True)
     assert v.status == "clean"
     assert any("cjk_unverified" in n for n in v.notes)
-
-
-def test_count_missing_chars() -> None:
-    log = "Missing character: There is no a in font\nMissing character: x\n"
-    assert count_missing_chars(log) == 2  # noqa: PLR2004 - 两行 Missing character
 
 
 # ---------------------------------------------------------------- 截断/死字形

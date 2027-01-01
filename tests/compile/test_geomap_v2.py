@@ -543,7 +543,6 @@ class TestPhase3DecoupledEnPosAndPriorityGate:
     ) -> None:
         import inspect  # noqa: PLC0415
 
-        from texlate.compile.align import merge_sent_rects  # noqa: PLC0415
         from texlate.latex.reconstruct import (  # noqa: PLC0415
             MAX_TLXS_GROUPS,
             compute_en_atomic_groups,
@@ -575,27 +574,6 @@ class TestPhase3DecoupledEnPosAndPriorityGate:
         huge_atoms = compute_en_atomic_groups(huge, "para", 0, lambda s: s)
         assert len(huge_atoms) == MAX_TLXS_GROUPS
         assert huge_atoms[-1][2] == len(huge)
-
-        # P0-1: merge_sent_rects 收紧阈值（IEEEtran 栏距 ~230 禁并，大高差禁并，同行抖动传递合并）
-        assert merge_sent_rects(
-            [[1, 1000, 1200, 3000, 1400], [1, 3080, 1200, 4800, 1400]]
-        ) == [[1, 1000, 1200, 4800, 1400]]
-        # 典型双栏间距 gap=230 > _SAME_LINE_GAP=120，禁止桥接
-        assert merge_sent_rects(
-            [[1, 1000, 1200, 4800, 1400], [1, 5030, 1200, 8800, 1400]]
-        ) == [[1, 1000, 1200, 4800, 1400], [1, 5030, 1200, 8800, 1400]]
-        # 高条块与右侧单行块禁止用 min_h 误并
-        assert merge_sent_rects(
-            [[1, 1000, 1200, 4800, 5000], [1, 4850, 1500, 8800, 1700]]
-        ) == [[1, 1000, 1200, 4800, 5000], [1, 4850, 1500, 8800, 1700]]
-        # 同行微抖动 [A, C, B] 传递合并成单框
-        assert merge_sent_rects(
-            [
-                [1, 1000, 1200, 2000, 1400],
-                [1, 2100, 1202, 3000, 1402],
-                [1, 1980, 1205, 2120, 1405],
-            ]
-        ) == [[1, 1000, 1200, 3000, 1405]]
 
     def test_en_atomic_pos_union_twocol_legacy_and_rebuild(
         self, tmp_path: Path

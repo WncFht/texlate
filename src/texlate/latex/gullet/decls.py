@@ -95,7 +95,7 @@ class _Decls:
         global_: bool = False,
         head: Tok | None = None,
     ) -> Tok:
-        kind, target, protect = self._classify(body, self._param_count(spec))
+        kind, target = self._classify(body)
         h = head or trig
         scope = "global" if global_ else "local"
         entry = MacroDef(
@@ -104,7 +104,6 @@ class _Decls:
             body=body,
             kind=kind,
             target_env=target,
-            protect_args=protect,
             scope=scope,
             src=(h.pos[0], h.pos[1], self._trace_end(trace)),
         )

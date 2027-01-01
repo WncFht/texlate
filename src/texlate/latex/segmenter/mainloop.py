@@ -54,7 +54,6 @@ from .common import (
     TokenSource,
     _accent_cs,
     _cite_ref_type,
-    _fams,
     _inline_lit_cs,
 )
 
@@ -69,32 +68,6 @@ if TYPE_CHECKING:
 
 r"""``Segmenter`` 主循环/preamble/分派/math/verb。"""
 
-
-# 行序须与 _dispatch 一致
-_DISPATCH_FAMS: tuple[tuple[str, object], ...] = _fams(
-    "verb",
-    "env",
-    "cite-ref",
-    "protect",
-    "href",
-    "input-scan",
-    "chunk-arg",
-    "protect-block",
-    "transparent-head",
-    "box-tail",
-    "transparent",
-    "boundary",
-    "endinput",
-    "cond",
-    "math-open",
-    "math-close",
-    "bsbs",
-    "accent",
-    "inline-literal",
-    "macro",
-    "pair-block",
-    "unknown",
-)
 
 _FRONT_ARG_NAMES = frozenset({"title", "author", "abstract", "abst"})
 

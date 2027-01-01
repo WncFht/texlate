@@ -152,7 +152,7 @@ class _DefCmd:
 
     @staticmethod
     def _param_count(spec: list[Arg]) -> int:
-        return sum(1 for a in spec if a.kind not in ("literal_match", "eq"))
+        return sum(1 for a in spec if a.kind != "literal_match")
 
     def _compile_param_text(  # noqa: C901, PLR0912 -- TeX parameter text grammar
         self: Gullet, ptext: list[Tok], *, has_brace: bool

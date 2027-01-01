@@ -98,33 +98,3 @@ def strip_brace_comments(raw: str) -> str:
         out.append(c)
         k += 1
     return "".join(out)
-
-
-def env_name_at(tex: str, i: int) -> tuple[str | None, int]:
-    r"""读取不跨段落的 ``{name}`` 并剥除内部注释；失败返回 ``(None, i)``。"""
-    pos = ws_skip_arg(tex, i)
-    if pos < len(tex) and tex[pos] == "{":
-        e = match_brace(tex, pos)
-        if e:
-            raw = strip_brace_comments(tex[pos + 1 : e - 1])
-            return raw.strip(), e
-    return None, i
-
-
-def unescaped_dollar_odd(body: str) -> bool:
-    r"""跳过转义与 ``%`` 注释后，``body`` 内 ``$`` 数是否为奇。"""
-    odd = False
-    i, n = 0, len(body)
-    while i < n:
-        c = body[i]
-        if c == "\\":
-            i += 2
-            continue
-        if c == "%":
-            k = body.find("\n", i)
-            i = n if k < 0 else k + 1
-            continue
-        if c == "$":
-            odd = not odd
-        i += 1
-    return odd

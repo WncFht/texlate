@@ -9,7 +9,6 @@ from typing import (
 from texlate.latex.macro_table import (
     body_has_text,
     classify_body,
-    protected_param_positions,
 )
 from texlate.latex.model import (
     MacroKind,
@@ -31,25 +30,23 @@ if TYPE_CHECKING:
 
 
 class _Classify:
-    def _classify(
-        self, body: list[Tok], nargs: int
-    ) -> tuple[str, str, tuple[bool, ...]]:
+    def _classify(self, body: list[Tok]) -> tuple[str, str]:
         surf = _surface(body)
         mk, target = classify_body(surf)
         if mk is MacroKind.ENV_BEGIN:
-            return "env_begin", target, ()
+            return "env_begin", target
         if mk is MacroKind.ENV_END:
-            return "env_end", target, ()
+            return "env_end", target
         if _has_at_cs(body):
-            return "opaque", "", ()
+            return "opaque", ""
         if not body_has_text(surf):
             if _bare_cs(body) is not None:
                 # 纯单 cs 别名不能标 opaque，否则目标宏/原语永不执行
-                return "transparent_expand", "", ()
-            return ("math" if self._has_math(body) else "opaque"), "", ()
+                return "transparent_expand", ""
+            return ("math" if self._has_math(body) else "opaque"), ""
         rest = _surface(self._strip_param_refs(body))
         kind = "transparent_expand" if body_has_text(rest) else "transparent_inline"
-        return kind, "", protected_param_positions(surf, nargs)
+        return kind, ""
 
     @staticmethod
     def _has_math(body: list[Tok]) -> bool:

@@ -51,7 +51,6 @@ from texlate.latex.tables.scan import (
     NONALPHA_RX,
     PAIR_BLOCK_ALL,
     PAIR_BLOCK_CMDS,
-    PROTECTED_PARAM_CMDS,
     WORD_RX,
     strip_fname_quotes,
 )
@@ -94,7 +93,6 @@ __all__ = [
     "PAIR_BLOCK_ALL",
     "PAIR_BLOCK_CMDS",
     "PROTECTED_ENVS",
-    "PROTECTED_PARAM_CMDS",
     "PROTECT_BLOCK_NAMES",
     "PROTECT_NAMES",
     "REF_NAMES",

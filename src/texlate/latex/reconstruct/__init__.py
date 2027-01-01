@@ -94,6 +94,7 @@ from texlate.latex.reconstruct.sent_mark import (
     compute_en_atomic_groups,
     compute_tlxs_groups,
     expand_ph_map,
+    resolve_chunk_tlxs_groups,
     tlxs_id,
 )
 from texlate.latex.reconstruct.validate import (
@@ -179,6 +180,7 @@ __all__ = [
     "post_display_math_punct_fix",
     "reconstruct",
     "reconstruct_with_spans",
+    "resolve_chunk_tlxs_groups",
     "seg_join",
     "seq_mark_issues",
     "splice_emit_issues",

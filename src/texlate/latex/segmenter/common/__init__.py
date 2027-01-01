@@ -8,7 +8,6 @@ from texlate.latex.model import ArgSpec, PhType, Span
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.segmenter.common.fams import (  # noqa: F401 -- re-export
     _ENV_CS,
-    _FAM_BIND,
     _MATH_CLOSE_CS,
     _MATH_DELIM_CS,
     _MATH_OPEN_CS,
@@ -17,7 +16,6 @@ from texlate.latex.segmenter.common.fams import (  # noqa: F401 -- re-export
     _VERB_LIKE,
     _accent_cs,
     _cite_ref_type,
-    _fams,
     _inline_lit_cs,
 )
 from texlate.latex.segmenter.common.prose import (  # noqa: F401 -- re-export

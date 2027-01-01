@@ -38,7 +38,6 @@ class MacroDef:
     body: list[Tok] = field(default_factory=list)
     kind: str = "opaque"
     target_env: str = ""
-    protect_args: tuple[bool, ...] = ()
     scope: str = "local"
     src: tuple[int, int, int] = (-1, -1, -1)
 

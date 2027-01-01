@@ -29,8 +29,6 @@ def test_loader_tables() -> None:
     macros, envs = argspec_tables()
     assert len(macros) == 1493  # noqa: PLR2004 — 迁移基线规模钉
     assert len(envs) == 267  # noqa: PLR2004
-    assert sum(1 for e in macros.values() if e.guessed) == 64  # noqa: PLR2004
-    assert sum(1 for e in macros.values() if e.also_in) == 10  # noqa: PLR2004
     assert sum(1 for e in macros.values() if e.policy == "literal") == 1086  # noqa: PLR2004
     frametitle = macros["frametitle"]
     assert frametitle.package == "beamer"

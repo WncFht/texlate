@@ -27,7 +27,6 @@ from _segkit import (
 from conftest import chunk_text
 
 from texlate.latex import reconstruct
-from texlate.latex.macro_table import protected_param_positions
 from texlate.latex.tables import looks_like_colspec
 
 # ------------------------------------------------------------------ R1
@@ -313,16 +312,3 @@ def test_r8_tikz_no_semicolon_falls_back() -> None:
     )
     # 无 ; ——不得把 par 后的正文吞进 [[CMD]]
     assert "New paragraph" in chunk_text(res)
-
-
-# ---------------------------------------------------------------- 参数保护位
-
-
-def test_cite_bare_token_param_protection() -> None:
-    r"""``\cite#1`` 裸 token 参是保护位；``and #2`` 纯文本位不继承（C5 跨界钉）。
-
-    保护域止于 ``]``：``\cite[{a}]x`` 可选参消费闭合后 ungated ``]`` 恢复，
-    后随 ``x``/``#2`` 均不吃保护。
-    """
-    assert protected_param_positions(r"x\in[0,1) \cite#1 and #2", 2) == (True, False)
-    assert protected_param_positions(r"\cite[{a}]x \cite#1 #2", 2) == (True, False)

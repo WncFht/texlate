@@ -39,7 +39,6 @@ _TWO_COL_HSIZE_RATIO: Final = 0.6
 _MATH_ENTRY_LEN: Final = 5
 _SG_TUPLE_LEN: Final = 4
 _ATOM_TUPLE_LEN: Final = 3
-_SAME_LINE_GAP: Final = 120
 _GEOMAP_META_NAME: Final = "geomap.meta.json"
 #: 译前单句原子标 ``en.pos`` 自描述版本头（旧盘分组 ``en.pos`` 不含此行）。
 POS_EN_ATOMIC_HEADER: Final = "# texlate-pos mode=en-atomic"
@@ -859,44 +858,6 @@ def _attach_offsets(
             row["zo"] = list(fallback["zo"])
 
 
-def _can_merge_same_line(a: list[int], b: list[int]) -> bool:
-    if a[0] != b[0]:
-        return False
-    ha, hb = a[4] - a[2], b[4] - b[2]
-    ov_y = min(a[4], b[4]) - max(a[2], b[2])
-    gap_x = max(a[1], b[1]) - min(a[3], b[3])
-    return ov_y * 2 > max(ha, hb) and gap_x <= _SAME_LINE_GAP
-
-
-def merge_sent_rects(rects: Sequence[Sequence[int]]) -> list[list[int]]:
-    """不动点合并同页同高同行极邻句框（严禁跨栏桥接），跨行保持多框精确并集。"""
-    cur: list[list[int]] = [
-        [int(r[0]), int(r[1]), int(r[2]), int(r[3]), int(r[4])]
-        for r in rects
-        if len(r) == _MATH_ENTRY_LEN and r[3] > r[1] and r[4] > r[2]
-    ]
-    if len(cur) <= 1:
-        return cur
-    changed = True
-    while changed:
-        changed = False
-        cur.sort(key=lambda r: (r[0], r[2], r[1]))
-        nxt: list[list[int]] = []
-        for rect in cur:
-            hit = next((p for p in nxt if _can_merge_same_line(p, rect)), None)
-            if hit is not None:
-                hit[1] = min(hit[1], rect[1])
-                hit[2] = min(hit[2], rect[2])
-                hit[3] = max(hit[3], rect[3])
-                hit[4] = max(hit[4], rect[4])
-                changed = True
-            else:
-                nxt.append(rect)
-        cur = nxt
-    cur.sort(key=lambda r: (r[0], r[2], r[1]))
-    return cur
-
-
 def pos_covers_chunks(
     en_sents: Mapping[int, list[list[int]]],
     zh_sents: Mapping[int, list[list[int]]],
@@ -1274,7 +1235,6 @@ __all__ = [
     "load_geomap_meta_full",
     "load_paired_pos",
     "load_pdf_page_dims",
-    "merge_sent_rects",
     "pair_pos_rects",
     "parse_pos_sidecar",
     "parse_pos_sidecar_with_mode",

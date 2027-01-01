@@ -49,7 +49,6 @@ from .common import (
     _chunk_spec_cached,
     _cite_ref_type,
     _cond_slots,
-    _fams,
     _inline_lit_cs,
     _is_arg_stop,
     _pend_call_slots,
@@ -74,58 +73,6 @@ if TYPE_CHECKING:
 
 r"""``Segmenter`` 跨边界待绑参——流侧 pend/absorb 机械。组内 ``_grp_*``
 surface 引擎在 ``grpscan.py``，经 ``_Pending(_GrpScan)`` 并入同一 MRO。"""
-
-
-# 行序须与 _group_surface / _pend_spec_of 一致
-_GRP_SURFACE_FAMS: tuple[tuple[str, object], ...] = _fams(
-    "verb",
-    "env",
-    "math-open",
-    "cite-ref",
-    "protect",
-    "href",
-    "hyperref",
-    "cond",
-    "input-scan",
-    "env-macro",
-    "chunk-arg",
-    "protect-block",
-    "boundary",
-    "bsbs",
-    "transparent-head",
-    "tail",
-    "accent",
-    "inline-literal",
-    "opaque",
-    "pair-block",
-    "argspec",
-    "probe",
-)
-
-_PEND_SPEC_FAMS: tuple[tuple[str, object], ...] = _fams(
-    "verb",
-    "env",
-    "math-delim",
-    "cite-ref",
-    "protect",
-    "href",
-    "hyperref",
-    "cond",
-    "input-scan",
-    "env-macro",
-    "chunk-arg",
-    "protect-block",
-    "boundary",
-    "bsbs",
-    "transparent-head",
-    "accent",
-    "inline-literal",
-    "opaque",
-    "pair-block",
-    "argspec",
-    "keyarg",
-    "probe",
-)
 
 
 class _Pending(_GrpScan):

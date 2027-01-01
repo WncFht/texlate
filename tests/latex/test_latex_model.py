@@ -1,6 +1,6 @@
 """model.py 字符级原语 + macro_table.parse_argspec 的单测。"""
 
-from texlate.latex.chars import env_name_at, is_escaped_bs, unescaped_dollar_odd
+from texlate.latex.chars import is_escaped_bs
 from texlate.latex.macro_table import parse_argspec
 from texlate.latex.model import (
     match_brace,
@@ -63,18 +63,6 @@ def test_read_cmd_name() -> None:
     assert read_cmd_name("\\@input{x}", 0) == ("@input", 7)
     assert read_cmd_name("\\@1", 0) == ("@", 2)
     assert read_cmd_name("\\@", 0) == ("@", 2)
-
-
-def test_env_name_at() -> None:
-    assert env_name_at(" {figure} x", 0) == ("figure", 9)
-    assert env_name_at("  x", 0) == (None, 0)
-
-
-def test_unescaped_dollar_odd() -> None:
-    assert not unescaped_dollar_odd("$x$")  # 成对 → 偶
-    assert unescaped_dollar_odd("$x")  # 未闭合 → 奇（math-debt）
-    assert unescaped_dollar_odd("\\$a$b")  # 转义不计
-    assert not unescaped_dollar_odd("no dollar")
 
 
 def test_parse_argspec_letters() -> None:

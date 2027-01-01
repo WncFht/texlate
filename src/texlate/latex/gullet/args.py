@@ -180,9 +180,6 @@ class _Args:
                 if t is None or not _tok_eq(t, a.delim[0]):
                     raise ArgMismatch
                 continue
-            if k == "eq":
-                self._read_eq(trace)
-                continue
             slot += 1
             if k == "m":
                 params[slot] = self._read_undelimited(trace)

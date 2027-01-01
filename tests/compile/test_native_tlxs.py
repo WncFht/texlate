@@ -265,11 +265,13 @@ class TestTlxsInjection:
             tlxs_translations=trans,
         )
         zh_out = reconstruct(res, trans, mark_seq0=3, sent_groups=sg_map)
-        # chunk 0 多句但缺 sent_groups → 禁发整段 tlxs；chunk 1 单句 → 允许；chunk 2 显式双句 → 双组
-        assert TLXS_OPEN_RX.findall(en_out) == ["4001", "5001", "5002"]
-        assert TLXS_OPEN_RX.findall(zh_out) == ["4001", "5001", "5002"]
-        # sent_groups 为空字典时不触发任何 tlxs 注标
-        assert "\\TlxSB{" not in reconstruct(res, trans, mark_seq0=3, sent_groups={})
+        # chunk 0 多句但缺 sent_groups → 单组回退 3001；chunk 1 单句 → 4001；chunk 2 显式双句 → 双组 5001/5002
+        assert TLXS_OPEN_RX.findall(en_out) == ["3001", "4001", "5001", "5002"]
+        assert TLXS_OPEN_RX.findall(zh_out) == ["3001", "4001", "5001", "5002"]
+        # sent_groups 为空字典时仍为全部安全散文块发射单组 tlxs 锚点（杜绝伪降级零 SB）
+        assert TLXS_OPEN_RX.findall(
+            reconstruct(res, trans, mark_seq0=3, sent_groups={})
+        ) == ["3001", "4001", "5001"]
 
     def test_brace_imbalanced_groups_merge_symmetrically(self) -> None:
         en = r"\textbf{First. Second.} Third."
@@ -1212,3 +1214,241 @@ class TestAssembleNativeTlxs:
         assert res is not None
         assert calls == 1
         assert res.sentmap_path == tmp_path / "sentmap.json"
+
+
+class TestResolveChunkTlxsGroups:
+    """``resolve_chunk_tlxs_groups`` 单源一致性：堵住无 ``sent_groups`` 与回退块伪降级。"""
+
+    def test_single_group_fallback_and_non_prose_guard(self) -> None:
+        from texlate.latex.reconstruct import resolve_chunk_tlxs_groups  # noqa: PLC0415
+
+        en = "First sentence here. Second sentence follows."
+        zh = "第一句。第二句。"
+        # 无 sent_groups 的多句散文块 → 确定性整块单组
+        assert resolve_chunk_tlxs_groups(
+            en, zh, "para", None, 4, lambda s: s, lambda s: s
+        ) == [(4001, 0, len(en), 0, len(zh))]
+        # 显式 sent_groups → 保持多组
+        sg = [[0, 20, 0, 4], [21, len(en), 4, len(zh)]]
+        assert resolve_chunk_tlxs_groups(
+            en, zh, "para", sg, 4, lambda s: s, lambda s: s
+        ) == [(4001, 0, 20, 0, 4), (4002, 21, len(en), 4, len(zh))]
+        # 非散文上下文 / 空译文 → 拒绝打标
+        assert (
+            resolve_chunk_tlxs_groups(
+                en, zh, "section", sg, 4, lambda s: s, lambda s: s
+            )
+            == []
+        )
+        assert (
+            resolve_chunk_tlxs_groups(
+                en, zh, "table_text", sg, 4, lambda s: s, lambda s: s
+            )
+            == []
+        )
+        assert (
+            resolve_chunk_tlxs_groups(en, "", "para", None, 4, lambda s: s, lambda s: s)
+            == []
+        )
+
+    def test_fallback_orig_emits_dense_en_atomic_ids(self) -> None:
+        from texlate.latex.reconstruct import (  # noqa: PLC0415
+            compute_en_atomic_groups,
+            resolve_chunk_tlxs_groups,
+        )
+
+        # 花括号平衡，但第 2 句含展示数学 \[...\] 触发 _safe_span -> None
+        en = r"Alpha sentence. Middle \[x=1\] sentence. Omega sentence."
+        atoms = compute_en_atomic_groups(en, "para", 7, lambda s: s)
+        groups = resolve_chunk_tlxs_groups(en, None, "para", None, 7, lambda s: s)
+        assert len(atoms) == 2  # noqa: PLR2004
+        assert [a[0] for a in atoms] == [7001, 7002]
+        assert len(groups) == 2  # noqa: PLR2004
+        assert [g[0] for g in groups] == [7001, 7002]
+        assert [en[g[1] : g[2]] for g in groups] == [
+            "Alpha sentence.",
+            "Omega sentence.",
+        ]
+        assert all(g[1] == g[3] and g[2] == g[4] for g in groups)
+
+        clean_en = "Alpha sentence. \\emph{Beta}. Omega sentence."
+        clean_groups = resolve_chunk_tlxs_groups(
+            clean_en, None, "para", None, 7, lambda s: s
+        )
+        assert len(clean_groups) == 3  # noqa: PLR2004
+        assert [g[0] for g in clean_groups] == [7001, 7002, 7003]
+        assert all(g[1] == g[3] and g[2] == g[4] for g in clean_groups)
+
+    def test_build_tlxs_sent_groups_empty_ok_and_nested_chunk_sync(self) -> None:
+        from texlate.latex.gullet import ScopeMacroTable  # noqa: PLC0415
+        from texlate.latex.model import Chunk, Piece, PieceKind, ScanResult, Span  # noqa: PLC0415
+        from texlate.pipeline.config import chunk_db_id  # noqa: PLC0415
+        from texlate.pipeline.tex.artifacts import _build_tlxs_sent_groups  # noqa: PLC0415
+
+        # 1) status=="ok" 但 translation=="" 与 core.py 同口径按原文回退发射原子 SB/SE
+        tex = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "First sentence here is long enough.\n\n"
+            "Fallback alpha. Fallback beta.\n"
+            "\\end{document}\n"
+        )
+        res = parse_tex(tex)
+        zh0 = "第一句。"
+        zh_out = reconstruct(res, {0: zh0}, mark_seq0=10)
+        rows = [
+            {
+                "seq": 10,
+                "chunk_id": chunk_db_id(
+                    "main.tex", res.chunks[0].span.start, res.chunks[0].span.end
+                ),
+                "src_file": "main.tex",
+                "src_text": res.chunks[0].content,
+                "translation": zh0,
+                "status": "ok",
+            },
+            {
+                "seq": 11,
+                "chunk_id": chunk_db_id(
+                    "main.tex", res.chunks[1].span.start, res.chunks[1].span.end
+                ),
+                "src_file": "main.tex",
+                "src_text": res.chunks[1].content,
+                "translation": "",
+                "status": "ok",
+            },
+        ]
+        sg_by_seq = _build_tlxs_sent_groups(rows, {}, scans={"main.tex": res})
+        expected_sids = [
+            str(seq * 1000 + i)
+            for seq, gs in sorted(sg_by_seq.items())
+            for i in range(1, len(gs) + 1)
+        ]
+        assert expected_sids == ["10001", "11001", "11002"]
+        assert TLXS_OPEN_RX.findall(zh_out) == expected_sids
+
+        # 2) 嵌套 [[CHUNK_1]] 展开含 \begin{equation} 时，_build_tlxs_sent_groups 用 _Expander 同步拒标
+        c0 = Chunk(
+            id=0,
+            content="Outer [[CHUNK_1]] end.",
+            context="para",
+            span=Span(0, 22),
+        )
+        c1 = Chunk(
+            id=1,
+            content=r"\begin{equation}x=1\end{equation}",
+            context="para",
+            span=Span(23, 56),
+        )
+        nested_res = ScanResult(
+            protected_tex="[[CHUNK_0]]",
+            vtex="[[CHUNK_0]]",
+            pieces=[Piece(PieceKind.CHUNK_REF, Span(0, 11), "[[CHUNK_0]]")],
+            chunks=[c0, c1],
+            ph_map={},
+            macros=ScopeMacroTable(),
+            ph_reserved=set(),
+        )
+        nested_zh = {0: "外层 [[CHUNK_1]] 完。"}
+        nested_out = reconstruct(nested_res, nested_zh, mark_seq0=0)
+        nested_rows = [
+            {
+                "seq": 0,
+                "chunk_id": chunk_db_id("main.tex", 0, 22),
+                "src_file": "main.tex",
+                "src_text": c0.content,
+                "translation": nested_zh[0],
+                "status": "ok",
+                "sent_groups": [[0, len(c0.content), 0, len(nested_zh[0])]],
+            },
+            {
+                "seq": 1,
+                "chunk_id": chunk_db_id("main.tex", 23, 56),
+                "src_file": "main.tex",
+                "src_text": c1.content,
+                "translation": "",
+                "status": "fallback_orig",
+            },
+        ]
+        nested_sg = _build_tlxs_sent_groups(
+            nested_rows, {}, scans={"main.tex": nested_res}
+        )
+        assert nested_sg == {}
+        assert "\\TlxSB{" not in nested_out
+
+    def test_zh_pos_and_artifacts_are_100pct_same_source(self) -> None:
+        from texlate.pipeline.config import chunk_db_id  # noqa: PLC0415
+        from texlate.pipeline.tex.artifacts import _build_tlxs_sent_groups  # noqa: PLC0415
+
+        tex = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "First sentence here. Second sentence follows.\n\n"
+            "Fallback alpha. Fallback beta.\n\n"
+            "Third alpha. Third beta.\n"
+            "\\end{document}\n"
+        )
+        res = parse_tex(tex)
+        zh0 = "第一句。第二句。"
+        zh2 = "甲句。乙句。"
+        sg2 = [[0, 12, 0, 3], [13, 24, 3, 6]]
+        # 模拟不支持 sent_groups 的块 0（或被 logfix 清掉）、原文回退块 1、带 sent_groups 的块 2
+        trans = {0: zh0, 2: zh2}
+        zh_out = reconstruct(res, trans, mark_seq0=10, sent_groups={2: sg2})
+        rows = []
+        for idx, c in enumerate(res.chunks):
+            cid = chunk_db_id("main.tex", c.span.start, c.span.end)
+            if idx == 0:
+                rows.append(
+                    {
+                        "seq": 10 + idx,
+                        "chunk_id": cid,
+                        "src_file": "main.tex",
+                        "src_text": c.content,
+                        "translation": zh0,
+                        "status": "ok",
+                    }
+                )
+            elif idx == 1:
+                rows.append(
+                    {
+                        "seq": 10 + idx,
+                        "chunk_id": cid,
+                        "src_file": "main.tex",
+                        "src_text": c.content,
+                        "translation": "",
+                        "status": "fallback_orig",
+                    }
+                )
+            else:
+                rows.append(
+                    {
+                        "seq": 10 + idx,
+                        "chunk_id": cid,
+                        "src_file": "main.tex",
+                        "src_text": c.content,
+                        "translation": zh2,
+                        "status": "ok",
+                        "sent_groups": sg2,
+                    }
+                )
+        sg_by_seq = _build_tlxs_sent_groups(rows, {}, scans={"main.tex": res})
+        expected_sids = [
+            str(seq * 1000 + i)
+            for seq, gs in sorted(sg_by_seq.items())
+            for i in range(1, len(gs) + 1)
+        ]
+        assert TLXS_OPEN_RX.findall(zh_out) == expected_sids
+        assert expected_sids == ["10001", "11001", "11002", "12001", "12002"]
+
+        # 全文件零 sent_groups（非 sent_groups 模型）同样 100% 同源产出 SB/SE
+        zh_no_sg = reconstruct(res, trans, mark_seq0=10, sent_groups=None)
+        rows_no_sg = [{k: v for k, v in r.items() if k != "sent_groups"} for r in rows]
+        sg_no_sg = _build_tlxs_sent_groups(rows_no_sg, {}, scans={"main.tex": res})
+        expected_no_sg = [
+            str(seq * 1000 + i)
+            for seq, gs in sorted(sg_no_sg.items())
+            for i in range(1, len(gs) + 1)
+        ]
+        assert TLXS_OPEN_RX.findall(zh_no_sg) == expected_no_sg
+        assert expected_no_sg == ["10001", "11001", "11002", "12001"]
