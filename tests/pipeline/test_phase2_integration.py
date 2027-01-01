@@ -777,8 +777,9 @@ class TestAnchorsAndCliUsageReport:
         )
         assert en_pdf is not None
         en_tex = (en_work / "main.tex").read_text(encoding="utf-8")
-        assert "\\DeclareRobustCommand{\\TLXCB}" in en_tex
-        assert "\\TLXCB{" in en_tex
+        assert r"\protected\def\TlxSB#1" in en_tex
+        assert r"\TlxSB{" in en_tex
+        assert r"\TLXCB" not in en_tex
         assert seq_mark_issues(en_tex) == []
 
         # zh 侧 prepare_build 注入导言后，seq_mark_issues 零误报且 zip_zh_sources 保留全部锚点
@@ -791,14 +792,14 @@ class TestAnchorsAndCliUsageReport:
         )
         prepared = (zh_dir / "main.tex").read_text(encoding="utf-8")
         assert seq_mark_issues(prepared) == []
-        assert "\\DeclareRobustCommand{\\TLXCE}" in strip_seq_marks(prepared)
+        assert r"\protected\def\TlxSE#1" in strip_seq_marks(prepared)
         zip_path = zip_zh_sources(zh_dir, tmp_path / "zh-src.zip")
         import zipfile  # noqa: PLC0415
 
         with zipfile.ZipFile(zip_path) as zf:
             zipped = zf.read("main.tex").decode("utf-8")
-        assert "\\TLXCB{" in zipped
-        assert "\\DeclareRobustCommand{\\TLXCE}" in zipped
+        assert r"\TlxSB{" in zipped
+        assert r"\protected\def\TlxSE#1" in zipped
 
     def test_resplice_keeps_anchor_preamble_and_invalidates_main_spans(
         self, tmp_path: Path
@@ -823,9 +824,9 @@ class TestAnchorsAndCliUsageReport:
         cid0 = chunk_db_id("main.tex", res.chunks[0].span.start, res.chunks[0].span.end)
         cid1 = chunk_db_id("main.tex", res.chunks[1].span.start, res.chunks[1].span.end)
         scans = {"main.tex": res}
-        trans = {cid0: "译文一 \\TLXCE{} 坏锚。", cid1: "第二段正常中文译文。"}
+        trans = {cid0: r"译文一 \TlxSE{} 坏锚。", cid1: "第二段正常中文译文。"}
         spans_by_file: dict[str, dict[str, tuple[int, int]]] = {}
-        # 故意在块 0 塞入孤立 \TLXCE{} 触发 main.tex 剥锚降级
+        # 故意在块 0 塞入孤立 \TlxSE{} 触发 main.tex 剥锚降级
         resplice_files(
             scans,
             trans,
@@ -838,7 +839,7 @@ class TestAnchorsAndCliUsageReport:
         )
         disk = main_p.read_text(encoding="utf-8")
         # R1-M3: 即使 main.tex 剥锚，prepare_build 仍须收到 seq_marks=True 并注入导言区
-        assert "\\DeclareRobustCommand{\\TLXCB}" in disk
+        assert r"\protected\def\TlxSB#1" in disk
         # R1-M4: main.tex 的旧拼接区间必须已被失效，LogAttr 重新对齐后准确归因到块 1
         assert "main.tex" not in spans_by_file
         attr = LogAttr(scans, trans, tmp_path, spans_by_file=spans_by_file)

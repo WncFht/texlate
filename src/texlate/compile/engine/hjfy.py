@@ -14,9 +14,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final
 
-from texlate.compile.contracts import apply_edits, visible_tex
+from texlate.compile.contracts import PS_CONVERT_EXTS, apply_edits, visible_tex
 from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
-from texlate.compile.log.texlog import PS_CONVERT_EXTS
 from texlate.compile.project.layout import _resolve_preamble_target
 from texlate.compile.project.prepare import (
     PS_GRAPHIC_SUFFIXES,
@@ -579,7 +578,7 @@ def preconvert_eps_ps(
 
 
 class HjfyPdflatexEngine(_TeXLiveBase):
-    r"""主力引擎 ``hjfy-pdflatex``：原生 pdfTeX + 透明 CJK + 引擎无关 ``\TLXCB``/``\TLXCE`` 锚点。"""
+    r"""主力引擎 ``hjfy-pdflatex``：原生 pdfTeX + 透明 CJK + ``geomap v2`` ``\pdfsavepos`` 锚点。"""
 
     name = "hjfy-pdflatex"
     family: EngineFamily = "pdftex"

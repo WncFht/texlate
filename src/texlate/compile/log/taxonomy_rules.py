@@ -6,11 +6,13 @@ import re
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from texlate.compile.log.texlog import WarningKind
+
 __all__ = [
     "TAXONOMY_HEAD",
     "TAXONOMY_TAIL",
-    "TAXONOMY_WARN",
     "WARN_CATEGORIES",
+    "WARN_TAXONOMY_PRIORITY",
     "TaxonomyRule",
 ]
 
@@ -346,6 +348,10 @@ TAXONOMY_HEAD: Final[tuple[TaxonomyRule, ...]] = (
         payload_group=1,
     ),
     TaxonomyRule(
+        id="toolchain_skew",
+        pattern=_rx(r"please\s+update\s+your\s+system"),
+    ),
+    TaxonomyRule(
         id="invalid_in_math",
         pattern=_rx(
             r"LaTeX Error: Command \\([a-zA-Z@]+)(?:\{[^}]*\})? invalid in math mode"
@@ -354,7 +360,7 @@ TAXONOMY_HEAD: Final[tuple[TaxonomyRule, ...]] = (
     ),
     TaxonomyRule(
         id="pream_token",
-        pattern=_rx(r"Illegal pream-token \(\\([\w@]+)\)"),
+        pattern=_rx(r"Illegal pream-token \(\\?([^()\s]+)\)"),
         payload_group=1,
     ),
     TaxonomyRule(
@@ -532,6 +538,12 @@ TAXONOMY_HEAD: Final[tuple[TaxonomyRule, ...]] = (
         pattern=_rx(r"Xy-pic error|A <box> was supposed to be here"),
     ),
     TaxonomyRule(
+        id="runaway_arg",
+        pattern=_rx(
+            r"Runaway\s+argument|Paragraph\s+ended\s+before|Forbidden\s+control\s+sequence"
+        ),
+    ),
+    TaxonomyRule(
         id="syntax",
         pattern=_rx(
             r"Missing|Runaway|Paragraph ended|Misplaced|Double subscript|Illegal|There's no line|Lonely|Bad math|Something's wrong|not in outer par|allowed only in math|improper|Extra \}|Forgotten \\endgroup|Extra \\(?:endgroup|right|middle|else|fi|or)\b"
@@ -595,48 +607,16 @@ TAXONOMY_TAIL: Final[tuple[TaxonomyRule, ...]] = (
     ),
 )
 
-_DUMMY_RX: Final = re.compile(r"$^")
-
-TAXONOMY_WARN: Final[tuple[TaxonomyRule, ...]] = (
-    TaxonomyRule(
-        id="warn_utf8", pattern=_DUMMY_RX, scope="warnings", warn_id="invalid_utf8"
-    ),
-    TaxonomyRule(
-        id="warn_missing_char",
-        pattern=_DUMMY_RX,
-        scope="warnings",
-        warn_id="missing_char",
-    ),
-    TaxonomyRule(
-        id="warn_overfull",
-        pattern=_DUMMY_RX,
-        scope="warnings",
-        warn_id="overfull_hbox",
-    ),
-    TaxonomyRule(
-        id="warn_float_big",
-        pattern=_DUMMY_RX,
-        scope="warnings",
-        warn_id="float_too_large",
-    ),
-    TaxonomyRule(
-        id="warn_bbl_version",
-        pattern=_DUMMY_RX,
-        scope="warnings",
-        warn_id="bbl_version",
-    ),
-    TaxonomyRule(
-        id="warn_undef_ref",
-        pattern=_DUMMY_RX,
-        scope="warnings",
-        warn_id="undef_ref_warn",
-    ),
-    TaxonomyRule(
-        id="warn_overfull",
-        pattern=_DUMMY_RX,
-        scope="warnings",
-        warn_id="overfull_vbox",
-    ),
+WARN_TAXONOMY_PRIORITY: Final[tuple[tuple[str, WarningKind], ...]] = (
+    ("warn_utf8", WarningKind.INVALID_UTF8),
+    ("warn_missing_char", WarningKind.MISSING_CHAR),
+    ("warn_overfull", WarningKind.OVERFULL_HBOX),
+    ("warn_float_big", WarningKind.FLOAT_TOO_LARGE),
+    ("warn_bbl_version", WarningKind.BBL_VERSION),
+    ("warn_undef_ref", WarningKind.UNDEF_REF),
+    ("warn_overfull", WarningKind.OVERFULL_VBOX),
 )
 
-WARN_CATEGORIES: Final[frozenset[str]] = frozenset(r.id for r in TAXONOMY_WARN)
+WARN_CATEGORIES: Final[frozenset[str]] = frozenset(
+    cat for cat, _kind in WARN_TAXONOMY_PRIORITY
+)

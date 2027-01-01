@@ -12,14 +12,74 @@ import re
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, cast
 
-from texlate.compile.align.pdf_ops import (
-    Mat6,
-    _transform_form_bbox,
-)
-from texlate.compile.align.pdf_ops import (
-    _mul_mat as _multiply,
-)
 from texlate.compile.align.references import pair_labels
+
+Mat6 = tuple[float, float, float, float, float, float]
+BBox4 = tuple[float, float, float, float]
+_BBOX_LEN = 4
+
+
+def _mul_mat(m1: Mat6, m2: Mat6) -> Mat6:
+    """PDF 行向量仿射矩阵乘法 ``[x, y, 1] * m1 * m2``。"""
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return (
+        a1 * a2 + b1 * c2,
+        a1 * b2 + b1 * d2,
+        c1 * a2 + d1 * c2,
+        c1 * b2 + d1 * d2,
+        e1 * a2 + f1 * c2 + e2,
+        e1 * b2 + f1 * d2 + f2,
+    )
+
+
+def _transform_form_bbox(  # noqa: PLR0913 -- 投影参数含可选旋转与最小占比阈值
+    bbox: object,
+    mat: Mat6,
+    ctm: Mat6,
+    crop: BBox4,
+    *,
+    rotation: int = 0,
+    min_w_frac: float = 0.0,
+    min_h_frac: float = 0.0,
+) -> BBox4 | None:
+    """将 Form XObject 的 ``/BBox`` 经 ``/Matrix @ CTM`` 投影为顶向下 ``[0..1]`` 页坐标。"""
+    if not isinstance(bbox, (list, tuple)) or len(bbox) < _BBOX_LEN:
+        return None
+    try:
+        bx0, by0, bx1, by1 = (
+            float(bbox[0]),
+            float(bbox[1]),
+            float(bbox[2]),
+            float(bbox[3]),
+        )
+    except (TypeError, ValueError):
+        return None
+    a, b, c, d, e, f = _mul_mat(mat, ctm)
+    xs = [a * x + c * y + e for x in (bx0, bx1) for y in (by0, by1)]
+    ys = [b * x + d * y + f for x in (bx0, bx1) for y in (by0, by1)]
+    cx0, cy0, cx1, cy1 = crop
+    cw = max(1.0, cx1 - cx0)
+    ch = max(1.0, cy1 - cy0)
+    if (max(xs) - min(xs)) / cw < min_w_frac or (max(ys) - min(ys)) / ch < min_h_frac:
+        return None
+    us = [(x - cx0) / cw for x in xs]
+    vs = [(y - cy0) / ch for y in ys]
+    match rotation % 360:
+        case 90:
+            nx_vals, ny_vals = vs, us
+        case 180:
+            nx_vals, ny_vals = [1.0 - u for u in us], vs
+        case 270:
+            nx_vals, ny_vals = [1.0 - v for v in vs], [1.0 - u for u in us]
+        case _:
+            nx_vals, ny_vals = us, [1.0 - v for v in vs]
+    nx0, nx1 = max(0.0, min(nx_vals)), min(1.0, max(nx_vals))
+    ny0, ny1 = max(0.0, min(ny_vals)), min(1.0, max(ny_vals))
+    if nx1 <= nx0 or ny1 <= ny0:
+        return None
+    return (nx0, ny0, nx1, ny1)
+
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -269,7 +329,7 @@ def _graphic_regions(  # noqa: C901, PLR0912 -- content-stream 算子分派
             matrix = stack.pop() if stack else (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
         elif op == b"cm" and len(args) == 6:  # noqa: PLR2004 -- cm 算子六参
             try:
-                matrix = _multiply(cast("Mat6", tuple(float(n) for n in args)), matrix)
+                matrix = _mul_mat(cast("Mat6", tuple(float(n) for n in args)), matrix)
             except (TypeError, ValueError) as e:  # 畸形 cm 只丢该变换，不拖整页
                 log.debug("cm 算子参数畸形，跳过: %s", e)
         elif op == b"Do" and args:

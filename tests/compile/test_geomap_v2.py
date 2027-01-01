@@ -677,36 +677,16 @@ class TestPhase3DecoupledEnPosAndPriorityGate:
         for r in gm_tc["sents"][0]["e"]:
             assert not (r[1] < 4500 and r[3] > 5500)  # noqa: PLR2004
 
-        # P0-2: 单侧 en.pos（zh_sents={}）不得覆写 Track 1 双侧 base_sentmap
-        base_v1 = {
-            "v": 1,
-            "beads": [
-                {
-                    "s": 0,
-                    "e": [[1, 10, 10, 50, 20]],
-                    "z": [[1, 10, 30, 50, 40]],
-                    "eo": [0, 20],
-                    "zo": [0, 4],
-                },
-                {
-                    "s": 0,
-                    "e": [[1, 55, 10, 90, 20]],
-                    "z": [[1, 55, 30, 90, 40]],
-                    "eo": [21, 45],
-                    "zo": [4, 8],
-                },
-            ],
-        }
-        gm_keep_t1 = build_geomap_v2(
+        # P0-2: 单侧 en.pos（zh_sents={}）不得按原子 gidx 误索引分组 sg_map（Wave 4.1 P2 修复）
+        gm_en_only = build_geomap_v2(
             en_samples=en_samples_at,
             zh_samples=[],
             en_page_dims={1: (pw_bp, ph_bp)},
             sent_groups_by_seq={0: [[0, 66, 0, 8]]},
-            base_sentmap=base_v1,
             en_atomic=True,
             chunks=chunks,
         )
-        assert gm_keep_t1["sents"] == base_v1["beads"]
+        assert all("eo" not in row and "zo" not in row for row in gm_en_only["sents"])
 
         # 删 sentmap.json 后可由 en.pos(原子) + zh.pos + dual.json + geomap.meta.json 忠实重建
         en_pdf = _make_pdf(tmp_path / "en.pdf", "First sentence.")
@@ -732,11 +712,7 @@ class TestPhase3DecoupledEnPosAndPriorityGate:
         assert res2.sentmap_path is not None
         assert json.loads(res2.sentmap_path.read_text(encoding="utf-8")) == sm1
 
-    def test_pos_first_gate_unlocks_xetex_fast_path(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from texlate.compile.align import assemble  # noqa: PLC0415
-
+    def test_pos_first_gate_unlocks_xetex_fast_path(self, tmp_path: Path) -> None:
         en_pdf = _make_pdf(tmp_path / "en.pdf", "XeTeX sentence one.")
         zh_pdf = _make_pdf(tmp_path / "zh.pdf", "XeTeX sentence one zh.")
         (tmp_path / "en.pos").write_text(
@@ -770,12 +746,6 @@ class TestPhase3DecoupledEnPosAndPriorityGate:
             encoding="utf-8",
         )
 
-        def _forbid(*_a: object, **_k: object) -> None:
-            msg = "pos-covered XeTeX build must bypass tlxs and Track 1 alignment"
-            raise AssertionError(msg)
-
-        monkeypatch.setattr(assemble, "_read_pdf_tlxs", _forbid)
-        monkeypatch.setattr(assemble, "_compute_alignment", _forbid)
         res = align_for_build(en_pdf, zh_pdf, dual_path, tmp_path / "seqpos.json")
         assert res is not None
         assert "0" in res.seqpos

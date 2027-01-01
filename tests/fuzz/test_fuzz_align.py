@@ -467,19 +467,19 @@ _IDENT = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
 
 def test_fuzz_multiply_matches_3x3_oracle() -> None:
-    """``_multiply(f, s)`` == 行向量 3×3 乘 f×s；恒等元 + 结合律 + 随机等价。"""
+    """``_mul_mat(f, s)`` == 行向量 3×3 乘 f×s；恒等元 + 结合律 + 随机等价。"""
     rng = fuzz_rng(20260922)
     for _ in range(2000):
         f = tuple(rng.uniform(-100, 100) for _ in range(6))
         s = tuple(rng.uniform(-100, 100) for _ in range(6))
-        assert align._multiply(f, _IDENT) == pytest.approx(f)  # noqa: SLF001
-        assert align._multiply(_IDENT, f) == pytest.approx(f)  # noqa: SLF001
-        assert align._multiply(f, s) == pytest.approx(  # noqa: SLF001
+        assert align._mul_mat(f, _IDENT) == pytest.approx(f)  # noqa: SLF001
+        assert align._mul_mat(_IDENT, f) == pytest.approx(f)  # noqa: SLF001
+        assert align._mul_mat(f, s) == pytest.approx(  # noqa: SLF001
             _from33(_matmul33(_to33(f), _to33(s)))
         )
         t = tuple(rng.uniform(-10, 10) for _ in range(6))
-        assert align._multiply(align._multiply(f, s), t) == pytest.approx(  # noqa: SLF001
-            align._multiply(f, align._multiply(s, t))  # noqa: SLF001
+        assert align._mul_mat(align._mul_mat(f, s), t) == pytest.approx(  # noqa: SLF001
+            align._mul_mat(f, align._mul_mat(s, t))  # noqa: SLF001
         )
 
 

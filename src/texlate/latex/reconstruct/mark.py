@@ -1,4 +1,4 @@
-r"""引擎无关 ``\TLXCB`` / ``\TLXCE{}`` 锚点发射与安全判定。"""
+r"""``\TlxSB`` / ``\TlxSE{}`` 与 ``\TlxMB`` / ``\TlxME`` 锚点安全判定与完整性校验。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from collections import Counter
 from functools import cache
 from typing import TYPE_CHECKING
 
-from texlate.core.models import PH_RX
 from texlate.core.texscan import mask_tex
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
 from texlate.latex.macro_table import parse_argspec
@@ -33,24 +32,11 @@ if TYPE_CHECKING:
 
     from texlate.latex.model import ArgspecEntry, ScanResult
 
-SEQ_MARK_TAG = "TLXC"
-SEQ_MARK_BASE = 50000
-
-
-def emit_anchor(seq: int) -> tuple[str, str]:
-    r"""产出成对的 ``(\TLXCB{mcid}, \TLXCE{})`` 锚点宏。"""
-    # \TLXCE{} 空参用于复位词法状态，防吞紧随空格
-    mcid = SEQ_MARK_BASE + seq
-    return (f"\\TLXCB{{{mcid}}}", "\\TLXCE{}")
-
-
 TLXS_OPEN_RX = re.compile(r"\\TlxSB\{(\d+)\}")
 _TLXS_CLOSE_RX = re.compile(r"\\TlxSE\{\}")
 
-SEQ_MARK_OPEN_RX = re.compile(r"(?:\\leavevmode)?\\TLXCB\{(\d+)\}")
-_SEQ_MARK_EMC_RX = re.compile(r"\\TLXCE\{\}")
 SEQ_MARK_RX = re.compile(
-    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\Tlx(?:ME|DE)\{\d+\}|\\TlxDM\{\d+\})"
+    r"(?:\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\Tlx(?:ME|DE)\{\d+\}|\\TlxDM\{\d+\})"
 )
 
 # soul/ulem 族逐 token 重扫参数，whatsit 进参会编译失败
@@ -178,20 +164,6 @@ _MARK_ROW_HEAD_RX = re.compile(
 
 _MARK_ROW_TAIL_RX = re.compile(r"\\\\(?:\[[^\]]*\])?\s*$")
 
-_MARK_RULE_HEAD_RX = re.compile(
-    r"^\s*\\(?:omit|span|multicolumn|hline|noalign|midrule|cline|cmidrule"
-    r"|toprule|bottomrule|specialrule|morecmidrules"
-    r"|rowcolor|cellcolor|rowfont|rowstyle|hdashline|cdashline|Xhline"
-    r"|addlinespace|cr|crcr|tabularnewline"
-    r"|endhead|endfirsthead|endfoot|endlastfoot|kill)\b"
-)
-
-_MARK_RULE_TAIL_RX = re.compile(
-    r"(?:\\\\|\\(?:hline|noalign|midrule|cline|cmidrule|toprule|bottomrule"
-    r"|specialrule|morecmidrules|hdashline|cdashline|Xhline"
-    r"|addlinespace|cr|crcr|tabularnewline)\b(?:\s*\{[^{}]*\})?)\s*$"
-)
-
 _MARK_BEGIN_RX = re.compile(r"\\begin\s*\{[^{}]*\}")
 
 
@@ -239,11 +211,6 @@ def in_env_args(tail: str) -> bool:
         return False
     _kinds, end = _scan_arg_prefix(tail, hits[-1].end())
     return end == len(tail)
-
-
-def _split_arg_head(body: str) -> tuple[str, str]:
-    _kinds, end = _scan_arg_prefix(body, 0)
-    return body[:end], body[end:]
 
 
 _MARK_PRIMITIVE_SPECS: dict[str, tuple[str, ...]] = {
@@ -366,7 +333,7 @@ def _mark_arg_spec(name: str) -> tuple[str, ...] | None:
 
 _MARK_CS_TAIL_RX = re.compile(r"\\(?:[a-zA-Z@]+\*?|[^\s])")
 _MARK_SPECIAL_TAIL_RX = re.compile(
-    r"(?:(?:\\leavevmode)?\\TLXCB\{\d+\}|\\TLXCE\{\}|\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\Tlx(?:ME|DE)\{\d+\}|\\TlxDM\{\d+\}|\s)*$"
+    r"(?:\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\Tlx(?:ME|DE)\{\d+\}|\\TlxDM\{\d+\}|\s)*$"
 )
 
 
@@ -432,28 +399,12 @@ def _pending_opt_arg(text: str) -> bool:
     return hit is not None and hit[0] == "opt"
 
 
-def _split_trailing_comment(s: str) -> tuple[str, str]:
-    i = s.rfind("\n") + 1
-    while (i := s.find("%", i)) != -1:
-        if not is_escaped_bs(s, i):
-            return s[:i], s[i:]
-        i += 1
-    return s, ""
-
-
 def _pending_arg(text: str) -> tuple[str, int] | None:
     return _pending_slot(text, include_opt=False)
 
 
-_PH_EDGE_HEAD_RX = re.compile(rf"^\s*({PH_RX.pattern})")
-_PH_EDGE_TAIL_RX = re.compile(rf"({PH_RX.pattern})\s*$")
-
-_LEAD_SPACE_RX = re.compile(r"^([ \t\r\n]+)")
 _NOINDENT_HEAD_RX = re.compile(r"^(\\(?:noindent|indent)(?![a-zA-Z@])[ \t]*)")
 _TRAIL_VMODE_RX = re.compile(r"(?:[ \t]*\\par(?![a-zA-Z@])|[ \t]*\r?\n)\s*$")
-_PREV_HMODE_TAIL_RX = re.compile(
-    r"\\(?:noindent|indent|leavevmode)(?![a-zA-Z@])[ \t]*$"
-)
 _SAFE_INLINE_MACRO_RX = re.compile(
     r"^\\(?:textbf|emph|textit|textrm|textsf|texttt|textsc|textsl|textmd"
     r"|textup|textnormal|underline|mbox|fbox|textcolor|colorbox|fcolorbox"
@@ -464,53 +415,13 @@ _SAFE_INLINE_MACRO_RX = re.compile(
 _SAFE_OPEN_PUNCT = frozenset("(\"'`“‘（【《〈「『—–")
 
 
-def _is_safe_prose_head(s: str) -> bool:
-    if not s:
-        return False
-    # 窥视 \TlxSB{id} / \TlxMB{id} 后的真实首字符，保证仍能按正文起手发射 \leavevmode
-    while True:
-        if (m_tlxs := TLXS_OPEN_RX.match(s)) is not None:
-            s = s[m_tlxs.end() :]
-        elif (m_tlxm := TLXM_OPEN_RX.match(s)) is not None:
-            s = s[m_tlxm.end() :]
-        else:
-            break
-        if not s:
-            return False
-    ch = s[0]
-    if ch == "\\":
-        return _SAFE_INLINE_MACRO_RX.match(s) is not None
-    if ch.isascii() and ch.isalnum():
-        return True
-    if "\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff":
-        return True
-    return ch in _SAFE_OPEN_PUNCT
-
-
-def _wrap_body_with_hmode(
-    seg: str,
-    open_tok: str,
-    close_tok: str,
-    *,
-    in_align: bool,
-    already_hmode: bool,
-) -> str | None:
-    m_ls = _LEAD_SPACE_RX.match(seg)
-    ls_pre, rest = (m_ls.group(1), seg[m_ls.end() :]) if m_ls else ("", seg)
-    m_no = _NOINDENT_HEAD_RX.match(rest)
-    if m_no is not None:
-        no_pre, body = m_no.group(1), rest[m_no.end() :]
-        if not body.strip():
-            return None
-        return ls_pre + no_pre + open_tok + body + close_tok
-    if not rest.strip():
-        return None
-    open_use = (
-        "\\leavevmode" + open_tok
-        if (not in_align and not already_hmode and _is_safe_prose_head(rest))
-        else open_tok
-    )
-    return ls_pre + open_use + rest + close_tok
+def _split_trailing_comment(s: str) -> tuple[str, str]:
+    i = s.rfind("\n") + 1
+    while (i := s.find("%", i)) != -1:
+        if not is_escaped_bs(s, i):
+            return s[:i], s[i:]
+        i += 1
+    return s, ""
 
 
 def _split_tail_vmode_and_comment(core: str) -> tuple[str, str]:
@@ -532,57 +443,26 @@ def _split_tail_vmode_and_comment(core: str) -> tuple[str, str]:
     return core_body, ws_tail
 
 
-def _wrap_seq_mark(
-    exp: str,
-    seq: int,
-    prev_out: str,
-    *,
-    arg_zone: bool,
-    in_align: bool = False,
-) -> str:
-    open_tok, close_tok = emit_anchor(seq)
-    pend_prev = _pending_arg(prev_out)
-    pend_exp = _pending_arg(exp)
-    emc_at = len(exp) if pend_exp is None else pend_exp[1]
-    core, tail_seg = exp[:emc_at], exp[emc_at:]
-
-    core_body, ws_tail = _split_tail_vmode_and_comment(core)
-    if not core_body.strip():
-        return exp
-
-    if pend_prev is not None:
-        lead = re.match(r"\s*\{", core_body)
-        if pend_prev[0] == "text" and lead is not None:
-            i = lead.end()
-            return (
-                core_body[:i]
-                + open_tok
-                + core_body[i:]
-                + close_tok
-                + ws_tail
-                + tail_seg
-            )
-        return exp
-
-    already_hmode = bool(_PREV_HMODE_TAIL_RX.search(prev_out))
-    prefix_head = ""
-    target_body = core_body
-    if arg_zone:
-        prefix_head, target_body = _split_arg_head(core_body)
-    elif target_body.lstrip().startswith("[") and _pending_opt_arg(prev_out):
-        ws_len = len(target_body) - len(target_body.lstrip())
-        end_b = match_bracket(target_body, ws_len, verbatim=True)
-        if end_b is None:
-            return exp
-        prefix_head = target_body[:end_b]
-        target_body = target_body[end_b:]
-
-    wrapped = _wrap_body_with_hmode(
-        target_body, open_tok, close_tok, in_align=in_align, already_hmode=already_hmode
-    )
-    if wrapped is None:
-        return exp
-    return prefix_head + wrapped + ws_tail + tail_seg
+def _is_safe_prose_head(s: str) -> bool:
+    if not s:
+        return False
+    while True:
+        if (m_tlxs := TLXS_OPEN_RX.match(s)) is not None:
+            s = s[m_tlxs.end() :]
+        elif (m_tlxm := TLXM_OPEN_RX.match(s)) is not None:
+            s = s[m_tlxm.end() :]
+        else:
+            break
+        if not s:
+            return False
+    ch = s[0]
+    if ch == "\\":
+        return _SAFE_INLINE_MACRO_RX.match(s) is not None
+    if ch.isascii() and ch.isalnum():
+        return True
+    if "\u3400" <= ch <= "\u9fff" or "\uf900" <= ch <= "\ufaff":
+        return True
+    return ch in _SAFE_OPEN_PUNCT
 
 
 _BRACE_TOK_RX = re.compile(r"\\([a-zA-Z@]+\*?)[ \t]*\{|[{}]")
@@ -636,16 +516,9 @@ def _piece_site_map(res: ScanResult) -> dict[int, frozenset[str]]:
 
 
 def seq_mark_issues(text: str) -> list[str]:
-    r"""检查 ``\TLXCB`` / ``\TLXCE{}`` 与 ``\TlxSB`` / ``\TlxSE{}`` 配对及 ID 唯一性。"""
+    r"""检查 ``\TlxSB`` / ``\TlxSE{}`` 与 ``\TlxMB`` / ``\TlxME`` / ``\TlxDE`` 配对及 ID 唯一性。"""
     vis = mask_tex(text)
-    opens = SEQ_MARK_OPEN_RX.findall(vis)
-    emc = len(_SEQ_MARK_EMC_RX.findall(vis))
     issues: list[str] = []
-    if len(opens) != emc:
-        issues.append(f"bdc={len(opens)} emc={emc}")
-    dup = sorted(m for m, n in Counter(opens).items() if n > 1)
-    if dup:
-        issues.append("dup_mcid=" + ",".join(dup[:5]))
     tlxs_opens = TLXS_OPEN_RX.findall(vis)
     tlxs_closes = len(_TLXS_CLOSE_RX.findall(vis))
     if len(tlxs_opens) != tlxs_closes:

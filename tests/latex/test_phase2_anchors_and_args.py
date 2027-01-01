@@ -21,8 +21,6 @@ from texlate.latex.model import PieceKind, ScanResult
 from texlate.latex.reconstruct import (
     _mark_arg_spec,
     _pending_arg,
-    _wrap_seq_mark,
-    emit_anchor,
     reconstruct_with_spans,
     seq_mark_issues,
     strip_seq_marks,
@@ -283,13 +281,9 @@ def test_mark_arg_spec_auto_derivation_and_nested_braces() -> None:
     assert pend is not None
     assert pend[0] == "text"
 
-    wrapped = _wrap_seq_mark("{Nested col text}", 5, nested, arg_zone=False)
-    o5, c5 = emit_anchor(5)
-    assert wrapped == f"{{{o5}Nested col text}}{c5}"
 
-
-def test_anchors_section_para_noindent_display_math_item_title_footnote() -> None:
-    r"""综合验证 R2 全场景的 ``\TLXCB``/``\TLXCE`` 发射与安全模式放置。"""
+def test_anchors_section_para_noindent_item_title_footnote() -> None:
+    r"""综合验证 R2 ``\TlxSB``/``\TlxSE`` 发射与安全模式放置（无 ``\TLXCB``）。"""
     tex = (
         "\\documentclass{article}\n"
         "\\title{A Study on Safe TeX Anchors}\n"
@@ -304,78 +298,18 @@ def test_anchors_section_para_noindent_display_math_item_title_footnote() -> Non
         "\\end{document}\n"
     )
     res = parse_tex(tex, front_matter=frozenset({"title"}))
-    out = reconstruct(res, None, mark_seq0=0)
+    out = reconstruct(res, None, mark_seq0=0, en_atomic_tlxs=True)
 
-    # 1. 剥锚后逐字节还原
     assert strip_seq_marks(out) == tex
     assert seq_mark_issues(out) == []
-
-    # 2. \title 与 \section 属移动参数，mark_moving=False 时默认不注锚
-    title_c = next(c for c in res.chunks if c.context == "title")
-    sec_c = next(c for c in res.chunks if c.context == "section")
-    assert emit_anchor(title_c.id)[0] not in out
-    assert emit_anchor(sec_c.id)[0] not in out
-
-    # 3. 普通段首：发射 \leavevmode\TLXCB{mcid}
-    p1 = next(c for c in res.chunks if c.content.startswith("First paragraph"))
-    o_p1, c_p1 = emit_anchor(p1.id)
-    assert f"\\leavevmode{o_p1}First paragraph" in out
-    assert f"here.{c_p1}\n\n" in out
-
-    # 4. \noindent 段首：开锚推至 \noindent 之后且不加 \leavevmode
-    p2 = next(c for c in res.chunks if c.content.startswith("\\noindent"))
-    o_p2, c_p2 = emit_anchor(p2.id)
-    assert f"\\noindent {o_p2}Second paragraph" in out
-    assert f"\\leavevmode{o_p2}" not in out
-    assert f"placement.{c_p2}" in out
-
-    # 5. \item 后首项：安全正文首字符前发射 \leavevmode\TLXCB{mcid}
-    it_c = next(c for c in res.chunks if c.context == "item")
-    o_it, _ = emit_anchor(it_c.id)
-    assert f"\\item \\leavevmode{o_it}First item" in out
-
-    # 6. 嵌套 \footnote：外段与脚注均合法成对注锚
-    fn_c = next(c for c in res.chunks if c.context == "footnote")
-    o_fn, c_fn = emit_anchor(fn_c.id)
-    assert (
-        f"\\footnote{{\\leavevmode{o_fn}Nested footnote explanation text.{c_fn}}}"
-        in out
-    )
-
-
-def test_anchors_never_leavevmode_before_display_math_or_vmode_or_tabular() -> None:
-    r"""``\[``、``$$``、``\vspace`` 及对齐表单元格内绝不发射 ``\leavevmode``，行规/配色位免注。"""
-    o0, c0 = emit_anchor(0)
-
-    # display math / vmode 命令首：只发普通 \TLXCB，不发 \leavevmode
-    for dangerous in (
-        r"\[ x = 1 \]",
-        "$$ x = 1 $$",
-        r"\vspace{1em} text",
-        r"\begin{itemize}\item a\end{itemize}",
-        r"\multicolumn{2}{c}{x}",
-        r"\rowcolor{gray!10}",
-    ):
-        wrapped = _wrap_seq_mark(dangerous, 0, "", arg_zone=False, in_align=False)
-        assert wrapped == f"{o0}{dangerous}{c0}"
-        assert "\\leavevmode" not in wrapped
-
-    # 对齐环境内（in_align=True）：即使是字母起头也绝不发射 \leavevmode
-    aligned_cell = _wrap_seq_mark(
-        "Cell prose", 0, "a & ", arg_zone=False, in_align=True
-    )
-    assert aligned_cell == f"{o0}Cell prose{c0}"
-    assert "\\leavevmode" not in aligned_cell
-
-    # 尾部 \n\n 或 \par：闭锚 \TLXCE 必须落于其前（保持在 hmode 内闭合）
-    trail_par = _wrap_seq_mark("Para body.\n\n", 0, "", arg_zone=False)
-    assert trail_par == f"\\leavevmode{o0}Para body.{c0}\n\n"
-    trail_cmd = _wrap_seq_mark("Para body.\\par\n", 0, "", arg_zone=False)
-    assert trail_cmd == f"\\leavevmode{o0}Para body.{c0}\\par\n"
+    assert "\\TLXCB" not in out
+    assert "\\TLXCE" not in out
+    assert "\\TlxSB{" in out
+    assert "\\TlxSE{}" in out
 
 
 def test_tabular_rowcolor_and_multicolumn_anchor_safety() -> None:
-    r"""表格内 ``\rowcolor`` 与 ``\multicolumn`` 场景：不破 ``\noalign``/``\omit`` 且无 ``\leavevmode``。"""
+    r"""表格内 ``\rowcolor`` 与 ``\multicolumn`` 场景：不破 ``\noalign``/``\omit`` 且无 ``\TLXCB``/``\leavevmode``。"""
     tex = (
         "\\documentclass{article}\n"
         "\\usepackage{colortbl}\n"
@@ -389,64 +323,10 @@ def test_tabular_rowcolor_and_multicolumn_anchor_safety() -> None:
     res = parse_tex(tex)
     out, spans = reconstruct_with_spans(res, {0: "跨列表头文本"}, mark_seq0=0)
     assert seq_mark_issues(out) == []
+    assert "\\TLXCB" not in out
     assert "\\leavevmode" not in out
     assert "跨列表头文本" in out
     assert 0 in spans
-
-
-def test_r1_b1_b2_b3_anchor_regressions() -> None:
-    r"""R1-B1/B2/B3 回归：State M 空格保真、尾注释不吞 ``\TLXCE{}``、``\item[label]`` 不被开锚劈开。"""
-    # R1-B1: referring to \hyperref[sec:1]{the first section}
-    tex_hr = (
-        "\\documentclass{article}\n"
-        "\\usepackage{hyperref}\n"
-        "\\begin{document}\n"
-        "This paragraph is referring to \\hyperref[sec:1]{the first section} in detail.\n"
-        "\\end{document}\n"
-    )
-    res_hr = parse_tex(tex_hr)
-    out_hr = reconstruct(res_hr, None, mark_seq0=0)
-    assert (
-        "\\TLXCE{} \\hyperref[sec:1]" in out_hr
-        or "referring to \\hyperref[sec:1]" in strip_seq_marks(out_hr)
-    )
-    assert "\\TLXCE{}" in out_hr
-    assert strip_seq_marks(out_hr) == tex_hr
-    assert seq_mark_issues(out_hr) == []
-
-    # R1-B2: \footnote{Some note % comment\n} 中 \TLXCE{} 必须落于 % 之前
-    wrapped_comment = _wrap_seq_mark(
-        "Some note % trailing comment\n", 0, "", arg_zone=False
-    )
-    o0, c0 = emit_anchor(0)
-    assert wrapped_comment.index(c0) < wrapped_comment.index("% trailing comment")
-    assert seq_mark_issues(wrapped_comment) == []
-    # 转义 \% 不是注释，\TLXCE{} 正常放于末尾
-    wrapped_esc = _wrap_seq_mark("Accuracy 99\\% achieved", 1, "", arg_zone=False)
-    assert wrapped_esc.endswith(emit_anchor(1)[1])
-    # seq_mark_issues 经 mask_tex 屏蔽注释，必须检出被 % 吞掉的 \TLXCE{}
-    assert seq_mark_issues(f"{o0}Note % {c0}\n") == ["bdc=1 emc=0"]
-
-    # R1-B3: \item[First Method] 中 [First Method] 必须严格在 \TLXCB 之前
-    tex_desc = (
-        "\\documentclass{article}\n"
-        "\\begin{document}\n"
-        "\\begin{description}\n"
-        "\\item[First Method] This is a description item long enough to segment.\n"
-        "\\item[Only Label]\n"
-        "\\end{description}\n"
-        "\\end{document}\n"
-    )
-    res_desc = parse_tex(tex_desc)
-    out_desc = reconstruct(res_desc, None, mark_seq0=0)
-    assert strip_seq_marks(out_desc) == tex_desc
-    assert seq_mark_issues(out_desc) == []
-    assert (
-        "\\item[First Method] \\leavevmode\\TLXCB{50000}This is a description"
-        in out_desc
-    )
-    assert "\\item\\TLXCB" not in out_desc
-    assert "\\item[Only Label]\n" in out_desc
 
 
 def test_r1_minor_fixes_subcaptionbox_hyperref3_and_multilingual_gate() -> None:
@@ -460,8 +340,9 @@ def test_r1_minor_fixes_subcaptionbox_hyperref3_and_multilingual_gate() -> None:
         "\\end{document}\n"
     )
     res_scb = parse_tex(tex_scb)
-    out_scb = reconstruct(res_scb, None, mark_seq0=0)
+    out_scb = reconstruct(res_scb, None, mark_seq0=0, en_atomic_tlxs=True)
     assert "\\TLXCB{" not in out_scb
+    assert "\\TlxSB{" not in out_scb
 
     # R1-m3: 3 参 \hyperref{key}{text}{extra} 回退为 2 参 (key, text) 且第 3 组吐回主流
     body_hr3 = "Intro text before \\hyperref{sec:k}{Second arg link text}{Third unrelated group} tail words here.\n"

@@ -3,9 +3,8 @@ r"""基于 ``CompRes.parsed_log`` 的编译终态裁决。"""
 from __future__ import annotations
 
 import re
-from collections import Counter
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final
 
 from texlate.compile.contracts import CompRes, driver_fatal_of
 from texlate.compile.log.taxonomy import (
@@ -14,23 +13,17 @@ from texlate.compile.log.taxonomy import (
     classify_parsed_log,
 )
 from texlate.compile.log.texlog import (
-    REDLINES_BY_ID,
-    LayerSpec,
     ParsedLog,
+    WarningKind,
     is_runaway_output,
-    log_text_of,
-    name_pattern,
     parse_comp_log,
     parse_log_text,
 )
-from texlate.compile.project.mainfile import _MAIN_TEX_SUFFIXES
-from texlate.compile.project.prepare import iter_project_files, read_tex_safe
+from texlate.compile.project.slot_audit import machine_slot_audit
 from texlate.core.sandbox import find_tool, run_process
-from texlate.core.texscan import CITE_FAMILY_RE, CMD_BOUNDARY, live_tex
 from texlate.core.text import CJK_RX
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
 __all__ = [
@@ -42,8 +35,6 @@ __all__ = [
     "judge",
     "judge_compile",
     "log_died_mid_doc",
-    "machine_slot_audit",
-    "paired_slot_diff",
     "pdf_text_stats",
 ]
 
@@ -51,62 +42,14 @@ CLEAN_ERR_MAX: Final = 3
 CJK_MIN_CHARS: Final = 20
 DEAD_GLYPH_MIN: Final = 20
 
-_MISSCHAR_GATE: Final = name_pattern(REDLINES_BY_ID["missing_char"].judge)
-_MISSCHAR_ENGINE_NAME: Final = name_pattern(REDLINES_BY_ID["missing_char"].engine)[0]
-_MISSCHAR_NULLFONT: Final = name_pattern(REDLINES_BY_ID["missing_char_nullfont"].judge)
-_MISSCHAR_SWEEP: Final = cast(
-    "LayerSpec", REDLINES_BY_ID["missing_char_sweep"].judge
-).name
-_THM_RESTATE: Final = name_pattern(REDLINES_BY_ID["restatable_loss"].judge)
-_THM_RESTATE_RX: Final = re.compile(_THM_RESTATE[1])
+# 对外 verdict 理由串契约（bench/py/verbs/triage.py 等消费）
+_MISSCHAR_REASON: Final = "missing_character"
+_MISSCHAR_ENGINE_NAME: Final = "missing_chars"
+_MISSCHAR_NULLFONT_NOTE: Final = "missing_character_nullfont"
+_MISSCHAR_SWEEP_NOTE: Final = "missing_character_sweep"
 
 _DIED_MID_DOC_RX: Final = re.compile(
     r"Emergency stop|cannot \\read|Fatal error|job aborted|makes \d+ errors"
-)
-_RESTATABLE_HDR_RX: Final = re.compile(
-    r"\\begin\s*\{restatable\*?\}\s*(?:\[[^\]]*\])?\s*"
-    r"\{([^{}]*)\}(?:\s*\{([^{}]*)\})?"
-)
-_HDR_NONASCII_RX: Final = re.compile(r"[^\x00-\x7f]")
-_MACHINE_SLOT_RXS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
-    ("env", re.compile(r"\\(?:begin|end)\s*\{([^{}\n]*)\}")),
-    ("restatable", _RESTATABLE_HDR_RX),
-    (
-        "ref",
-        re.compile(r"\\(?:label|ref|eqref|pageref|autoref)\*?\s*\{([^{}\n]*)\}"),
-    ),
-    (
-        "bib",
-        re.compile(
-            r"\\(?:bibliography|addbibresource)\s*"
-            r"(?:\[[^\]\n]*\]\s*)?\{([^{}\n]*)\}"
-        ),
-    ),
-    (
-        "csname",
-        re.compile(r"\\csname" + CMD_BOUNDARY + r"\s*(.*?)\\endcsname", re.DOTALL),
-    ),
-    (
-        "path",
-        re.compile(
-            r"\\(?:include|includegraphics)\*?\s*"
-            r"(?:\[[^\]\n]*\]\s*)*\{([^{}\n]*)\}"
-        ),
-    ),
-    (
-        "input",
-        re.compile(
-            r"\\input"
-            + CMD_BOUNDARY
-            + r"\s*(?:\{([^{}\n]*)\}|\"([^\"\n]*)\"|([^\s{}%\\]+))"
-        ),
-    ),
-)
-_MACHINE_SLOT_MAX: Final = 20
-_SLOT_KEYLIST_KINDS: Final = frozenset({"cite", "bib"})
-_AUDIT_SLOT_RXS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
-    *_MACHINE_SLOT_RXS,
-    ("cite", CITE_FAMILY_RE),
 )
 
 
@@ -149,48 +92,6 @@ def log_died_mid_doc(full_log: str) -> str | None:
     """Log 全文查致命中止标记 → 命中词素或 ``None``。"""
     m = _DIED_MID_DOC_RX.search(full_log)
     return m.group(0) if m else None
-
-
-def _iter_slot_groups(
-    src: str, rxs: tuple[tuple[str, re.Pattern[str]], ...]
-) -> Iterator[tuple[str, re.Match[str], int]]:
-    view = live_tex(src)
-    for kind, rx in rxs:
-        for m in rx.finditer(view):
-            for i, g in enumerate(m.groups(), start=1):
-                if g is not None:
-                    yield kind, m, i
-
-
-def _slot_scan(
-    src: str, rxs: tuple[tuple[str, re.Pattern[str]], ...]
-) -> list[tuple[str, str]]:
-    hits: list[tuple[str, str]] = []
-    seen: re.Match[str] | None = None
-    for kind, m, i in _iter_slot_groups(src, rxs):
-        if m is not seen and _HDR_NONASCII_RX.search(m.group(i)):
-            hits.append((kind, src[m.start(i) : m.end(i)]))
-            seen = m
-    return hits
-
-
-def machine_slot_audit(workdir: Path) -> list[str]:
-    """审计工作树 ``.tex/.ltx`` 中机位实参非 ASCII 污染 → note 列表。"""
-    hits: list[str] = []
-    for tex in sorted(iter_project_files(workdir, _MAIN_TEX_SUFFIXES)):
-        src = read_tex_safe(tex)
-        if src is None:
-            continue
-        hits.extend(
-            f"machine_slot_nonascii:{kind}:{tex.name}:{arg!r}"
-            for kind, arg in _slot_scan(src, _AUDIT_SLOT_RXS)
-        )
-        if len(hits) >= _MACHINE_SLOT_MAX:
-            break
-    notes = hits[:_MACHINE_SLOT_MAX]
-    if len(hits) > _MACHINE_SLOT_MAX:
-        notes.append(f"machine_slot_nonascii:capped@{_MACHINE_SLOT_MAX}")
-    return notes
 
 
 def _signal_attribution(res: CompRes) -> int | None:
@@ -238,9 +139,7 @@ def _timeout_verdict(v: Verdict, res: CompRes, pl: ParsedLog) -> Verdict:
             _error_composition(v, pl, fcat, fpay)
         return v
     cat, _pay = classify_parsed_log(pl, timed_out=True)
-    if cat == "timeout" and (
-        is_runaway_output(pl.raw_text) or is_runaway_output(res.stdout_tail)
-    ):
+    if cat == "timeout" and (pl.runaway_output or is_runaway_output(res.stdout_tail)):
         cat = "runaway_output"
     v.category = cat
     return v
@@ -266,45 +165,46 @@ def _cjk_render_check(v: Verdict, res: CompRes, *, net_missing: int) -> None:
             v.notes.append("cjk_unverified(pdftotext absent)")
 
 
-def _apply_log_probes(
+def _apply_log_probes(  # noqa: PLR0913 -- 终审日志探针显式参数
     v: Verdict,
     res: CompRes,
     pl: ParsedLog,
     *,
     expect_cjk: bool,
     baseline_missing_chars: int = 0,
+    audit_slots: bool = True,
 ) -> int:
     ws = pl.warnings
     v.missing_chars = ws.misschar_gate
     net_missing = max(0, ws.misschar_gate - max(0, baseline_missing_chars))
     if ws.misschar_nullfont:
-        v.notes.append(f"{_MISSCHAR_NULLFONT[0]}×{ws.misschar_nullfont}")
+        v.notes.append(f"{_MISSCHAR_NULLFONT_NOTE}×{ws.misschar_nullfont}")
     if ws.misschar_sweep:
-        v.notes.append(f"{_MISSCHAR_SWEEP}×{ws.misschar_sweep}")
+        v.notes.append(f"{_MISSCHAR_SWEEP_NOTE}×{ws.misschar_sweep}")
     if expect_cjk and net_missing > 0:
-        v.reasons.append(f"{_MISSCHAR_GATE[0]}×{net_missing}")
+        v.reasons.append(f"{_MISSCHAR_REASON}×{net_missing}")
     elif expect_cjk and ws.misschar_gate > 0 and baseline_missing_chars > 0:
         v.notes.append(
             f"baseline_missing_chars_exempt:{ws.misschar_gate}<={baseline_missing_chars}"
         )
-    full_log = pl.raw_text or log_text_of(res)
-    if _THM_RESTATE_RX.search(full_log):
-        v.notes.append(_THM_RESTATE[0])
-    if res.workdir is not None:
+    if WarningKind.THM_RESTATE in ws.kinds:
+        v.notes.append(WarningKind.THM_RESTATE.value)
+    if audit_slots and res.workdir is not None:
         v.notes.extend(machine_slot_audit(res.workdir))
-    if res.has_pdf and (hit := log_died_mid_doc(full_log)):
+    if res.has_pdf and pl.died_mid_doc is not None:
         v.reasons.append("died_mid_doc")
-        v.notes.append(f"died:{hit}")
+        v.notes.append(f"died:{pl.died_mid_doc}")
     return net_missing
 
 
-def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
+def judge_compile(  # noqa: C901, PLR0912, PLR0913 -- 判定分支顺序直铺
     res: CompRes,
     *,
     expect_cjk: bool = False,
     log_text: str = "",
     baseline_pdf_bytes: int | None = None,
     baseline_missing_chars: int = 0,
+    audit_slots: bool = True,
 ) -> Verdict:
     """``CompRes`` → 唯一终态裁决 ``Verdict``（零二次日志解析）。"""
     if log_text and not isinstance(res.parsed_log, ParsedLog):
@@ -318,7 +218,7 @@ def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
     v.warnings_hit = [
         hit
         for hit in pl.warnings.engine_hits
-        if not (exempt_misschar and hit in {_MISSCHAR_GATE[0], _MISSCHAR_ENGINE_NAME})
+        if not (exempt_misschar and hit in {_MISSCHAR_REASON, _MISSCHAR_ENGINE_NAME})
     ]
     if res.timed_out:
         return _timeout_verdict(v, res, pl)
@@ -364,6 +264,7 @@ def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
         pl,
         expect_cjk=expect_cjk,
         baseline_missing_chars=baseline_missing_chars,
+        audit_slots=audit_slots,
     )
 
     if expect_cjk:
@@ -378,47 +279,3 @@ def judge_compile(  # noqa: C901, PLR0912 -- 判定分支顺序直铺
 
 
 judge = judge_compile
-
-
-# ================================================================ 配对机位 diff
-def _slot_args(
-    src: str, rxs: tuple[tuple[str, re.Pattern[str]], ...]
-) -> list[tuple[str, str]]:
-    return [
-        (kind, src[m.start(i) : m.end(i)]) for kind, m, i in _iter_slot_groups(src, rxs)
-    ]
-
-
-def _slot_arg_multiset(
-    src: str, rxs: tuple[tuple[str, re.Pattern[str]], ...]
-) -> Counter[tuple[str, str]]:
-    ms: Counter[tuple[str, str]] = Counter()
-    for kind, arg in _slot_args(src, rxs):
-        if kind in _SLOT_KEYLIST_KINDS:
-            for raw in arg.split(","):
-                key = raw.strip()
-                if key:
-                    ms[(kind, key)] += 1
-        else:
-            ms[(kind, arg)] += 1
-    return ms
-
-
-def paired_slot_diff(src_tex: str, zh_tex: str, rel: str) -> list[str]:
-    """src/zh 机位实参配对 diff：splice 后逐文件对账 → note 列表。"""
-    src_ms = _slot_arg_multiset(src_tex, _AUDIT_SLOT_RXS)
-    zh_ms = _slot_arg_multiset(zh_tex, _AUDIT_SLOT_RXS)
-    notes = [
-        f"slot_arg_missing:{kind}:{rel}:{arg!r}"
-        for (kind, arg), n in sorted((src_ms - zh_ms).items())
-        for _ in range(n)
-    ]
-    notes.extend(
-        f"slot_arg_extra:{kind}:{rel}:{arg!r}"
-        for (kind, arg), n in sorted((zh_ms - src_ms).items())
-        for _ in range(n)
-    )
-    if len(notes) > _MACHINE_SLOT_MAX:
-        notes = notes[:_MACHINE_SLOT_MAX]
-        notes.append(f"slot_arg_missing:capped@{_MACHINE_SLOT_MAX}")
-    return notes

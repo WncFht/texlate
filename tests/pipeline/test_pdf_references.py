@@ -98,7 +98,7 @@ def test_zip_zh_sources_streams_assets_and_scrubs_tex(
     (zh_dir / "figs").mkdir(parents=True)
     # 含失衡锚点的 .tex 须经缓冲剥锚；含相同标记字节的非 .tex 资产须原样流式打包。
     (zh_dir / "main.tex").write_text(
-        "\\documentclass{article}\\begin{document}\\TLXCB{0}text\\end{document}",
+        "\\documentclass{article}\\begin{document}\\TlxSB{1}text\\end{document}",
         encoding="utf-8",
     )
     pdf_blob = b"%PDF-1.4\n\x00\xffTLXC\x80\n"
@@ -122,7 +122,7 @@ def test_zip_zh_sources_streams_assets_and_scrubs_tex(
 
     assert read_paths == ["main.tex"]
     with zipfile.ZipFile(zip_path) as zf:
-        assert "TLXCB" not in zf.read("main.tex").decode("utf-8")
+        assert "TlxSB" not in zf.read("main.tex").decode("utf-8")
         assert zf.read("figs/fig.pdf") == pdf_blob
         assert zf.read("figs/fig.png") == png_blob
         assert zf.read("refs.bib") == bib_blob

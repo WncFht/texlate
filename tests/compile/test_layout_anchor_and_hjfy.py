@@ -19,21 +19,18 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pymupdf
 import pytest
 from pypdf import PdfReader
-from pypdf.generic import ContentStream
 
 import texlate.compile.engine.base as eng_mod
 import texlate.compile.engine.hjfy as hjfy_mod
 import texlate.core.sandbox as sb
 from texlate.compile import toolchain
-from texlate.compile.align import build_alignment, compute_seqpos
-from texlate.compile.align.stream import _char_stream
 from texlate.compile.engine import (
     HJFY_CJK_DEFAULT_LANG,
     HJFY_ZH_LOCALIZATION,
@@ -73,6 +70,16 @@ def _clear_probe_caches() -> Iterator[None]:
     sb._kpathsea_dirs.cache_clear()  # noqa: SLF001
 
 
+def _parse_pos_pairs(path: Path) -> dict[str, set[int]]:
+    """解析 ``texlate-geomap.pos`` 中各事件类型（SB/SE/MB/ME）出现的 ID 集合。"""
+    seen: dict[str, set[int]] = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        parts = line.split()
+        if len(parts) == 10:  # noqa: PLR2004
+            seen.setdefault(parts[0], set()).add(int(parts[1]))
+    return seen
+
+
 def _find_real_hjfy() -> str | None:
     env_bin = os.environ.get("HJFY_PDFLATEX_BIN")
     if env_bin and Path(env_bin).is_file():
@@ -80,25 +87,16 @@ def _find_real_hjfy() -> str | None:
     return toolchain.resolve_tool("hjfy-pdflatex")
 
 
-def _assert_balanced_bdc_emc(pdf_path: Path) -> tuple[int, int]:
-    """解析 PDF 页面内容流，校验全页 ``BDC``/``EMC`` 深度永不为负且归零，返回 ``(总 BDC 数, /TLXC 数)``。"""
-    reader = PdfReader(str(pdf_path))
-    total_bdc = 0
-    total_tlxc = 0
-    for page_idx, page in enumerate(reader.pages):
-        stream = ContentStream(page.get_contents(), reader)
-        depth = 0
-        for operands, operator in stream.operations:
-            if operator in (b"BDC", b"BMC"):
-                depth += 1
-                total_bdc += 1
-                if operands and str(operands[0]) == "/TLXC":
-                    total_tlxc += 1
-            elif operator == b"EMC":
-                depth -= 1
-                assert depth >= 0, f"page {page_idx + 1} 出现未配对的多余 EMC"
-        assert depth == 0, f"page {page_idx + 1} 结束时仍有 {depth} 层未闭合 BDC/BMC"
-    return total_bdc, total_tlxc
+def _pdftotext(pdf_path: Path) -> str:
+    exe = shutil.which("pdftotext")
+    if exe is None:
+        pytest.skip("pdftotext not installed")
+    return subprocess.run(  # noqa: S603 -- 已通过 shutil.which 解析绝对路径
+        [exe, "-enc", "UTF-8", str(pdf_path), "-"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
 
 
 def _bind_sources(cmd: list[str]) -> set[str]:
@@ -122,25 +120,24 @@ def test_inject_anchor_preamble_idempotent_and_one_hop_input(tmp_path: Path) -> 
     main = tmp_path / "main.tex"
     main.write_text(
         "\\documentclass{article}\n"
-        "\\abstract{\\TLXCB{50000}Preamble abstract text.\\TLXCE{}}\n"
+        "\\abstract{Preamble abstract text.}\n"
         "\\begin{document}\nHello.\n\\end{document}\n",
         encoding="utf-8",
     )
     r1 = inject_anchor_preamble(tmp_path, "main.tex")
     assert r1["status"] == "injected"
     body1 = main.read_text(encoding="utf-8")
-    assert "% texlate: safe /TLXC marked-content anchors" in body1
-    assert r"\DeclareRobustCommand{\TLXCB}" in body1
-    assert r"\DeclareRobustCommand{\TLXCE}[1]" in body1
+    assert "% texlate: geomap v2" in body1
+    assert r"\DeclareRobustCommand{\TLXCB}" not in body1
+    assert r"\DeclareRobustCommand{\TLXCE}" not in body1
+    assert r"\protected\def\TlxSB#1" in body1
     assert r"\pdfstringdefDisableCommands" in body1
-    # R1-M1: 锚点导言必须插在 \documentclass 之后、导言区 \abstract{...} 之前
-    assert body1.index(r"\DeclareRobustCommand{\TLXCB}") < body1.index(r"\abstract{")
+    assert body1.index(r"\protected\def\TlxSB#1") < body1.index(r"\abstract{")
 
     r2 = inject_anchor_preamble(tmp_path, "main.tex")
     assert r2["status"] == "already"
     assert main.read_text(encoding="utf-8") == body1
 
-    # 一跳 \input 前导子件
     hop_dir = tmp_path / "hop"
     hop_dir.mkdir()
     (hop_dir / "preamble.tex").write_text(
@@ -150,7 +147,7 @@ def test_inject_anchor_preamble_idempotent_and_one_hop_input(tmp_path: Path) -> 
     r3 = inject_anchor_preamble(hop_dir, "main.tex")
     assert r3["status"] == "injected"
     assert r3["target"] == "preamble.tex"
-    assert "% texlate: safe /TLXC" in (hop_dir / "preamble.tex").read_text(
+    assert "% texlate: geomap v2" in (hop_dir / "preamble.tex").read_text(
         encoding="utf-8"
     )
 
@@ -178,7 +175,7 @@ def test_apply_shared_layout_policy_matrix(tmp_path: Path) -> None:
     )
     en_txt = (en_dir / "main.tex").read_text(encoding="utf-8")
     assert en_info["preamble"] == {"status": "skipped"}
-    assert "% texlate: safe /TLXC" in en_txt
+    assert "% texlate: geomap v2" in en_txt
     assert "emergencystretch" not in en_txt
     assert "TeXlate@thmtwin" not in en_txt
     assert "texlate@endfloatbox" not in en_txt
@@ -199,7 +196,7 @@ def test_apply_shared_layout_policy_matrix(tmp_path: Path) -> None:
     hjfy_txt = (hjfy_dir / "main.tex").read_text(encoding="utf-8")
     assert "wrapfloats_demoted" not in hjfy_info
     assert r"\ifdim\emergencystretch<1.5em\emergencystretch=1.5em\fi" in hjfy_txt
-    assert "% texlate: safe /TLXC" in hjfy_txt
+    assert "% texlate: geomap v2" in hjfy_txt
     assert "TeXlate@thmtwin" not in hjfy_txt
     assert "texlate@endfloatbox" not in hjfy_txt
     assert "floatpagefraction" not in hjfy_txt
@@ -217,7 +214,7 @@ def test_apply_shared_layout_policy_matrix(tmp_path: Path) -> None:
     assert xe_info["wrapfloats_demoted"] == 1
     assert r"\ifdim\emergencystretch<1.5em\emergencystretch=1.5em\fi" in xe_txt
     assert "TeXlate@thmtwin" in xe_txt
-    assert "% texlate: safe /TLXC" in xe_txt
+    assert "% texlate: geomap v2" in xe_txt
     assert "wrapfigure" not in xe_txt
     assert "texlate@endfloatbox" not in xe_txt
     assert "floatpagefraction" not in xe_txt
@@ -244,7 +241,7 @@ def test_prepare_build_forwards_expect_cjk_engine_family_and_seq_marks(
     )
     assert "mark_style" not in en_out
     en_txt = (en_dir / "main.tex").read_text(encoding="utf-8")
-    assert "% texlate: safe /TLXC" in en_txt
+    assert "% texlate: geomap v2" in en_txt
     assert "tlx@zh@localize" not in en_txt
     assert "emergencystretch" not in en_txt
 
@@ -253,7 +250,7 @@ def test_prepare_build_forwards_expect_cjk_engine_family_and_seq_marks(
     (zh_dir / "main.tex").write_text(base_tex, encoding="utf-8")
     prepare_build(zh_dir, "main.tex", "hjfy-pdflatex", expect_cjk=True, seq_marks=True)
     zh_txt = (zh_dir / "main.tex").read_text(encoding="utf-8")
-    assert "% texlate: safe /TLXC" in zh_txt
+    assert "% texlate: geomap v2" in zh_txt
     assert "tlx@zh@localize" in zh_txt
     assert "emergencystretch" in zh_txt
     assert "TeXlate@thmtwin" not in zh_txt
@@ -264,7 +261,7 @@ def test_prepare_build_forwards_expect_cjk_engine_family_and_seq_marks(
     (xe_dir / "main.tex").write_text(base_tex, encoding="utf-8")
     prepare_build(xe_dir, "main.tex", "xelatex", expect_cjk=True, seq_marks=True)
     xe_txt = (xe_dir / "main.tex").read_text(encoding="utf-8")
-    assert "% texlate: safe /TLXC" in xe_txt
+    assert "% texlate: geomap v2" in xe_txt
     assert "{ctex}" in xe_txt
     assert "TeXlate@thmtwin" in xe_txt
     assert "wrapfigure" not in xe_txt
@@ -514,28 +511,28 @@ def test_real_hjfy_r1_anchor_babel_cleveref_bookmarks_and_fonts(
         "\\begin{document}\n"
         "\\begin{abstract}这是摘要内容，用于校验本地化标题。\\end{abstract}\n"
         "\\section{引言}\\label{sec:intro}\n\n"
-        "\\leavevmode\\TLXCB{50001}第一段包含宋体正文、\\textbf{粗宋体}、"
+        "\\TlxSB{1}第一段包含宋体正文、\\textbf{粗宋体}、"
         "\\textsf{无衬线黑体 \\textbf{粗黑体}}、\\texttt{等宽中文}与\\textit{楷体斜体}。"
-        "引用\\cref{sec:intro}、\\Cref{fig:one}、\\cref{tab:one}、\\cref{eq:one}与\\cref{thm:one}。\\TLXCE{}\n\n"
-        "\\noindent\\TLXCB{50002}无缩进段落测试，校验锚点在水平模式发射。\\TLXCE{}\n\n"
-        "\\TLXCB{50003}\\[ x = 1 \\]\\TLXCE{}\n\n"
+        "引用\\cref{sec:intro}、\\Cref{fig:one}、\\cref{tab:one}、\\cref{eq:one}与\\cref{thm:one}。\\TlxSE{}\n\n"
+        "\\noindent\\TlxSB{2}无缩进段落测试，校验锚点在水平模式发射。\\TlxSE{}\n\n"
+        "\\[ x = 1 \\]\n\n"
         "\\begin{equation}\\label{eq:one} E = mc^2 \\end{equation}\n"
         "\\begin{theorem}\\label{thm:one} 这是一个测试定理。\\end{theorem}\n"
         "\\begin{itemize}\n"
-        "  \\item \\leavevmode\\TLXCB{50004}列表项正文内容。\\TLXCE{}\n"
+        "  \\item \\TlxSB{4}列表项正文内容。\\TlxSE{}\n"
         "\\end{itemize}\n"
         "\\begin{table}[ht]\n"
         "  \\centering\n"
         "  \\begin{tabular}{ll}\n"
-        "    \\rowcolor{gray!15}\\multicolumn{2}{c}{\\TLXCB{50005}合并表头\\TLXCE{}} \\\\\n"
-        "    \\TLXCB{50006}左列数值\\TLXCE{} & \\TLXCB{50007}右列数值\\TLXCE{} \\\\\n"
+        "    \\rowcolor{gray!15}\\multicolumn{2}{c}{合并表头} \\\\\n"
+        "    左列数值 & 右列数值 \\\\\n"
         "  \\end{tabular}\n"
         "  \\caption{示例表格}\\label{tab:one}\n"
         "\\end{table}\n"
-        "\\leavevmode\\TLXCB{50008}包含嵌套脚注的段落\\footnote{\\TLXCB{50009}脚注内独立锚点正文。\\TLXCE{}}以及后续文字。\\TLXCE{}\n\n"
-        "\\section{\\TLXCB{50010}保护宏书签测试\\TLXCE{}}\\label{sec:two}\n\n"
-        "\\leavevmode\\TLXCB{50011}第二节正文，内嵌跳过数学锚点$\\TLXCB{50012}y=2\\TLXCE{}$以及后续空格测试："
-        "referring to\\TLXCE{} \\hyperref[sec:intro]{the first section}。\n"
+        "\\TlxSB{8}包含嵌套脚注的段落\\footnote{\\TlxSB{9}脚注内独立锚点正文。\\TlxSE{}}以及后续文字。\\TlxSE{}\n\n"
+        "\\section{\\TlxSB{10}保护宏书签测试\\TlxMB{10}\\texorpdfstring{$z$}{z}\\TlxME{10}\\TlxSE{}}\\label{sec:two}\n\n"
+        "\\TlxSB{11}第二节正文，内嵌数学$y=2$以及后续空格测试："
+        "referring to \\hyperref[sec:intro]{the first section}。\\TlxSE{}\n"
         "\\begin{figure}[ht]\\centering\\fbox{图框}\\caption{第一张图}\\label{fig:one}\\end{figure}\n"
         "\\selectlanguage{english}\n"
         "\\begin{figure}[ht]\\centering\\fbox{图框二}\\caption{切语后的图}\\label{fig:two}\\end{figure}\n"
@@ -554,50 +551,31 @@ def test_real_hjfy_r1_anchor_babel_cleveref_bookmarks_and_fonts(
     assert v.status == "clean", f"verdict={v}, log={res.log_text[-1200:]}"
     assert "Token not allowed in a PDF string" not in res.log_text
 
-    # 1) 书签 0 乱码检查（pymupdf doc.get_toc()）
-    doc = pymupdf.open(res.pdf)
-    try:
-        toc = doc.get_toc()
-        titles = [row[1] for row in toc]
-        assert titles == ["引言", "保护宏书签测试"], f"unexpected TOC: {toc}"
-        for title in titles:
-            assert "/TLXC" not in title
-            assert "BDC" not in title
-            assert "EMC" not in title
-            assert "pdfliteral" not in title
-
-        full_text = "\n".join(page.get_text() for page in doc)
-        for token in ("摘要", "第1节", "图1", "表1", "式(1)", "定理1", "图2"):
-            assert token in full_text, (
-                f"missing localized token {token!r} in:\n{full_text}"
-            )
-        assert "Figure 1" not in full_text
-        assert "Figure 2" not in full_text
-        assert "Table 1" not in full_text
-        # R1-B1: \TLXCE{} 保持 State M，绝不吞掉与后续 \hyperref 之间的空格（归一化行折换行后校验）
-        flat_text = " ".join(full_text.split())
-        assert "referring to the first section" in flat_text
-
-        # 验证嵌入式 CJK 字体多样化（Serif + Sans + Mono + Italic 均生效）
-        hjfy_fonts = {f[3] for page in doc for f in page.get_fonts() if "HJFY" in f[3]}
-        min_distinct_cjk_fonts = 4
-        assert len(hjfy_fonts) >= min_distinct_cjk_fonts, f"HJFY fonts: {hjfy_fonts}"
-    finally:
-        doc.close()
-
-    # 2) BDC/EMC 100% 配对 + 锚点提取（vmode 50003 与内嵌 mmode 50012 安全跳过，其余全中）
-    _total_bdc, total_tlxc = _assert_balanced_bdc_emc(res.pdf)
-    assert total_tlxc >= 8  # noqa: PLR2004
-    cs = _char_stream(res.pdf, collect_marks=True)
-    marks = cs.marks
-    vmode_skipped_seq = 3
-    mmode_skipped_seq = 12
-    for expected_seq in (1, 2, 4, 5, 6, 7, 8, 9, 11):
-        assert expected_seq in marks, (
-            f"seq {expected_seq} missing from marks {sorted(marks)}"
+    reader = PdfReader(str(res.pdf))
+    titles = [item.title for item in reader.outline if hasattr(item, "title")]
+    assert titles == ["引言", "保护宏书签测试z"], f"unexpected TOC: {titles}"
+    for title in titles:
+        assert "Tlx" not in title
+        assert "/TLXC" not in title
+    full_text = _pdftotext(res.pdf)
+    compact_text = "".join(full_text.split())
+    for token in ("摘要", "第1节", "图1", "表1", "式(1)", "定理1", "图2"):
+        assert token in compact_text, (
+            f"missing localized token {token!r} in:\n{full_text}"
         )
-    assert vmode_skipped_seq not in marks
-    assert mmode_skipped_seq not in marks
+    assert "Figure 1" not in full_text
+    assert "Figure 2" not in full_text
+    assert "Table 1" not in full_text
+    flat_text = " ".join(full_text.split())
+    assert "referring to the first section" in flat_text
+    pos_path = tmp_path / "texlate-geomap.pos"
+    assert pos_path.is_file()
+    pairs = _parse_pos_pairs(pos_path)
+    expected_sbs = {1, 2, 4, 8, 9, 10, 11}
+    assert expected_sbs <= pairs.get("SB", set()), pairs
+    assert expected_sbs <= pairs.get("SE", set()), pairs
+    assert 10 in pairs.get("MB", set())  # noqa: PLR2004
+    assert 10 in pairs.get("ME", set())  # noqa: PLR2004
 
 
 def test_real_hjfy_reactive_twocolumn_float_sizing(
@@ -638,124 +616,18 @@ def test_real_hjfy_reactive_twocolumn_float_sizing(
     assert "width 550.0pt; limit 469.0pt" in fit_lines[1]
 
 
-def test_real_hjfy_r3_compute_seqpos_unmarked_short_heading_and_caption(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """真实 ``hjfy-pdflatex`` R3 验收：``compute_seqpos`` 精准对齐无标短中文标题（``引言``）与浮动图题。"""
-    bin_path = _find_real_hjfy()
-    if bin_path is None:
-        pytest.skip("hjfy-pdflatex binary not available")
-    monkeypatch.setenv("HJFY_PDFLATEX_BIN", bin_path)
-
-    en_p1 = (
-        "Modern machine learning systems rely on large-scale optimization algorithms "
-        "to train deep neural networks across diverse scientific and engineering domains. "
-        "Understanding convergence stability under large step sizes remains essential."
-    )
-    en_p2 = (
-        "We evaluate our proposed optimization scheme on standard benchmark datasets "
-        "and compare wall-clock runtime, gradient norm stability, and generalization accuracy "
-        "against multiple strong baseline methods in controlled ablation studies."
-    )
-    zh_p1 = (
-        "现代机器学习系统高度依赖大规模优化算法，用于在多元科学与工程领域中训练深度神经网络。"
-        "深入理解大步长条件下的收敛稳定性，对于提升训练效率与数值可靠性仍然具有至关重要的理论意义与实践价值。"
-    )
-    zh_p2 = (
-        "我们在多个标准基准数据集上全面评估所提出的优化方案，并在受控消融实验条件下与多种强基线方法对比"
-        "墙钟运行耗时、梯度范数稳定性以及最终泛化精度等核心评测指标。"
-    )
-    en_chunks = [
-        (0, "Introduction"),
-        (1, en_p1),
-        (2, "Model Architecture Overview"),
-        (3, "Experiments"),
-        (4, en_p2),
-    ]
-    zh_chunks = [
-        (0, "引言"),
-        (1, zh_p1),
-        (2, "模型架构全景对比示意图"),
-        (3, "实验"),
-        (4, zh_p2),
-    ]
-
-    def _build_tex(items: list[tuple[int, str]], *, is_zh: bool) -> str:
-        # 模拟 mark_moving=False：\section 与 \caption 不挂 \TLXCB，正文段落挂 \leavevmode\TLXCB
-        _ = is_zh
-        return (
-            "\\documentclass{article}\n"
-            "\\usepackage{hyperref}\n"
-            "\\begin{document}\n"
-            f"\\section{{{items[0][1]}}}\n\n"
-            f"\\leavevmode\\TLXCB{{50001}}{items[1][1]}\\TLXCE{{}}\n\n"
-            "\\begin{figure}[t]\n"
-            "  \\centering\\fbox{ARCH}\n"
-            f"  \\caption{{{items[2][1]}}}\n"
-            "\\end{figure}\n\n"
-            f"\\section{{{items[3][1]}}}\n\n"
-            f"\\leavevmode\\TLXCB{{50004}}{items[4][1]}\\TLXCE{{}}\n"
-            "\\end{document}\n"
-        )
-
-    en_dir = tmp_path / "en"
-    zh_dir = tmp_path / "zh"
-    en_dir.mkdir()
-    zh_dir.mkdir()
-    (en_dir / "main.tex").write_text(
-        _build_tex(en_chunks, is_zh=False), encoding="utf-8"
-    )
-    (zh_dir / "main.tex").write_text(
-        _build_tex(zh_chunks, is_zh=True), encoding="utf-8"
-    )
-
-    prepare_build(en_dir, "main.tex", "hjfy-pdflatex", expect_cjk=False, seq_marks=True)
-    prepare_build(zh_dir, "main.tex", "hjfy-pdflatex", expect_cjk=True, seq_marks=True)
-
-    eng = HjfyPdflatexEngine()
-    en_res = eng.compile(en_dir, "main.tex", passes=2, timeout=90.0)
-    zh_res = eng.compile(zh_dir, "main.tex", passes=2, timeout=90.0)
-    assert en_res.has_pdf
-    assert en_res.pdf is not None
-    assert zh_res.has_pdf
-    assert zh_res.pdf is not None
-    assert judge_compile(en_res, expect_cjk=False).status == "clean"
-    assert judge_compile(zh_res, expect_cjk=True).status == "clean"
-
-    align = build_alignment(en_res.pdf, zh_res.pdf)
-    dual_chunks = [
-        {"seq": seq, "en": en_txt, "zh": zh_txt}
-        for (seq, en_txt), (_, zh_txt) in zip(en_chunks, zh_chunks, strict=True)
-    ]
-    seqpos = compute_seqpos(
-        en_res.pdf, zh_res.pdf, dual_chunks, pairs=align.get("pairs")
-    )
-
-    for seq in (0, 1, 2, 3, 4):
-        entry = seqpos.get(str(seq))
-        assert entry is not None, f"seq {seq} 未对位: {seqpos}"
-        assert "o" in entry, f"seq {seq} 缺原文位置: {entry}"
-        assert "t" in entry, f"seq {seq} 缺译文位置: {entry}"
-        assert entry["o"]["page"] == 1
-        assert entry["t"]["page"] == 1
-    # 顺序性验证：引言(0) < 第一段(1) < 实验(3) < 第二段(4)
-    assert seqpos["0"]["t"]["fraction"] < seqpos["1"]["t"]["fraction"]
-    assert seqpos["1"]["t"]["fraction"] < seqpos["3"]["t"]["fraction"]
-    assert seqpos["3"]["t"]["fraction"] < seqpos["4"]["t"]["fraction"]
-
-
 @pytest.mark.integration
 @pytest.mark.skipif(shutil.which("xelatex") is None, reason="xelatex not installed")
 def test_real_xelatex_anchor_preamble_and_bookmarks(tmp_path: Path) -> None:
-    """真实 ``xelatex`` 路径：同一套 ``\\TLXCB``/``\\TLXCE{}`` 自动走 ``\\special{pdf:code ...}``，书签 0 乱码且空格与嵌套栈完整。"""
+    """真实 ``xelatex`` 路径：``geomap v2`` 锚点导言无书签乱码且空格完整。"""
     tex = (
         "\\documentclass{article}\n"
         "\\usepackage{hyperref}\n"
         "\\begin{document}\n"
-        "\\section{\\TLXCB{50001}引言\\TLXCE{}}\\label{sec:1}\n\n"
-        "\\leavevmode\\TLXCB{50002}XeLaTeX 路径下的中文正文测试段落，包含足够数量的中文字符以通过质量门禁校验，"
-        "内嵌数学跳过$\\TLXCB{50003}a+b\\TLXCE{}$且保留空格：referring to\\TLXCE{} "
-        "\\hyperref[sec:1]{\\TLXCB{50004}the first section\\TLXCE{}}。\n"
+        "\\section{\\TlxSB{10}引言\\TlxSE{}}\\label{sec:1}\n\n"
+        "\\TlxSB{1}XeLaTeX 路径下的中文正文测试段落，包含足够数量的中文字符以通过质量门禁校验，"
+        "内嵌数学$a+b$且保留空格：referring to "
+        "\\hyperref[sec:1]{the first section}。\\TlxSE{}\n"
         "\\end{document}\n"
     )
     (tmp_path / "main.tex").write_text(tex, encoding="utf-8")
@@ -768,32 +640,25 @@ def test_real_xelatex_anchor_preamble_and_bookmarks(tmp_path: Path) -> None:
     assert judge_compile(res, expect_cjk=True).status == "clean"
     assert "Token not allowed in a PDF string" not in res.log_text
 
-    doc = pymupdf.open(res.pdf)
-    try:
-        assert [row[1] for row in doc.get_toc()] == ["引言"]
-        full_text = "\n".join(page.get_text() for page in doc)
-        # R1-B1: State M 保留 to 与 the 之间的空格
-        assert "referring to the first section" in full_text
-    finally:
-        doc.close()
-
-    _total_bdc, total_tlxc = _assert_balanced_bdc_emc(res.pdf)
-    assert total_tlxc >= 2  # noqa: PLR2004
-    cs = _char_stream(res.pdf, collect_marks=True)
-    marks = cs.marks
-    assert 2 in marks  # noqa: PLR2004
-    assert 4 in marks  # noqa: PLR2004
-    # R1-M2: 内层 mmode 锚点安全压 0 跳过，不提前闭合外层 50002 的 BDC
-    assert 3 not in marks  # noqa: PLR2004
+    reader = PdfReader(str(res.pdf))
+    titles = [item.title for item in reader.outline if hasattr(item, "title")]
+    assert titles == ["引言"]
+    assert "referring to the first section" in _pdftotext(res.pdf)
+    pos_path = tmp_path / "texlate-geomap.pos"
+    assert pos_path.is_file()
+    pairs = _parse_pos_pairs(pos_path)
+    assert {1, 10} <= pairs.get("SB", set()), pairs
+    assert {1, 10} <= pairs.get("SE", set()), pairs
 
 
 def test_anchor_and_hjfy_constants_sanity() -> None:
     """核心常量结构契约守卫。"""
-    assert r"\def\@tlx@stk{}" in ANCHOR_PREAMBLE
-    assert r"\DeclareRobustCommand{\TLXCE}[1]" in ANCHOR_PREAMBLE
-    assert r"\let\TLXCB\@gobble\let\TLXCE\@gobble" in ANCHOR_PREAMBLE
-    assert r"\ifdefined\pdfliteral" in ANCHOR_PREAMBLE
-    assert r"\special{pdf:code /TLXC <</MCID #1>> BDC}" in ANCHOR_PREAMBLE
+    assert r"\TLXCB" not in ANCHOR_PREAMBLE
+    assert r"\TLXCE" not in ANCHOR_PREAMBLE
+    assert r"/TLXS" not in ANCHOR_PREAMBLE
+    assert r"\protected\def\TlxSB#1" in ANCHOR_PREAMBLE
+    assert r"\let\TlxSB\@gobble\let\TlxSE\@gobble" in ANCHOR_PREAMBLE
+    assert r"\ifdefined\pdfsavepos" in ANCHOR_PREAMBLE
     assert (
         r"\@ifundefined{abstractname}{}{\def\abstractname{摘要}}"
         in HJFY_ZH_LOCALIZATION

@@ -1,4 +1,4 @@
-r"""TeX ``.log`` 单遍结构化解析与红线信号表。"""
+r"""TeX ``.log`` 真单遍结构化解析与 ``WarningKind`` 统一枚举。"""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import os
 import re
 from contextlib import suppress
 from dataclasses import dataclass, field
+from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING, Final, Protocol
@@ -13,7 +14,6 @@ from typing import TYPE_CHECKING, Final, Protocol
 from texlate.compile.contracts import (
     DOS_EPS_MAGIC,
     DRIVER_FATAL_RE,
-    PS_CONVERT_EXTS,
     PS_GRAPHIC_EXTS,
     driver_fatal_line,
 )
@@ -44,12 +44,10 @@ __all__ = [
     "MAX_WARN_SAMPLES",
     "NONERR_FILELINE_RE",
     "POST_LINES",
-    "PS_CONVERT_EXTS",
     "PS_GRAPHIC_EXTS",
-    "REDLINES_BY_ID",
-    "LayerSpec",
     "LogErrorRecord",
     "ParsedLog",
+    "WarningKind",
     "WarningSummary",
     "driver_fatal_line",
     "is_dos_eps",
@@ -59,7 +57,6 @@ __all__ = [
     "log_text_of",
     "looks_like_input_file",
     "match_error_line",
-    "name_pattern",
     "parse_comp_log",
     "parse_log_file",
     "parse_log_text",
@@ -67,156 +64,25 @@ __all__ = [
     "update_file_stack",
 ]
 
-# ================================================================ 红线信号单源表
-_MISSCHAR_WINDOW: Final = (
-    r"(?:(?!Missing character|in font )[^\n]){0,90}?"
-    r"(?:\n(?:(?!Missing character|in font )[^\n]){0,90}?)?"
-)
-_MISSCHAR_GATE: Final = (
-    r"Missing character:(?!" + _MISSCHAR_WINDOW + r"in font nullfont)"
-)
-_MISSCHAR_NULLFONT_PROBE: Final = (
-    r"Missing character:(?=" + _MISSCHAR_WINDOW + r"in font nullfont)"
-)
 
+class WarningKind(StrEnum):
+    """全编译栈唯一告警/红线枚举（统一 engine / rules / logattr / judge 四层）。"""
 
-@dataclass(frozen=True, slots=True)
-class LayerSpec:
-    """某消费层对一条红线概念的发射名与检索模式。"""
+    INVALID_UTF8 = "invalid_utf8"
+    FFFD_GLYPH = "fffd_glyph"
+    MISSING_CHAR = "missing_char"
+    MISSING_CHAR_NULLFONT = "missing_char_nullfont"
+    MISSING_CHAR_CJK = "missing_char_cjk"
+    MISSING_GRAPHIC = "missing_graphic"
+    DEGRADED_FILE = "degraded_file"
+    OVERFULL_HBOX = "overfull_hbox"
+    OVERFULL_VBOX = "overfull_vbox"
+    FLOAT_TOO_LARGE = "float_too_large"
+    UNDEF_REF = "undef_ref"
+    BBL_VERSION = "bbl_version"
+    RERUN = "rerun"
+    THM_RESTATE = "thm_restate_loaded"
 
-    name: str
-    pattern: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class _RedLine:
-    id: str
-    engine: LayerSpec | None = None
-    rules: LayerSpec | None = None
-    logattr: LayerSpec | None = None
-    logattr_redline: bool = False
-    judge: LayerSpec | None = None
-
-
-_REDLINES: Final[tuple[_RedLine, ...]] = (
-    _RedLine(
-        id="invalid_utf8",
-        engine=LayerSpec("invalid_utf8", r"Invalid UTF-8 byte|replaced by U\+FFFD"),
-        rules=LayerSpec(
-            "invalid_utf8",
-            r"Invalid UTF-8 byte|Missing character.*U\+FFFD|replaced by U\+FFFD",
-        ),
-        logattr=LayerSpec("invalid_utf8", r"Invalid UTF-8 byte|replaced by U\+FFFD"),
-        logattr_redline=True,
-    ),
-    _RedLine(
-        id="fffd_glyph",
-        engine=LayerSpec("fffd_glyph", _MISSCHAR_GATE + r'[^\n]*\((?:"|U\+)FFFD\)'),
-        logattr=LayerSpec("fffd_glyph"),
-        logattr_redline=True,
-    ),
-    _RedLine(
-        id="missing_char",
-        engine=LayerSpec("missing_chars", _MISSCHAR_GATE),
-        rules=LayerSpec("missing_char", _MISSCHAR_GATE),
-        logattr=LayerSpec("missing_glyph", r"Missing character:"),
-        logattr_redline=True,
-        judge=LayerSpec("missing_character", _MISSCHAR_GATE),
-    ),
-    _RedLine(
-        id="missing_char_nullfont",
-        logattr=LayerSpec("missing_glyph_nullfont", _MISSCHAR_NULLFONT_PROBE),
-        judge=LayerSpec("missing_character_nullfont", _MISSCHAR_NULLFONT_PROBE),
-    ),
-    _RedLine(
-        id="missing_char_sweep",
-        judge=LayerSpec("missing_character_sweep"),
-    ),
-    _RedLine(
-        id="missing_glyph_cjk",
-        logattr=LayerSpec("missing_glyph_cjk"),
-        logattr_redline=True,
-    ),
-    _RedLine(
-        id="missing_graphic",
-        engine=LayerSpec(
-            "missing_graphic",
-            r"File `[^']+\.(?:pdf|png|jpg|jpeg|eps|mps|bb)' not found"
-            r"|Cannot determine size of graphic|Unknown graphics extension",
-        ),
-        rules=LayerSpec(
-            "missing_graphic",
-            r"File `[^']+\.(eps|png|jpg|pdf)' not found|cannot (find|open) image",
-        ),
-        logattr=LayerSpec(
-            "file_not_found",
-            r"File `[^']+' not found|cannot (?:find|open)|Could not locate",
-        ),
-        logattr_redline=True,
-    ),
-    _RedLine(
-        id="degraded_file",
-        engine=LayerSpec("degraded_file", r"^!.*(?:File|package)[^\n]*not found"),
-        rules=LayerSpec("degraded_file", r"^!+ .*not found"),
-    ),
-    _RedLine(
-        id="overfull_hbox",
-        rules=LayerSpec("overfull_hbox", r"Overfull \\hbox"),
-    ),
-    _RedLine(
-        id="float_too_large",
-        rules=LayerSpec("float_too_large", r"Float too large for page"),
-    ),
-    _RedLine(
-        id="undef_ref_warn",
-        rules=LayerSpec(
-            "undef_ref_warn",
-            r"LaTeX Warning: (Reference|Citation|Label).{0,80}undefined"
-            r"|There were undefined references",
-        ),
-    ),
-    _RedLine(
-        id="bbl_version",
-        rules=LayerSpec("bbl_version", r"is wrong format version"),
-    ),
-    _RedLine(
-        id="overfull_vbox",
-        rules=LayerSpec("overfull_vbox", r"Overfull \\vbox"),
-    ),
-    _RedLine(
-        id="restatable_loss",
-        judge=LayerSpec(
-            "thm_restate_loaded",
-            r"thm-restate\.sty|Package: thm-restate\b",
-        ),
-    ),
-)
-
-REDLINES_BY_ID: Final[dict[str, _RedLine]] = {r.id: r for r in _REDLINES}
-
-
-def name_pattern(spec: LayerSpec | None) -> tuple[str, str]:
-    """层 spec 窄化为 ``(name, pattern)``——pattern 缺失属登记错误。"""
-    if spec is None or spec.pattern is None:
-        msg = "redline layer spec lacks pattern"
-        raise ValueError(msg)
-    return spec.name, spec.pattern
-
-
-_ENGINE_RED_LINES: Final[tuple[tuple[str, str], ...]] = tuple(
-    name_pattern(r.engine) for r in _REDLINES if r.engine is not None
-)
-_RULES_WARNINGS: Final[tuple[tuple[str, str], ...]] = tuple(
-    name_pattern(r.rules) for r in _REDLINES if r.rules is not None
-)
-_LOGATTR_REDLINE_CLASSES: Final[frozenset[str]] = frozenset(
-    r.logattr.name for r in _REDLINES if r.logattr is not None and r.logattr_redline
-)
-_LOGATTR_WARNING_RULES: Final[dict[str, tuple[str, str]]] = {
-    r.id: name_pattern(r.logattr)
-    for r in _REDLINES
-    if r.logattr is not None and r.logattr.pattern is not None
-}
 
 # ================================================================ 词法常量
 CTX_LINES: Final = 8
@@ -227,6 +93,7 @@ EOF_POP_WINDOW: Final = 16
 MAX_STORED_ERRORS: Final = 200
 MAX_WARN_SAMPLES: Final = 5
 MAX_ATTR_ERRORS: Final = 50
+_SWEEP_RUN_MIN: Final = 25
 
 _TEX_FILE_EXTS: Final[frozenset[str]] = frozenset(
     {
@@ -261,7 +128,113 @@ _TEX_FILE_EXTS: Final[frozenset[str]] = frozenset(
 
 _OPEN_TOKEN_RX: Final = re.compile(r"[^\s(){}]+")
 _FILE_EXT_RX: Final = re.compile(r"[a-z][a-z0-9_]{0,9}")
-_MISS_CHAR_RX: Final = re.compile(r"Missing character: There is no ([()])(?=[ (]|$)")
+_MISS_CHAR_PAREN_RX: Final = re.compile(
+    r"Missing character: There is no ([()])(?=[ (]|$)"
+)
+
+_SYS_TREE_RX: Final = re.compile(r"[^/]*texmf[^/]*/")
+
+_ERR_FNAME: Final = r"[^()\s:]+\.[A-Za-z0-9_-]{1,10}"
+ERR_FILELINE_RE: Final = re.compile(r"^" + _ERR_FNAME + r":\d+: \S")
+_ERR_FILELINE_ROW_RE: Final = re.compile(r"^(" + _ERR_FNAME + r"):(\d+): (\S[^\n]*)$")
+_WARN_MSG_SRC: Final = r"(?:LaTeX|Package|Class)\b[^\n]*?\bWarning\b"
+_FATAL_TRAILER_SRC: Final = r"==>"
+_NONERR_MSG_SRC: Final = r"(?:" + _WARN_MSG_SRC + r"|" + _FATAL_TRAILER_SRC + r")"
+_NONERR_MSG_RE: Final = re.compile(r"^" + _NONERR_MSG_SRC)
+NONERR_FILELINE_RE: Final = re.compile(
+    r"^" + _ERR_FNAME + r":\d+:\s*" + _NONERR_MSG_SRC
+)
+ERR_BANG_RE: Final = re.compile(r"^!")
+
+_L_NUM_SRC: Final = r"l\.(\d+)"
+L_NUM_ROW_SRC: Final = r"l\.\d+"
+L_NUM_RE: Final = re.compile(r"^" + _L_NUM_SRC)
+
+_ENGINE_RX: Final = re.compile(r"^This is (\w+)")
+_EOF_ERR_RX: Final = re.compile(r"File ended while scanning")
+_DIED_MID_DOC_RX: Final = re.compile(
+    r"Emergency stop|cannot \\read|Fatal error|job aborted|makes \d+ errors"
+)
+_UTF8_WARN_RX: Final = re.compile(
+    r"Invalid UTF-8 byte|replaced by U\+FFFD", re.IGNORECASE
+)
+_MISSCHAR_MSG_RX: Final = re.compile(
+    r"Missing character:\s*There is no (?P<what>.*?)"
+    r"(?:\s*\((?P<cp>U\+[0-9A-Fa-f]+|\"[0-9A-Fa-f]+)\))?\s*in font\s+(?P<font>[^\s!;]+)"
+)
+_MISSCHAR_FONT_DONE_RX: Final = re.compile(r"in font\s+\S+")
+_CARET_HEX_RX: Final = re.compile(r"\^{2,3}([0-9a-fA-F]{2,4})")
+_CARET_NAME_RX: Final = re.compile(r"\^{2}(.)", re.DOTALL)
+
+_ENG_GRAPHIC_RX: Final = re.compile(
+    r"File `[^']+\.(?:pdf|png|jpg|jpeg|eps|mps|bb)' not found"
+    r"|Cannot determine size of graphic|Unknown graphics extension"
+)
+_RUL_GRAPHIC_RX: Final = re.compile(
+    r"File `[^']+\.(?:eps|png|jpg|pdf)' not found|cannot (?:find|open) image",
+    re.IGNORECASE,
+)
+_ENG_DEGRADED_RX: Final = re.compile(r"^!.*(?:File|package)[^\n]*not found")
+_RUL_DEGRADED_RX: Final = re.compile(r"^!+ .*not found", re.IGNORECASE)
+_OVERFULL_HBOX_RX: Final = re.compile(r"Overfull \\hbox", re.IGNORECASE)
+_OVERFULL_VBOX_RX: Final = re.compile(r"Overfull \\vbox", re.IGNORECASE)
+_FLOAT_BIG_RX: Final = re.compile(r"Float too large for page", re.IGNORECASE)
+_UNDEF_REF_RX: Final = re.compile(
+    r"LaTeX Warning: (?:Reference|Citation|Label).{0,80}undefined"
+    r"|There were undefined references",
+    re.IGNORECASE,
+)
+_BBL_VERSION_RX: Final = re.compile(r"is wrong format version", re.IGNORECASE)
+_RERUN_RX: Final = re.compile(r"\b[Rr]erun\b|may have changed", re.IGNORECASE)
+_THM_RESTATE_RX: Final = re.compile(r"thm-restate\.sty|Package: thm-restate\b")
+
+_WARNING_RULES: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
+    ("invalid_utf8", _UTF8_WARN_RX),
+    (
+        "missing_glyph_nullfont",
+        re.compile(r"Missing character:.*in font\s+nullfont", re.IGNORECASE),
+    ),
+    ("missing_glyph", re.compile(r"Missing character:", re.IGNORECASE)),
+    ("citation", re.compile(r"Citation.*undefined|undefined citations", re.IGNORECASE)),
+    (
+        "reference",
+        re.compile(
+            r"(?:Reference|Label|Citation).*(?:multiply[- ]defined|undefined)"
+            r"|undefined references|multiply[- ]defined",
+            re.IGNORECASE,
+        ),
+    ),
+    ("rerun", _RERUN_RX),
+    (
+        "font_subst",
+        re.compile(r"Font shape.*undefined|Some font shapes", re.IGNORECASE),
+    ),
+    (
+        "file_not_found",
+        re.compile(
+            r"File `[^']+' not found|cannot (?:find|open)|Could not locate",
+            re.IGNORECASE,
+        ),
+    ),
+    ("overfull", re.compile(r"(?:Over|Under)full \\[hv]box", re.IGNORECASE)),
+)
+_LOGATTR_REDLINE_CLASSES: Final[frozenset[str]] = frozenset(
+    {
+        "invalid_utf8",
+        "fffd_glyph",
+        "missing_glyph",
+        "missing_glyph_cjk",
+        "file_not_found",
+    }
+)
+_ANY_WARNING_RX: Final = re.compile(
+    r"^(?:LaTeX|Package|Class)\b[^:\n]*Warning:|Warning:", re.IGNORECASE
+)
+_MARKERLESS_WARN_RX: Final = re.compile(
+    r"Missing character:|Invalid UTF-8 byte|(?:Over|Under)full \\[hv]box"
+    r"|File `[^']+' not found|cannot (?:find|open)",
+    re.IGNORECASE,
+)
 
 
 # ================================================================ 文件栈原语
@@ -287,7 +260,7 @@ def update_file_stack(
     if "(" not in ln and ")" not in ln:
         return
     skip: frozenset[int] = (
-        frozenset(m.start(1) for m in _MISS_CHAR_RX.finditer(ln))
+        frozenset(m.start(1) for m in _MISS_CHAR_PAREN_RX.finditer(ln))
         if "Missing character" in ln
         else frozenset()
     )
@@ -327,9 +300,6 @@ def patch_graphic_top(ln: str, stack: list[str | None]) -> None:
 
 
 # ================================================================ 产生者归因
-_SYS_TREE_RX: Final = re.compile(r"[^/]*texmf[^/]*/")
-
-
 @lru_cache(maxsize=64)
 def _resolved_root(root: Path) -> Path | None:
     return safe_resolve(root)
@@ -397,22 +367,6 @@ def _producer_tag(
     return Path(inner).name if inner else "?"
 
 
-# ================================================================ 错误行与驱动词法
-_ERR_FNAME = r"[^()\s:]+\.[A-Za-z0-9_-]{1,10}"
-ERR_FILELINE_RE = re.compile(r"^" + _ERR_FNAME + r":\d+: \S")
-_ERR_FILELINE_ROW_RE = re.compile(r"^(" + _ERR_FNAME + r"):(\d+): (\S[^\n]*)$")
-_WARN_MSG_SRC = r"(?:LaTeX|Package|Class)\b[^\n]*?\bWarning\b"
-_FATAL_TRAILER_SRC = r"==>"
-_NONERR_MSG_SRC = r"(?:" + _WARN_MSG_SRC + r"|" + _FATAL_TRAILER_SRC + r")"
-_NONERR_MSG_RE = re.compile(r"^" + _NONERR_MSG_SRC)
-NONERR_FILELINE_RE = re.compile(r"^" + _ERR_FNAME + r":\d+:\s*" + _NONERR_MSG_SRC)
-ERR_BANG_RE = re.compile(r"^!")
-
-_L_NUM_SRC = r"l\.(\d+)"
-L_NUM_ROW_SRC = r"l\.\d+"
-L_NUM_RE = re.compile(r"^" + _L_NUM_SRC)
-
-
 # ================================================================ Runaway 判据
 def is_runaway_output(text: str) -> bool:
     """Log 输出例程暴走判据——与 ``core.sandbox._RunawaySentry`` 活哨同语义双分支。"""
@@ -434,19 +388,6 @@ def is_runaway_output(text: str) -> bool:
     )
 
 
-# ================================================================ 缺字扫掠豁免
-_MISSCHAR_MSG_RX: Final = re.compile(
-    r"Missing character:\s*There is no (?P<what>.+?)"
-    r"(?:\s*\((?P<cp>U\+[0-9A-Fa-f]+|\"[0-9A-Fa-f]+)\))?\s*in font\s+(?P<font>[^\s!;]+)"
-)
-_MISSCHAR_WRAP_RX: Final = re.compile(
-    r"(There is no)\s*\n(\s*\((?:U\+|\")[0-9A-Fa-f]+\))"
-)
-_CARET_HEX_RX: Final = re.compile(r"\^{2,3}([0-9a-fA-F]{2,4})")
-_CARET_NAME_RX: Final = re.compile(r"\^{2}(.)", re.DOTALL)
-_SWEEP_RUN_MIN: Final = 25
-
-
 def _misschar_cp(what: str, cp: str | None) -> int | None:
     """``(U+XXXX)``/``("XXXX)``/``^^X`` 名/``^^xx``/裸字符 → 码位；不可判 → None。"""
     if cp:
@@ -460,34 +401,6 @@ def _misschar_cp(what: str, cp: str | None) -> int | None:
     if len(w) == 1:
         return ord(w)
     return None
-
-
-def _misschar_sweep_hits(log_text: str) -> int:
-    """``Missing character`` 命中中属 C0 测量扫掠标记的消息数（门控豁免量）。"""
-    text = _MISSCHAR_WRAP_RX.sub(r"\1 \2", log_text)
-    seqs: dict[str, list[int]] = {}
-    for m in _MISSCHAR_MSG_RX.finditer(text):
-        font = m.group("font").rstrip(".,;")
-        if font == "nullfont":
-            continue
-        cp = _misschar_cp(m.group("what"), m.group("cp"))
-        if cp is not None and (cp < 0x20 or cp == 0x7F):  # noqa: PLR2004 -- ASCII C0/DEL 控制码区间
-            seqs.setdefault(font, []).append(cp)
-    hits = 0
-    for cps in seqs.values():
-        run = 0
-        prev = -1
-        for cp in cps:
-            if cp > prev:
-                run += 1
-            else:
-                if run >= _SWEEP_RUN_MIN:
-                    hits += run
-                run = 1
-            prev = cp
-        if run >= _SWEEP_RUN_MIN:
-            hits += run
-    return hits
 
 
 # ================================================================ 单遍事件流
@@ -505,7 +418,9 @@ def match_error_line(ln: str) -> _ErrHit | None:
     if m := _ERR_FILELINE_ROW_RE.match(ln):
         if _NONERR_MSG_RE.match(m.group(3)):
             return None
-        return _ErrHit(head=ln.strip(), tex_file=m.group(1), tex_line=int(m.group(2)))
+        return _ErrHit(
+            head=m.group(0).strip(), tex_file=m.group(1), tex_line=int(m.group(2))
+        )
     return None
 
 
@@ -553,58 +468,6 @@ def log_text_of(res: _LogTextSource) -> str:
 
 
 # ================================================================ 单遍 ParsedLog
-_ENGINE_RX: Final = re.compile(r"^This is (\w+)")
-_EOF_ERR_RX: Final = re.compile(r"File ended while scanning")
-_MISSING_CHAR_CP_RX: Final = re.compile(
-    r'Missing character: There is no (?:\S+ )?\((?:"|U\+)([0-9A-Fa-f]{4,6})\)'
-)
-_UTF8_WARN_RX: Final = re.compile(
-    name_pattern(REDLINES_BY_ID["invalid_utf8"].engine)[1], re.IGNORECASE
-)
-_MISSCHAR_GATE_RX: Final = re.compile(
-    name_pattern(REDLINES_BY_ID["missing_char"].judge)[1]
-)
-_MISSCHAR_NULLFONT_RX: Final = re.compile(
-    name_pattern(REDLINES_BY_ID["missing_char_nullfont"].judge)[1]
-)
-
-
-def _rl(rid: str) -> tuple[str, re.Pattern[str]]:
-    name, pat = _LOGATTR_WARNING_RULES[rid]
-    return name, re.compile(pat, re.IGNORECASE)
-
-
-_WARNING_RULES: Final = (
-    _rl("invalid_utf8"),
-    _rl("missing_char_nullfont"),
-    _rl("missing_char"),
-    ("citation", re.compile(r"Citation.*undefined|undefined citations", re.IGNORECASE)),
-    (
-        "reference",
-        re.compile(
-            r"(?:Reference|Label|Citation).*(?:multiply[- ]defined|undefined)"
-            r"|undefined references|multiply[- ]defined",
-            re.IGNORECASE,
-        ),
-    ),
-    ("rerun", re.compile(r"\b[Rr]erun\b|may have changed", re.IGNORECASE)),
-    (
-        "font_subst",
-        re.compile(r"Font shape.*undefined|Some font shapes", re.IGNORECASE),
-    ),
-    _rl("missing_graphic"),
-    ("overfull", re.compile(r"(?:Over|Under)full \\[hv]box", re.IGNORECASE)),
-)
-_ANY_WARNING_RX: Final = re.compile(
-    r"^(?:LaTeX|Package|Class)\b[^:\n]*Warning:|Warning:", re.IGNORECASE
-)
-_MARKERLESS_WARN_RX: Final = re.compile(
-    r"Missing character:|Invalid UTF-8 byte|(?:Over|Under)full \\[hv]box"
-    r"|File `[^']+' not found|cannot (?:find|open)",
-    re.IGNORECASE,
-)
-
-
 @dataclass(frozen=True, slots=True)
 class LogErrorRecord:
     """单条编译错误的结构化记录。"""
@@ -660,6 +523,7 @@ class WarningSummary:
     sys_hits: list[str] = field(default_factory=list)
     engine_hits: list[str] = field(default_factory=list)
     rules_hits: list[str] = field(default_factory=list)
+    kinds: set[WarningKind] = field(default_factory=set)
     misschar_sweep: int = 0
     misschar_nullfont: int = 0
     misschar_gate: int = 0
@@ -676,6 +540,7 @@ class WarningSummary:
             "sys_hits": list(self.sys_hits),
             "engine_hits": list(self.engine_hits),
             "rules_hits": list(self.rules_hits),
+            "kinds": sorted(k.value for k in self.kinds),
             "misschar_sweep": self.misschar_sweep,
             "misschar_nullfont": self.misschar_nullfont,
             "misschar_gate": self.misschar_gate,
@@ -684,7 +549,7 @@ class WarningSummary:
 
 @dataclass(slots=True)
 class ParsedLog:
-    """全系统唯一单遍 TeX .log 解析产物，挂载于 CompRes.parsed_log。"""
+    """全系统唯一单遍 TeX ``.log`` 解析产物，挂载于 ``CompRes.parsed_log``。"""
 
     lines: tuple[str, ...] = ()
     engine_banner: str | None = None
@@ -693,7 +558,8 @@ class ParsedLog:
     errors: tuple[LogErrorRecord, ...] = ()
     tail: tuple[str, ...] = ()
     warnings: WarningSummary = field(default_factory=WarningSummary)
-    raw_text: str = ""
+    died_mid_doc: str | None = None
+    runaway_output: bool = False
 
     @property
     def ok(self) -> bool:
@@ -743,7 +609,7 @@ class ParsedLog:
             self.errors = tuple(errs)
 
     def attribution_dict(self) -> dict[str, object]:
-        """归因载荷（前 ``MAX_ATTR_ERRORS`` 错 + 每类 ≤5 warning hits 按 log_line 排序）。"""
+        """归因载荷（兼容 ``bench/`` 与离线聚类：前 50 错 + 每类 ≤5 warning hits）。"""
         ws = self.warnings
         hits: list[dict[str, object]] = [
             {
@@ -782,54 +648,191 @@ class ParsedLog:
             "tail": list(self.tail),
             "engine_banner": self.engine_banner,
             "log_missing": self.log_missing,
+            "died_mid_doc": self.died_mid_doc,
+            "runaway_output": self.runaway_output,
         }
 
 
 @dataclass(slots=True)
-class _WarnScan:
+class _PassState:
     ws: WarningSummary
     project_root: Path | None
     dos_eps_cache: dict[str, bool] = field(default_factory=dict)
     seen_red: set[str] = field(default_factory=set)
     seen_sys: set[str] = field(default_factory=set)
+    utf8_proj: bool = False
+    utf8_sys: set[str] = field(default_factory=set)
+    eng_graphic: bool = False
+    rul_graphic: bool = False
+    eng_degraded: bool = False
+    rul_degraded: bool = False
+    gate_raw: int = 0
+    nullfont_hits: int = 0
+    sweep_hits: int = 0
+    mc_prev: dict[str, int] = field(default_factory=dict)
+    mc_run: dict[str, int] = field(default_factory=dict)
+    page_marks: int = 0
+    page_env: int = 0
+    page_last: int = -1
+    vbox_hits: int = 0
+    runaway: bool = False
+    died_mid_doc: str | None = None
 
 
 def _is_warning_form(ln: str) -> bool:
     return bool(_ANY_WARNING_RX.search(ln) or _MARKERLESS_WARN_RX.search(ln))
 
 
-def _misschar_next_ln(lines: list[str], i: int) -> str:
-    ln = lines[i]
+def _stitch_misschar(lines: list[str], i: int) -> str:
+    """单条 ``Missing character:`` 拼行（至多 2 行续行，消除多余双空格，零整本拷贝）。"""
+    probe = lines[i]
+    for step in (1, 2):
+        tail = probe.rsplit("Missing character:", 1)[-1]
+        if _MISSCHAR_FONT_DONE_RX.search(tail):
+            break
+        j = i + step
+        if j >= len(lines):
+            break
+        nxt = lines[j]
+        if _is_warning_form(nxt) or match_error_line(nxt) is not None:
+            break
+        probe = f"{probe.rstrip()} {nxt.lstrip()}"
+    return probe
+
+
+def _record_c0_sweep(font: str, cp: int, state: _PassState) -> None:
+    prev = state.mc_prev.get(font, -1)
+    if cp > prev:
+        state.mc_run[font] = state.mc_run.get(font, 0) + 1
+    else:
+        run = state.mc_run.get(font, 0)
+        if run >= _SWEEP_RUN_MIN:
+            state.sweep_hits += run
+        state.mc_run[font] = 1
+    state.mc_prev[font] = cp
+
+
+def _classify_misschar_match(m: re.Match[str], state: _PassState) -> str:
+    ws = state.ws
+    font = m.group("font").rstrip(".,;")
+    if font == "nullfont":
+        state.nullfont_hits += 1
+        ws.kinds.add(WarningKind.MISSING_CHAR_NULLFONT)
+        return "missing_glyph_nullfont"
+    state.gate_raw += 1
+    cp = _misschar_cp(m.group("what"), m.group("cp"))
+    if cp == 0xFFFD:  # noqa: PLR2004 -- Unicode 替换字符 U+FFFD
+        ws.kinds.add(WarningKind.FFFD_GLYPH)
+        return "fffd_glyph"
+    if cp is not None and is_cjk_cp(cp):
+        ws.cjk_missing += 1
+        ws.kinds.add(WarningKind.MISSING_CHAR_CJK)
+        return "missing_glyph_cjk"
+    if cp is not None and (cp < 0x20 or cp == 0x7F):  # noqa: PLR2004 -- ASCII C0/DEL
+        _record_c0_sweep(font, cp, state)
+    return "missing_glyph"
+
+
+def _process_misschar_line(
+    line: str,
+    probe: str,
+    state: _PassState,
+    stack: tuple[str | None, ...],
+    *,
+    log_line: int,
+) -> None:
+    """基于 ``probe`` 单次解析 ``Missing character:`` 统计、码点细分与告警记账。"""
+    ws = state.ws
+    n_matched = 0
+    last_end = 0
+    first_cls: str | None = None
+    for m in _MISSCHAR_MSG_RX.finditer(probe):
+        n_matched += 1
+        last_end = m.end()
+        cls = _classify_misschar_match(m, state)
+        if first_cls is None:
+            first_cls = cls
+    unmatched = max(0, probe.count("Missing character:") - n_matched)
+    if unmatched:
+        state.gate_raw += unmatched
+        tail = probe[last_end:]
+        has_fffd = "(U+FFFD)" in tail or '("FFFD)' in tail
+        if has_fffd:
+            ws.kinds.add(WarningKind.FFFD_GLYPH)
+        if first_cls is None:
+            first_cls = "fffd_glyph" if has_fffd else "missing_glyph"
+    cls_out = first_cls or "missing_glyph"
+    ws.total += 1
+    ws.by_class[cls_out] = ws.by_class.get(cls_out, 0) + 1
+    _record_warn_hit(ws, cls_out, stack, line.strip(), log_line)
+    if cls_out in _LOGATTR_REDLINE_CLASSES:
+        _mark_redline(cls_out, line, state, stack)
+
+
+def _scan_runaway_line(ln: str, state: _PassState) -> None:
+    if "[" in ln:
+        for m in _RUNAWAY_PAGE_RX.finditer(ln):
+            state.page_marks += 1
+            n = int(m.group(0)[1:-1])
+            if n >= state.page_last:
+                state.page_env += 1
+                state.page_last = n
+                if state.page_env >= _RUNAWAY_PAGE_MAX:
+                    state.runaway = True
+    if "\\vbox" in ln and "\\output" in ln:
+        state.vbox_hits += sum(1 for _m in _RUNAWAY_VBOX_RX.finditer(ln))
+
+
+_SIGNAL_CHECKS: Final[tuple[tuple[str, re.Pattern[str], WarningKind], ...]] = (
+    ("wrong format", _BBL_VERSION_RX, WarningKind.BBL_VERSION),
+    ("thm-restate", _THM_RESTATE_RX, WarningKind.THM_RESTATE),
+    ("hbox", _OVERFULL_HBOX_RX, WarningKind.OVERFULL_HBOX),
+    ("vbox", _OVERFULL_VBOX_RX, WarningKind.OVERFULL_VBOX),
+    ("float too large", _FLOAT_BIG_RX, WarningKind.FLOAT_TOO_LARGE),
+)
+
+
+def _scan_signal_line(ln: str, ln_low: str, state: _PassState) -> None:
+    ws = state.ws
+    if state.died_mid_doc is None and (dm := _DIED_MID_DOC_RX.search(ln)) is not None:
+        state.died_mid_doc = dm.group(0)
+    if "not found" in ln_low or "graphic" in ln_low or "image" in ln_low:
+        if _ENG_GRAPHIC_RX.search(ln):
+            state.eng_graphic = True
+            ws.kinds.add(WarningKind.MISSING_GRAPHIC)
+        if _RUL_GRAPHIC_RX.search(ln):
+            state.rul_graphic = True
+            ws.kinds.add(WarningKind.MISSING_GRAPHIC)
+    for needle, rx, kind in _SIGNAL_CHECKS:
+        if needle in ln_low and rx.search(ln):
+            ws.kinds.add(kind)
+    if ("rerun" in ln_low or "changed" in ln_low) and _RERUN_RX.search(ln):
+        ws.kinds.add(WarningKind.RERUN)
     if (
-        "Missing character:" in ln
-        and "in font " not in ln
-        and i + 1 < len(lines)
-        and "in font" in lines[i + 1]
-        and not _is_warning_form(lines[i + 1])
-    ):
-        return lines[i + 1]
-    return ""
+        "warning:" in ln_low or "undefined references" in ln_low
+    ) and _UNDEF_REF_RX.search(ln):
+        ws.kinds.add(WarningKind.UNDEF_REF)
 
 
 def _mark_redline(
     cls: str,
     line: str,
-    scan: _WarnScan,
+    state: _PassState,
     stack: tuple[str | None, ...],
 ) -> None:
-    ws = scan.ws
+    ws = state.ws
     if cls == "invalid_utf8":
         inner = next((s for s in reversed(stack) if s), None)
-        tag = _producer_tag(inner, scan.project_root, scan.dos_eps_cache)
+        tag = _producer_tag(inner, state.project_root, state.dos_eps_cache)
         if tag is not None:
             hit = f"{cls}@{tag}"
-            if hit not in scan.seen_sys:
-                scan.seen_sys.add(hit)
+            if hit not in state.seen_sys:
+                state.seen_sys.add(hit)
                 ws.sys_hits.append(hit)
             return
     red = f"{cls}: {line.strip()[:120]}"
-    if red not in scan.seen_red:
-        scan.seen_red.add(red)
+    if red not in state.seen_red:
+        state.seen_red.add(red)
         ws.redlines.append(red)
 
 
@@ -851,39 +854,27 @@ def _record_warn_hit(
 
 def _classify_warning(
     line: str,
-    scan: _WarnScan,
+    state: _PassState,
     stack: tuple[str | None, ...],
     *,
     log_line: int,
-    next_ln: str = "",
 ) -> None:
     if not _is_warning_form(line):
         return
-    ws = scan.ws
+    ws = state.ws
     cls = "generic"
-    probe = line + "\n" + next_ln if next_ln else line
     for name, rx in _WARNING_RULES:
-        if rx.search(probe):
+        if rx.search(line):
             cls = name
             break
-    if cls == "missing_glyph":
-        m = _MISSING_CHAR_CP_RX.search(line)
-        if m is not None:
-            cp = int(m.group(1), 16)
-            if cp == 0xFFFD:  # noqa: PLR2004 -- Unicode 替换字符 U+FFFD
-                cls = "fffd_glyph"
-            elif is_cjk_cp(cp):
-                ws.cjk_missing += 1
-                cls = "missing_glyph_cjk"
     ws.total += 1
     ws.by_class[cls] = ws.by_class.get(cls, 0) + 1
     _record_warn_hit(ws, cls, stack, line.strip(), log_line)
     if cls in _LOGATTR_REDLINE_CLASSES:
-        _mark_redline(cls, line, scan, stack)
+        _mark_redline(cls, line, state, stack)
 
 
 def _error_ctx_after(lines: list[str], i: int) -> tuple[str, ...]:
-    """错误行后 ≤``CTX_LINES`` 行上下文——截断于下一错误行。"""
     ctx = lines[i + 1 : i + 1 + CTX_LINES]
     for k, cln in enumerate(ctx):
         if match_error_line(cln) is not None:
@@ -905,55 +896,6 @@ def _eof_culprit(head: str, last_pop: tuple[int, str] | None, i: int) -> str | N
     if not _EOF_ERR_RX.search(head):
         return None
     return last_pop[1]
-
-
-def _fill_engine_hits(ws: WarningSummary, text: str, *, utf8_proj: bool) -> None:
-    for name, pat in _ENGINE_RED_LINES:
-        if name == "invalid_utf8":
-            if utf8_proj:
-                ws.engine_hits.append(name)
-        elif name == "missing_chars":
-            if ws.misschar_gate > 0:
-                ws.engine_hits.append(name)
-        elif re.search(pat, text, re.MULTILINE):
-            ws.engine_hits.append(name)
-
-
-def _fill_rules_hits(ws: WarningSummary, text: str, *, utf8_proj: bool) -> None:
-    for name, pat in _RULES_WARNINGS:
-        if name == "invalid_utf8":
-            if utf8_proj or ws.by_class.get("fffd_glyph", 0) > 0:
-                ws.rules_hits.append(name)
-        elif name == "missing_char":
-            if ws.misschar_gate > 0:
-                ws.rules_hits.append(name)
-        elif re.search(pat, text, re.IGNORECASE | re.MULTILINE):
-            ws.rules_hits.append(name)
-
-
-def _finalize_warning_hits(
-    ws: WarningSummary,
-    text: str,
-    *,
-    utf8_proj: bool,
-    utf8_sys: set[str],
-    seen_sys: set[str],
-) -> None:
-    for tag in sorted(utf8_sys):
-        hit = f"invalid_utf8@{tag}"
-        if hit not in seen_sys:
-            seen_sys.add(hit)
-            ws.sys_hits.append(hit)
-
-    gate_raw = len(_MISSCHAR_GATE_RX.findall(text))
-    sweep = _misschar_sweep_hits(text) if gate_raw > 0 else 0
-    nullfont = len(_MISSCHAR_NULLFONT_RX.findall(text))
-    ws.misschar_sweep = sweep
-    ws.misschar_nullfont = nullfont
-    ws.misschar_gate = max(0, gate_raw - sweep)
-
-    _fill_engine_hits(ws, text, utf8_proj=utf8_proj)
-    _fill_rules_hits(ws, text, utf8_proj=utf8_proj)
 
 
 def _build_error_record(  # noqa: PLR0913 -- 单条错误记录字段组装
@@ -1000,6 +942,78 @@ def _build_error_record(  # noqa: PLR0913 -- 单条错误记录字段组装
     )
 
 
+_RULES_HIT_ORDER: Final[tuple[tuple[WarningKind, str], ...]] = (
+    (WarningKind.OVERFULL_HBOX, "overfull_hbox"),
+    (WarningKind.FLOAT_TOO_LARGE, "float_too_large"),
+    (WarningKind.UNDEF_REF, "undef_ref_warn"),
+    (WarningKind.BBL_VERSION, "bbl_version"),
+    (WarningKind.OVERFULL_VBOX, "overfull_vbox"),
+)
+
+
+def _finalize_hits(state: _PassState) -> None:
+    ws = state.ws
+    ws.engine_hits.extend(
+        name
+        for flag, name in (
+            (state.utf8_proj, "invalid_utf8"),
+            (WarningKind.FFFD_GLYPH in ws.kinds, "fffd_glyph"),
+            (ws.misschar_gate > 0, "missing_chars"),
+            (state.eng_graphic, "missing_graphic"),
+            (state.eng_degraded, "degraded_file"),
+        )
+        if flag
+    )
+    ws.rules_hits.extend(
+        name
+        for flag, name in (
+            (state.utf8_proj or WarningKind.FFFD_GLYPH in ws.kinds, "invalid_utf8"),
+            (ws.misschar_gate > 0, "missing_char"),
+            (state.rul_graphic, "missing_graphic"),
+            (state.rul_degraded, "degraded_file"),
+        )
+        if flag
+    )
+    ws.rules_hits.extend(name for kind, name in _RULES_HIT_ORDER if kind in ws.kinds)
+
+
+def _finalize_pass(state: _PassState) -> None:
+    ws = state.ws
+    for tag in sorted(state.utf8_sys):
+        hit = f"invalid_utf8@{tag}"
+        if hit not in state.seen_sys:
+            state.seen_sys.add(hit)
+            ws.sys_hits.append(hit)
+    state.sweep_hits += sum(r for r in state.mc_run.values() if r >= _SWEEP_RUN_MIN)
+    ws.misschar_sweep = state.sweep_hits
+    ws.misschar_nullfont = state.nullfont_hits
+    ws.misschar_gate = max(0, state.gate_raw - state.sweep_hits)
+    for flag, kind in (
+        (state.utf8_proj, WarningKind.INVALID_UTF8),
+        (ws.misschar_gate > 0, WarningKind.MISSING_CHAR),
+        (state.eng_graphic or state.rul_graphic, WarningKind.MISSING_GRAPHIC),
+        (state.eng_degraded or state.rul_degraded, WarningKind.DEGRADED_FILE),
+    ):
+        if flag:
+            ws.kinds.add(kind)
+    _finalize_hits(state)
+    if (
+        not state.runaway
+        and state.vbox_hits >= _RUNAWAY_VBOX_MIN
+        and state.vbox_hits > _RUNAWAY_VBOX_DENSITY * state.page_marks
+    ):
+        state.runaway = True
+
+
+def _record_degraded(ln: str, state: _PassState) -> None:
+    if _ENG_DEGRADED_RX.search(ln):
+        state.eng_degraded = True
+        state.ws.kinds.add(WarningKind.DEGRADED_FILE)
+    if _RUL_DEGRADED_RX.search(ln):
+        state.rul_degraded = True
+        state.ws.kinds.add(WarningKind.DEGRADED_FILE)
+
+
 def _detect_banner(lines: list[str]) -> str | None:
     if not lines:
         return None
@@ -1022,29 +1036,33 @@ def parse_log_text(
     *,
     project_root: Path | None = None,
 ) -> ParsedLog:
-    """单遍解析 TeX ``.log`` 文本 → ``ParsedLog``。"""
+    """真单遍解析 TeX ``.log`` 文本 → ``ParsedLog``（零整本正则重扫与拷贝）。"""
     lines = text.splitlines()
     ws = WarningSummary()
-    scan = _WarnScan(ws=ws, project_root=project_root)
+    state = _PassState(ws=ws, project_root=project_root)
     prev_stack: tuple[str | None, ...] = ()
     popped_hist: list[str | None] = []
     last_pop: tuple[int, str] | None = None
-    utf8_proj = False
-    utf8_sys: set[str] = set()
     n_errors = 0
     errors: list[LogErrorRecord] = []
 
     for ev in iter_log_events(lines):
+        ln = ev.line
+        ln_low = ln.lower()
         last_pop = _last_non_none_pop(ev, last_pop)
+        _scan_runaway_line(ln, state)
+        _scan_signal_line(ln, ln_low, state)
 
-        if _UTF8_WARN_RX.search(ev.line):
-            tag = _producer_tag(ev.inner, project_root, scan.dos_eps_cache)
+        if ("utf-8" in ln_low or "u+fffd" in ln_low) and _UTF8_WARN_RX.search(ln):
+            tag = _producer_tag(ev.inner, project_root, state.dos_eps_cache)
             if tag is None:
-                utf8_proj = True
+                state.utf8_proj = True
             else:
-                utf8_sys.add(tag)
+                state.utf8_sys.add(tag)
 
         if ev.err is not None:
+            if "not found" in ln_low:
+                _record_degraded(ln, state)
             n_errors += 1
             if len(errors) < MAX_STORED_ERRORS:
                 errors.append(
@@ -1063,21 +1081,14 @@ def parse_log_text(
         if n_errors == 0:
             popped_hist.extend(ev.popped)
         prev_stack = ev.stack
-        _classify_warning(
-            ev.line,
-            scan,
-            ev.stack,
-            log_line=ev.i + 1,
-            next_ln=_misschar_next_ln(lines, ev.i),
-        )
 
-    _finalize_warning_hits(
-        ws,
-        text,
-        utf8_proj=utf8_proj,
-        utf8_sys=utf8_sys,
-        seen_sys=scan.seen_sys,
-    )
+        if "Missing character:" in ln:
+            probe = _stitch_misschar(lines, ev.i)
+            _process_misschar_line(ln, probe, state, ev.stack, log_line=ev.i + 1)
+        else:
+            _classify_warning(ln, state, ev.stack, log_line=ev.i + 1)
+
+    _finalize_pass(state)
     return ParsedLog(
         lines=tuple(lines),
         engine_banner=_detect_banner(lines),
@@ -1086,7 +1097,8 @@ def parse_log_text(
         errors=tuple(errors),
         tail=tuple(lines[-_TAIL_LINES:]),
         warnings=ws,
-        raw_text=text,
+        died_mid_doc=state.died_mid_doc,
+        runaway_output=state.runaway,
     )
 
 

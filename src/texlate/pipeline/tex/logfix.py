@@ -10,15 +10,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.compile.engine import InjectRejectError, prepare_build
-from texlate.compile.log.judge import paired_slot_diff
-from texlate.compile.log.taxonomy import logfix_bucket_rx
+from texlate.compile.log.taxonomy import classify_logfix_bucket
 from texlate.compile.log.texlog import (
     LogErrorRecord,
     ParsedLog,
-    log_text_of,
     parse_comp_log,
     parse_log_text,
 )
+from texlate.compile.project.slot_audit import paired_slot_diff
 from texlate.core.config import (
     ENV_NO_SEQ_MARKS,
     env_flag,
@@ -59,7 +58,6 @@ VERDICT_RANK: Final[dict[str, int]] = {
     "reject": 0,
 }
 
-_BUCKET_RX_CACHE: dict[str, re.Pattern[str]] = {}
 _UNDEF_CS_HEAD_RX: Final = re.compile(r"Undefined control sequence")
 _UNDEF_CS_CULPRIT_RXS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"<\s*recently read\s*>\s*(\\[A-Za-z@]+|\\[^\sA-Za-z])"),
@@ -67,12 +65,6 @@ _UNDEF_CS_CULPRIT_RXS: Final[tuple[re.Pattern[str], ...]] = (
 )
 
 # ---------------------------------------------------------------- 签名与归因
-
-
-def _bucket_rx(name: str) -> re.Pattern[str]:
-    if name not in _BUCKET_RX_CACHE:
-        _BUCKET_RX_CACHE[name] = logfix_bucket_rx(name)  # type: ignore[arg-type]
-    return _BUCKET_RX_CACHE[name]
 
 
 def _undef_cs_culprit(err: LogErrorRecord) -> str | None:
@@ -103,8 +95,8 @@ def _sig_set(pl: ParsedLog) -> set[str]:
 
 
 def err_signatures(res: CompRes) -> set[str]:
-    """从 ``CompRes`` 提取基线编译错误签名集合。"""
-    return err_signatures_text(log_text_of(res), project_root=res.workdir)
+    """从 ``CompRes`` 提取基线编译错误签名集合（复用缓存 ``ParsedLog``）。"""
+    return _sig_set(parse_comp_log(res))
 
 
 def err_signatures_text(log_text: str, *, project_root: Path | None = None) -> set[str]:
@@ -268,10 +260,10 @@ class LogAttr:
 
     def attr_error(self, err: LogErrorRecord) -> tuple[str, list[str]] | None:  # noqa: PLR0911 -- 按基础设施/结构/EOF/文件级依次早返归因
         """将单条日志错误记录归因到 ``(rel, [chunk_db_id, ...])``。"""
-        blob = err.head + "\n" + "\n".join(err.ctx_after)
-        if _bucket_rx("infra").search(blob):
+        bucket = classify_logfix_bucket(err.head, "\n".join(err.ctx_after))
+        if bucket == "infra":
             return None
-        strict = _bucket_rx("struct").search(blob) is not None
+        strict = bucket == "struct"
         eof = err.eof_file is not None
         src_tok = (
             err.eof_file
@@ -300,9 +292,7 @@ class LogAttr:
                 )
             last = sres.chunks[-1]
             return (rel, [chunk_db_id(rel, last.span.start, last.span.end)])
-        if len(sres.chunks) <= LOGFIX_MAX_CHUNKS and _bucket_rx("filelevel").search(
-            blob
-        ):
+        if len(sres.chunks) <= LOGFIX_MAX_CHUNKS and bucket == "filelevel":
             return (
                 rel,
                 [chunk_db_id(rel, c.span.start, c.span.end) for c in sres.chunks],

@@ -177,9 +177,10 @@ class TestBaseAndIsolatedBuilds:
         zh_tex = (res.artifacts.build_dir / "zh" / "main.tex").read_text(
             encoding="utf-8"
         )
-        assert "\\TLXCB{" in zh_tex
-        assert "\\TLXCE{}" in zh_tex
-        assert "\\DeclareRobustCommand{\\TLXCB}" in zh_tex
+        assert r"\TlxSB{" in zh_tex
+        assert r"\TlxSE{}" in zh_tex
+        assert r"\protected\def\TlxSB#1" in zh_tex
+        assert r"\TLXCB" not in zh_tex
         # base/ remains completely engine-agnostic
         assert (work / "base" / "main.tex").read_bytes() == before_bytes
         assert published == [(1, "hjfy-pdflatex", res.artifacts.build_dir)]
@@ -202,9 +203,10 @@ class TestBaseAndIsolatedBuilds:
         zh_tex = (res.artifacts.build_dir / "zh" / "main.tex").read_text(
             encoding="utf-8"
         )
-        assert "\\TLXCB{" in zh_tex
-        assert "\\TLXCE{}" in zh_tex
-        assert "\\DeclareRobustCommand{\\TLXCB}" in zh_tex
+        assert r"\TlxSB{" in zh_tex
+        assert r"\TlxSE{}" in zh_tex
+        assert r"\protected\def\TlxSB#1" in zh_tex
+        assert r"\TLXCB" not in zh_tex
 
 
 class TestZeroRetranslationFallback:
@@ -243,11 +245,12 @@ class TestZeroRetranslationFallback:
         # Translator was called ONCE during translate stage (1 batched call for MINI_TEX),
         # ZERO extra translate calls on cross-engine fallback!
         assert len(translator.calls) >= 1
-        # Verify xelatex zh tree carries the translated text with xdvipdfmx anchors
+        # Verify xelatex zh tree carries the translated text with geomap v2 anchors
         xe_zh = (res.artifacts.build_dir / "zh" / "main.tex").read_text(
             encoding="utf-8"
         )
-        assert "\\special{pdf:code" in xe_zh
+        assert r"\protected\def\TlxSB#1" in xe_zh
+        assert r"\TlxSB{" in xe_zh
         assert "这是译文" in xe_zh
         # base/ was NEVER modified by either engine
         base_tex = (work / "base" / "main.tex").read_text(encoding="utf-8")

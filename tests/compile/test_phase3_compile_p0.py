@@ -15,12 +15,11 @@ r"""Phase 3 Track 1（Compile / Align 侧）P0 回归与高 ROI 增强单测。
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING
 
 import pytest
 
 from texlate.compile import latex209
-from texlate.compile.align import assemble, docorder, stream
 from texlate.compile.engine import (
     HJFY_ZH_LOCALIZATION,
     HJFY_ZH_TW_LOCALIZATION,
@@ -323,97 +322,6 @@ def test_fixloop_skips_redundant_final_pass_on_clean_round1(tmp_path: Path) -> N
             fixloop.run_fixloop(sc_dir, eng_sc, main_rel="main.tex").verdict == "clean"
         )
         assert eng_sc.round_n == 2, ext  # noqa: PLR2004
-
-
-# ---------------------------------------------------------------- P0 #5: align
-
-
-def test_docorder_ignores_commented_docclass_and_input(tmp_path: Path) -> None:
-    """``docorder._doc_order`` 使用 ``find_main_tex`` + ``mask_tex``，不被注释欺骗。"""
-    base = tmp_path / "base"
-    base.mkdir()
-    # decoy 仅含注释掉的 \documentclass
-    (base / "a_decoy.tex").write_text(
-        "% \\documentclass{article}\n% \\input{z_last}\nJust a fragment.\n",
-        encoding="utf-8",
-    )
-    (base / "main.tex").write_text(
-        "\\documentclass{article}\n\\begin{document}\n"
-        "% \\input{z_last}\n"
-        "\\input{b_first}\n"
-        "\\input{z_last}\n"
-        "\\end{document}\n",
-        encoding="utf-8",
-    )
-    (base / "b_first.tex").write_text("First section body.\n", encoding="utf-8")
-    (base / "z_last.tex").write_text("Last section body.\n", encoding="utf-8")
-
-    chunks = [
-        {"seq": 0, "src_file": "z_last.tex"},
-        {"seq": 1, "src_file": "b_first.tex"},
-    ]
-    order = docorder._doc_order(tmp_path, chunks)  # noqa: SLF001
-    # b_first 必须排在 z_last 前面（注释掉的 % \input{z_last} 被屏蔽）
-    assert order[1] < order[0]
-
-
-def test_stream_text_layer_closes_pymupdf_doc_and_keeps_font_cache_ctx(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``_text_layer_impl`` 通过上下文管理器关闭 MuPDF 文档，且 ``_font_cache_ctx`` 保持完整。"""
-    import pymupdf  # noqa: PLC0415
-
-    closed = {"entered": False, "exited": False}
-
-    class _FakeDoc:
-        page_count = 0
-
-        def __enter__(self) -> Self:
-            closed["entered"] = True
-            return self
-
-        def __exit__(self, *_a: object) -> None:
-            closed["exited"] = True
-
-    pdf_path = tmp_path / "dummy.pdf"
-    pdf_path.write_bytes(b"%PDF-dummy")
-
-    def fake_open(path_str: str) -> _FakeDoc:
-        assert path_str == str(pdf_path)
-        return _FakeDoc()
-
-    monkeypatch.setattr(pymupdf, "open", fake_open)
-    s, bounds, dims, _marked, _geom = stream._text_layer_impl(  # noqa: SLF001
-        pdf_path, scan_tlxc=False
-    )
-    assert s == ""
-    assert bounds == []
-    assert dims == []
-    assert closed == {"entered": True, "exited": True}
-    assert callable(stream._font_cache_ctx)  # noqa: SLF001
-
-
-def test_assemble_mark_trusted_unique_math_heavy_and_cjk_ext_a() -> None:
-    """唯一非 replay 且 ``chars >= _ORPHAN_CHARS`` 的 BDC 在数学密集块直接可信；``_nd_unmatchable`` 认 CJK 扩 A。"""
-    marks = {
-        0: [
-            {
-                "page": 1,
-                "fraction": 0.95,  # 即使在页底区，唯一实标仍直接信任
-                "x": 0.1,
-                "chars": 12,
-                "text": "xy1234",  # 数学符号稀释，与针覆盖低
-            }
-        ]
-    }
-    nd_map = {0: "完全不同的纯汉字长句子测试内容"}
-    trusted, _gidx = assemble._mark_trusted(  # noqa: SLF001
-        marks, nd_map, "xy1234", [(0, 1, 0.95, 0.1, 0.5)], n_needles=1
-    )
-    assert 0 in trusted
-    assert trusted[0]["page"] == 1
-    # CJK 扩 A（U+3400）由 is_cjk_cp 正确识别
-    assert assemble._nd_unmatchable("\u3400" * 6, starved=True) is True  # noqa: SLF001
 
 
 # ---------------------------------------------------------------- P0 #6: fixops & hjfy

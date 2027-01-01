@@ -22,19 +22,13 @@ from texlate.latex.reconstruct.mark import (
     _MARK_NONTEXT_CS,
     _MARK_ROW_HEAD_RX,
     _MARK_ROW_TAIL_RX,
-    _MARK_RULE_HEAD_RX,
-    _MARK_RULE_TAIL_RX,
     _MARK_SKIP_CTX,
     _MARK_SOUL_CS,
-    _PH_EDGE_HEAD_RX,
-    _PH_EDGE_TAIL_RX,
-    SEQ_MARK_OPEN_RX,
     _in_align_preamble,
     _open_cs,
     _pending_arg,
     _pending_opt_arg,
     _piece_site_map,
-    _wrap_seq_mark,
     in_env_args,
 )
 from texlate.latex.reconstruct.math_mark import (
@@ -60,7 +54,7 @@ log = logging.getLogger(__name__)
 _DMATH_SKIP_TAIL_RX = re.compile(
     r"(?:[ \t]+"
     r"|%[^\r\n]*"
-    r"|\\(?:TLXCE|TlxSE)\{\}"
+    r"|\\TlxSE\{\}"
     r"|\\Tlx(?:ME|DE)\{\d+\}"
     r")+"
 )
@@ -185,13 +179,9 @@ class _Expander:
             self._plain_zh = _Expander(self.res, zh_trans, glue_latin=False)
         return self._plain_zh
 
-    def _is_tlxs_safe(
-        self, chunk_idx: int | None, prev_out: str, *, arg_zone: bool, in_align: bool
-    ) -> bool:
+    def _is_tlxs_safe(self, chunk_idx: int | None, prev_out: str) -> bool:
         if (
             chunk_idx is None
-            or in_align
-            or arg_zone
             or _pending_arg(prev_out) is not None
             or not (0 <= chunk_idx < len(self.res.chunks))
         ):
@@ -382,9 +372,9 @@ class _Expander:
                 self._in_math_depth -= 1
             self._cur_chunk_seq = prev_chunk_seq
 
-    def _mark_seq(  # noqa: C901, PLR0911, PLR0912 -- anchor safety guard ladder
+    def _mark_seq(  # noqa: PLR0911 -- anchor safety guard ladder
         self, tok: str, site_cs: frozenset[str], tail: str, head: str
-    ) -> tuple[int, bool, bool] | None:
+    ) -> int | None:
         if self.mark is None:
             return None
         m = CHUNK_RX.fullmatch(tok)
@@ -398,52 +388,21 @@ class _Expander:
         if ctx in _MARK_SKIP_CTX:
             return None
         env = (chunk.env or "").lower().rstrip("*")
-        if env.endswith("matrix") or env.startswith("nice"):
+        if env.endswith("matrix") or env.startswith("nice") or env in _MARK_ALIGN_ENVS:
             return None
-        in_align = env in _MARK_ALIGN_ENVS
-        if in_align and _in_align_preamble(tail):
-            return None
-        if site_cs & _MARK_SOUL_CS:
-            return None
-        if site_cs & _MARK_NONTEXT_CS:
+        if site_cs & (_MARK_SOUL_CS | _MARK_NONTEXT_CS):
             return None
         if not self.mark_moving and (
             ctx in _MARK_MOVING_CTX or site_cs & _MARK_MOVING_CTX
         ):
             return None
-        # 对齐环境内 \\ 后紧跟下一行首单元格，不落 noalign 区
-        if _MARK_ROW_TAIL_RX.search(tail) and not in_align:
+        if (
+            _MARK_ROW_TAIL_RX.search(tail)
+            or _MARK_ROW_HEAD_RX.match(head)
+            or in_env_args(tail)
+        ):
             return None
-        if in_align:
-            if _MARK_RULE_HEAD_RX.match(head):
-                return None
-            exp = self._unroll_edge(
-                self.trans.get(tok) or chunk.content or "", head=True
-            )
-            if _MARK_RULE_HEAD_RX.match(exp):
-                return None
-            exp = self._unroll_edge(
-                self.trans.get(tok) or chunk.content or "", head=False
-            )
-            if _MARK_RULE_TAIL_RX.search(exp):
-                return None
-        elif _MARK_ROW_HEAD_RX.match(head):
-            return None
-        seq = self.mark.get(idx)
-        if seq is None:
-            return None
-        return seq, (not in_align) and in_env_args(tail), in_align
-
-    def _unroll_edge(self, body: str, *, head: bool) -> str:
-        for _ in range(2):
-            m = _PH_EDGE_HEAD_RX.match(body) if head else _PH_EDGE_TAIL_RX.search(body)
-            if not m:
-                break
-            sub = self.res.ph_map.get(m.group(1))
-            if sub is None:
-                break
-            body = (sub + body[m.end() :]) if head else (body[: m.start()] + sub)
-        return body
+        return self.mark.get(idx)
 
     def expand_body(self, body: str, *, fold_par: bool = False) -> str:
         r"""展开字面与占位符交错的正文体。"""
@@ -499,10 +458,8 @@ class _Expander:
             )
             math_mid = self._math_mark_id(tok, site_cs, tail, head, prev_out)
             tlxs_seq: int | None = None
-            if mark_hit is not None and self._is_tlxs_safe(
-                chunk_idx, prev_out, arg_zone=mark_hit[1], in_align=mark_hit[2]
-            ):
-                tlxs_seq = mark_hit[0]
+            if mark_hit is not None and self._is_tlxs_safe(chunk_idx, prev_out):
+                tlxs_seq = mark_hit
             exp, child_spans = self._expand_child_ph(
                 tok,
                 chunk_idx,
@@ -528,33 +485,6 @@ class _Expander:
                     close_cmd = "TlxME"
                 exp = f"\\TlxMB{{{math_mid}}}{exp}\\{close_cmd}{{{math_mid}}}"
                 self._emitted_mids.add(math_mid)
-            if mark_hit is not None and exp != tok:
-                seq, arg_zone, in_align = mark_hit
-                wrapped = _wrap_seq_mark(
-                    exp,
-                    seq,
-                    prev_out,
-                    arg_zone=arg_zone,
-                    in_align=in_align,
-                )
-                if self.record_spans and child_spans and wrapped != exp:
-                    shift = wrapped.find(exp)
-                    if shift > 0:
-                        child_spans = {
-                            k: (s + shift, e + shift)
-                            for k, (s, e) in child_spans.items()
-                        }
-                    elif (om := SEQ_MARK_OPEN_RX.search(wrapped)) is not None:
-                        ins_pos = om.start()
-                        ins_len = om.end() - om.start()
-                        child_spans = {
-                            k: (
-                                s + ins_len if s >= ins_pos else s,
-                                e + ins_len if e > ins_pos else e,
-                            )
-                            for k, (s, e) in child_spans.items()
-                        }
-                exp = wrapped
             if (
                 self.record_spans
                 and chunk_idx is not None
@@ -658,7 +588,7 @@ def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
     r"""``reconstruct`` 与 ``reconstruct_with_spans`` 共享的单源重建实现。"""
     glue_latin = translations is not None
     marking = mark_seq0 is not None
-    tlxs_is_zh = translations is not None
+    tlxs_is_zh = bool(translations)
     raw_zh_map: Mapping[int, str] | None = (
         translations if tlxs_is_zh else tlxs_translations
     )

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from texlate.compile.contracts import PS_CONVERT_EXTS
 from texlate.compile.fix.helpers import (
     _NOT_APPLIED,
     _copy_into,
@@ -15,7 +16,6 @@ from texlate.compile.fix.helpers import (
     rewrite_tree,
     run_tool_in_wdir,
 )
-from texlate.compile.log.texlog import PS_CONVERT_EXTS
 from texlate.compile.project.prepare import iter_project_files
 from texlate.core.sandbox import find_tool
 

@@ -17,15 +17,12 @@ from __future__ import annotations
 
 import os
 import signal
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from pypdf.generic import DictionaryObject, NameObject, NumberObject
 
 from texlate.compile import toolchain
-from texlate.compile.align.stream import _bdc_seq, _char_stream
 from texlate.compile.engine import (
     CompRes,
     HjfyPdflatexEngine,
@@ -36,7 +33,7 @@ from texlate.compile.engine import (
 from texlate.compile.fix.fixloop import precheck_pass, run_fixloop
 from texlate.compile.log.cases import CaseSink
 from texlate.compile.log.judge import judge_compile
-from texlate.compile.log.taxonomy import classify_parsed_log, logfix_bucket_rx
+from texlate.compile.log.taxonomy import classify_logfix_bucket, classify_parsed_log
 from texlate.compile.log.texlog import parse_log_text
 from texlate.compile.project.prepare import prepare_common
 from texlate.latex.api import parse_tex
@@ -155,8 +152,24 @@ def test_xelatex_prepare_strips_pdftex_and_injects_cjk(tmp_path: Path) -> None:
 # ---------------------------------------------------------------- taxonomy & judge
 def test_taxonomy_buckets_and_single_pass_judge(tmp_path: Path) -> None:
     """纯 Python 分类学与单遍 ``judge_compile``（零 YAML、零二次日志解析）。"""
-    for bucket in ("infra", "struct", "filelevel"):
-        assert logfix_bucket_rx(bucket).pattern
+    assert (
+        classify_logfix_bucket("! LaTeX Error: File `elsart.cls' not found.") == "infra"
+    )
+    assert (
+        classify_logfix_bucket("! LaTeX Error: Environment foo undefined.") == "struct"
+    )
+    assert (
+        classify_logfix_bucket("! Undefined control sequence.\nl.1 \\nope")
+        == "filelevel"
+    )
+    assert classify_logfix_bucket("Runaway argument?") == "filelevel"
+    assert (
+        classify_logfix_bucket(
+            "Forbidden control sequence found while scanning use of \\foo."
+        )
+        == "filelevel"
+    )
+    assert classify_logfix_bucket("please update your system") == "infra"
 
     pdf = tmp_path / "main.pdf"
     pdf.write_bytes(b"%PDF-1.4\n% minimal\n")
@@ -364,16 +377,6 @@ def test_toolchain_hjfy_env_override_and_refuses_unhashed_download(
         toolchain.install_tool(unhashed, system="Linux", machine="x86_64")
 
 
-def test_align_bdc_strict_tlxc_tag_and_thread_safety() -> None:
-    """``_bdc_seq`` 严格要求 ``/TLXC`` + ``MCID >= 50000``，拒外国 ``/Artifact``。"""
-    expected_seq = 7
-    props = DictionaryObject({NameObject("/MCID"): NumberObject(50000 + expected_seq)})
-    assert _bdc_seq([NameObject("/TLXC"), props]) == expected_seq
-    assert _bdc_seq([NameObject("/Artifact"), props]) == -1
-    low = DictionaryObject({NameObject("/MCID"): NumberObject(42)})
-    assert _bdc_seq([NameObject("/TLXC"), low]) == -1
-
-
 # ---------------------------------------------------------------- 真实 hjfy-pdflatex 冒烟
 def _find_real_hjfy() -> str | None:
     env_bin = os.environ.get("HJFY_PDFLATEX_BIN")
@@ -384,10 +387,10 @@ def _find_real_hjfy() -> str | None:
     return toolchain.resolve_tool("hjfy-pdflatex")
 
 
-def test_real_hjfy_pdflatex_chinese_and_pdfliteral_tlxc_anchors(
+def test_real_hjfy_pdflatex_chinese_and_geomap_pos_sidecar(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """真实 ``hjfy-pdflatex`` + ``bwrap`` 编译中文文档并验证 ``/TLXC`` BDC 锚点提取。"""
+    """真实 ``hjfy-pdflatex`` + ``bwrap`` 编译中文文档并验证 ``geomap v2`` ``.pos`` 旁车输出。"""
     bin_path = _find_real_hjfy()
     if bin_path is None:
         pytest.skip("hjfy-pdflatex binary not available in test environment")
@@ -416,7 +419,8 @@ def test_real_hjfy_pdflatex_chinese_and_pdfliteral_tlxc_anchors(
         mark_seq0=0,
         mark_moving=False,
     )
-    assert "\\TLXCB{" in zh_tex
+    assert "\\TLXCB{" not in zh_tex
+    assert "\\TlxSB{" in zh_tex
     assert "\\pdfliteral direct" not in zh_tex
 
     (tmp_path / "main.tex").write_text(zh_tex, encoding="utf-8")
@@ -436,15 +440,9 @@ def test_real_hjfy_pdflatex_chinese_and_pdfliteral_tlxc_anchors(
     assert v.status == "clean", f"unexpected verdict: {v}"
     min_cjk_chars = 10
     assert v.cjk_chars > min_cjk_chars
-
-    # 并发提取 /TLXC BDC 锚点（同时验证 ContextVar 字体缓存线程安全）
-    def _extract(_i: int) -> list[int]:
-        cs = _char_stream(res.pdf, collect_marks=True)  # type: ignore[arg-type]
-        return sorted(cs.marks)
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(_extract, range(4)))
-    assert all(r == results[0] and len(r) >= 1 for r in results)
+    pos_path = tmp_path / "texlate-geomap.pos"
+    assert pos_path.is_file()
+    assert "SB " in pos_path.read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------- 审阅回归钉点

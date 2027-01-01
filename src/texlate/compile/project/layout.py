@@ -1,4 +1,4 @@
-r"""共享版式与 ``/TLXC`` 锚点导言注入。"""
+r"""共享版式与 ``geomap v2`` ``\pdfsavepos`` 锚点导言注入。"""
 
 from __future__ import annotations
 
@@ -46,37 +46,8 @@ __all__ = [
 GEOMAP_POS_FILE: Final = "texlate-geomap.pos"
 
 ANCHOR_PREAMBLE: Final[str] = r"""
-% texlate: safe /TLXC marked-content anchors and geomap v2 \pdfsavepos sidecar
+% texlate: geomap v2 \pdfsavepos sidecar
 \makeatletter
-\def\@tlx@stk{}%
-\def\@tlx@push#1{\xdef\@tlx@stk{#1\@tlx@stk}}%
-\def\@tlx@pop#1#2\@nil{%
-  \gdef\@tlx@stk{#2}%
-  \ifnum#1=\@ne
-    \ifdefined\pdfliteral
-      \pdfliteral page {EMC}%
-    \else
-      \special{pdf:code EMC}%
-    \fi
-  \fi
-}%
-\DeclareRobustCommand{\TLXCB}[1]{%
-  \ifmmode
-    \@tlx@push{0}%
-  \else\ifhmode
-    \@tlx@push{1}%
-    \ifdefined\pdfliteral
-      \pdfliteral page {/TLXC <</MCID #1>> BDC}%
-    \else
-      \special{pdf:code /TLXC <</MCID #1>> BDC}%
-    \fi
-  \else
-    \@tlx@push{0}%
-  \fi\fi}
-\DeclareRobustCommand{\TLXCE}[1]{%
-  \ifx\@tlx@stk\@empty\else
-    \expandafter\@tlx@pop\@tlx@stk\@nil
-  \fi}
 \newcount\@tlx@pp
 \@tlx@pp=1\relax
 \@ifundefined{AddToHook}{}{%
@@ -134,12 +105,6 @@ ANCHOR_PREAMBLE: Final[str] = r"""
   \ifmmode\else
     \@tlx@spush{#1}%
     \@tlx@wpos{SB}{#1}%
-    \ifdefined\pdfdest
-      \ifdefined\pdfstartlink
-        \pdfdest name{tlxs.#1} xyz\relax
-        \pdfstartlink attr{/F 3 /Border[0 0 0] /TLXS #1}user{/Subtype /Link /Dest (tlxs.#1)}%
-      \fi
-    \fi
   \fi
 }
 \protected\def\TlxSB#1{%
@@ -165,12 +130,11 @@ ANCHOR_PREAMBLE: Final[str] = r"""
     \ifx\@tlx@sid\@empty\else
       \expandafter\@tlx@wse\expandafter{\@tlx@sid}%
     \fi
-    \ifdefined\pdfendlink\pdfendlink\fi
   \fi
 }
 \AtBeginDocument{%
   \@ifundefined{pdfstringdefDisableCommands}{}{%
-    \pdfstringdefDisableCommands{\let\TLXCB\@gobble\let\TLXCE\@gobble\let\TlxSB\@gobble\let\TlxSE\@gobble\let\TlxMB\@gobble\let\TlxME\@gobble\let\TlxDE\@gobble\let\TlxDM\@gobble}}%
+    \pdfstringdefDisableCommands{\let\TlxSB\@gobble\let\TlxSE\@gobble\let\TlxMB\@gobble\let\TlxME\@gobble\let\TlxDE\@gobble\let\TlxDM\@gobble}}%
 }
 \makeatother
 """
@@ -236,7 +200,7 @@ FLOAT_SIZING: Final[str] = r"""% texlate: reactive fit for oversized float boxes
 
 _SHARED_SENTINEL: Final = "TeXlateSharedLayout"
 _ANCHOR_SENTINEL: Final = "TeXlateAnchorPreamble"
-_ANCHOR_COMMENT_MARKER: Final = "% texlate: safe /TLXC"
+_ANCHOR_COMMENT_MARKER: Final = "% texlate: geomap v2"
 _INPUT_HOP_CAP: Final = 64
 
 
@@ -336,7 +300,7 @@ def _resolve_preamble_target(  # noqa: PLR0913 -- 导言区注入定位参数
 
 
 def inject_anchor_preamble(root: Path, main_rel: str) -> dict[str, object]:
-    r"""向主文件（或一跳 ``\input`` 前导子件）幂等注入 ``\TLXCB``/``\TLXCE`` 安全锚点宏。"""
+    r"""向主文件（或一跳 ``\input`` 前导子件）幂等注入 ``geomap v2`` 安全锚点宏。"""
     main_path = root / main_rel
     text = read_tex_safe(main_path)
     if text is None:

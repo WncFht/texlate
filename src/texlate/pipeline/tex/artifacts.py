@@ -14,9 +14,10 @@ from texlate.compile.align import (
     build_alignment,
 )
 from texlate.compile.fix.fixloop import run_fixloop
-from texlate.compile.log.judge import log_died_mid_doc, paired_slot_diff
+from texlate.compile.log.judge import log_died_mid_doc
 from texlate.compile.log.texlog import log_text_of, parse_comp_log
 from texlate.compile.project.layout import inject_anchor_preamble
+from texlate.compile.project.slot_audit import paired_slot_diff
 from texlate.core.fs import atomic_json, copytree_asset_links, sha256_file
 from texlate.core.models import normalize_kind
 from texlate.latex.placeholder import PH_RX
@@ -72,9 +73,7 @@ def _en_died(res: CompRes) -> bool:
 
 
 def _scrub_imbalanced_marks(rel: str, suffix: str, blob: bytes) -> bytes:
-    if suffix != ".tex" or (
-        b"TLXC" not in blob and b"TlxS" not in blob and b"TlxM" not in blob
-    ):
+    if suffix != ".tex" or (b"TlxS" not in blob and b"TlxM" not in blob):
         return blob
     text = blob.decode("utf-8", errors="replace")
     issues = seq_mark_issues(text)

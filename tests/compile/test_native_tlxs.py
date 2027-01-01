@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from texlate.compile.align import assemble
 from texlate.compile.project.layout import ANCHOR_PREAMBLE, inject_anchor_preamble
 from texlate.core.models import ChunkIn
 from texlate.latex.api import parse_tex
@@ -171,13 +170,10 @@ class TestAnchorPreamble:
     """``ANCHOR_PREAMBLE`` 原生 ``tlxs`` 宏与 ``prompts`` 规则验证。"""
 
     def test_preamble_contains_exact_tlxs_contract(self) -> None:
-        assert r"\pdfdest name{tlxs.#1} xyz\relax" in ANCHOR_PREAMBLE
-        assert (
-            r"\pdfstartlink attr{/F 3 /Border[0 0 0] /TLXS #1}"
-            r"user{/Subtype /Link /Dest (tlxs.#1)}%" in ANCHOR_PREAMBLE
-        )
-        assert r"\ifdefined\pdfdest" in ANCHOR_PREAMBLE
-        assert r"\ifdefined\pdfstartlink" in ANCHOR_PREAMBLE
+        assert r"\TLXCB" not in ANCHOR_PREAMBLE
+        assert r"\TLXCE" not in ANCHOR_PREAMBLE
+        assert r"/TLXS" not in ANCHOR_PREAMBLE
+        assert r"\pdfdest name{tlxs.#1}" not in ANCHOR_PREAMBLE
         assert r"\protected\def\TlxSB#1{%" in ANCHOR_PREAMBLE
         assert r"\protected\def\TlxSE#1{%" in ANCHOR_PREAMBLE
         assert (
@@ -185,8 +181,7 @@ class TestAnchorPreamble:
             in ANCHOR_PREAMBLE
         )
         assert (
-            r"\let\TLXCB\@gobble\let\TLXCE\@gobble\let\TlxSB\@gobble\let\TlxSE\@gobble"
-            in ANCHOR_PREAMBLE
+            r"\let\TlxSB\@gobble\let\TlxSE\@gobble\let\TlxMB\@gobble" in ANCHOR_PREAMBLE
         )
 
     def test_prompt_rule_only_in_latex_domain(self) -> None:
@@ -235,9 +230,10 @@ class TestTlxsInjection:
         assert all(i >= 1 and i // 1000 == expected_seq for i in en_ids)
         assert seq_mark_issues(en_out) == []
         assert seq_mark_issues(zh_out) == []
-        # 段落起手即使被 \TlxSB 包裹，外层 \TLXCB 仍须前置 \leavevmode 确保 hmode
-        assert f"\\leavevmode\\TLXCB{{{50000 + expected_seq}}}\\TlxSB" in en_out
-        assert f"\\leavevmode\\TLXCB{{{50000 + expected_seq}}}\\TlxSB" in zh_out
+        assert "\\TLXCB" not in en_out
+        assert "\\TLXCB" not in zh_out
+        assert f"\\TlxSB{{{tlxs_id(expected_seq, 1)}}}" in en_out
+        assert f"\\TlxSB{{{tlxs_id(expected_seq, 1)}}}" in zh_out
         # 剥离后逐字节还原原文 / 译文
         assert strip_seq_marks(en_out) == tex
         assert strip_seq_marks(zh_out).endswith(f"{zh}\n\\end{{document}}\n")
@@ -1015,89 +1011,7 @@ def _make_pdf(path: Path, text: str, *, dest_name: str | None = None) -> None:
 
 
 class TestAssembleNativeTlxs:
-    """双侧 PDF 含 ``tlxs.*`` named destination 时跳过启发式 ``sentmap.json``。"""
-
-    def test_align_skips_sentmap_and_char_stream_when_both_pdfs_have_native_tlxs(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        import sys  # noqa: PLC0415
-
-        en_pdf = tmp_path / "en.pdf"
-        zh_pdf = tmp_path / "zh.pdf"
-        _make_pdf(en_pdf, "First sentence. Second sentence.", dest_name="tlxs.1")
-        _make_pdf(zh_pdf, "First sentence. Second sentence.", dest_name="tlxs.1")
-        dual = {
-            "version": 1,
-            "chunks": [
-                {
-                    "seq": 0,
-                    "chunk_id": "c0",
-                    "src_file": "main.tex",
-                    "en": "First sentence. Second sentence.",
-                    "zh": "First sentence. Second sentence.",
-                    "kind": "para",
-                    "status": "ok",
-                }
-            ],
-        }
-        # 阻断 pymupdf 导入仍须探测成功并完成 seqpos 推导
-        monkeypatch.setitem(sys.modules, "pymupdf", None)
-        assert assemble.pdf_has_native_tlxs(en_pdf) is True
-        assert assemble._has_native_tlxs(en_pdf, zh_pdf, dual["chunks"]) is True  # noqa: SLF001
-
-        def _boom(*_a: object, **_k: object) -> None:
-            msg = "char_stream/build_sentmap must be skipped for native tlxs PDFs"
-            raise AssertionError(msg)
-
-        monkeypatch.setattr(assemble, "_char_stream", _boom)
-        monkeypatch.setattr(assemble, "build_sentmap", _boom)
-        dual_path = tmp_path / "dual.json"
-        dual_path.write_text(json.dumps(dual), encoding="utf-8")
-        cache_path = tmp_path / "seqpos.json"
-        res = assemble.align_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
-        assert res is not None
-        assert res.sentmap_path is None
-        assert res.sentmap_sha256 is None
-        # _make_pdf 在 595x842 页上以 /XYZ 72 742 写入 tlxs.1
-        expected = {
-            "page": 1,
-            "fraction": round(1.0 - 742 / 842, 5),
-            "x": round(72 / 595, 5),
-        }
-        assert res.seqpos == {"0": {"o": expected, "t": expected}}
-        assert cache_path.is_file()
-        assert not (tmp_path / "sentmap.json").exists()
-
-        # 缓存命中仍保持 sentmap 为 None 且 seqpos 一致
-        res_cached = assemble.align_for_build(
-            en_pdf, zh_pdf, dual_path, cache_path, dual=dual
-        )
-        assert res_cached is not None
-        assert res_cached.seqpos == res.seqpos
-        assert res_cached.sentmap_path is None
-        assert res_cached.sentmap_sha256 is None
-
-    def test_seqpos_from_tlxs_picks_first_sentence_per_seq(self) -> None:
-        chunks = [
-            {"seq": 0, "en": "a", "zh": "甲"},
-            {"seq": 2, "en": "b", "zh": "乙"},
-            {"seq": 5, "en": "", "zh": ""},
-        ]
-        en_dests = {
-            2: {"page": 1, "fraction": 0.4, "x": 0.1},
-            1: {"page": 1, "fraction": 0.2, "x": 0.1},
-            2001: {"page": 2, "fraction": 0.1, "x": 0.1},
-            5001: {"page": 3, "fraction": 0.1, "x": 0.1},
-        }
-        zh_dests = {
-            1: {"page": 1, "fraction": 0.25, "x": 0.12},
-            2002: {"page": 2, "fraction": 0.3, "x": 0.12},
-            2001: {"page": 2, "fraction": 0.15, "x": 0.12},
-        }
-        assert assemble._seqpos_from_tlxs(en_dests, zh_dests, chunks) == {  # noqa: SLF001
-            "0": {"o": en_dests[1], "t": zh_dests[1]},
-            "2": {"o": en_dests[2001], "t": zh_dests[2001]},
-        }
+    """``build_dual_and_seqpos`` 透传 ``known_shas`` 契约。"""
 
     def test_build_dual_and_seqpos_passes_known_shas(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1135,85 +1049,6 @@ class TestAssembleNativeTlxs:
         assert isinstance(known[1], str)
         assert len(known[1]) == 64  # noqa: PLR2004
         assert known[2] is None
-
-    def test_align_keeps_sentmap_when_only_one_pdf_has_native_tlxs(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        en_pdf = tmp_path / "en.pdf"
-        zh_pdf = tmp_path / "zh.pdf"
-        _make_pdf(en_pdf, "First sentence. Second sentence.", dest_name=None)
-        _make_pdf(zh_pdf, "First sentence. Second sentence.", dest_name="tlxs.1")
-        dual = {
-            "version": 1,
-            "chunks": [
-                {
-                    "seq": 0,
-                    "chunk_id": "c0",
-                    "src_file": "main.tex",
-                    "en": "First sentence. Second sentence.",
-                    "zh": "First sentence. Second sentence.",
-                    "kind": "para",
-                    "status": "ok",
-                }
-            ],
-        }
-        assert assemble._has_native_tlxs(en_pdf, zh_pdf, dual["chunks"]) is False  # noqa: SLF001
-
-        calls = 0
-
-        def _fake_sentmap(*_a: object, **_k: object) -> dict[str, object]:
-            nonlocal calls
-            calls += 1
-            return {"version": 1, "chunks": {}}
-
-        monkeypatch.setattr(assemble, "build_sentmap", _fake_sentmap)
-        dual_path = tmp_path / "dual.json"
-        dual_path.write_text(json.dumps(dual), encoding="utf-8")
-        cache_path = tmp_path / "seqpos.json"
-        res = assemble.align_for_build(en_pdf, zh_pdf, dual_path, cache_path, dual=dual)
-        assert res is not None
-        assert calls == 1
-        assert res.sentmap_path == tmp_path / "sentmap.json"
-        assert res.sentmap_sha256 is not None
-
-    def test_align_requires_meaningful_tlxs_coverage(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        en_pdf = tmp_path / "en.pdf"
-        zh_pdf = tmp_path / "zh.pdf"
-        _make_pdf(en_pdf, "First sentence.", dest_name="tlxs.1")
-        _make_pdf(zh_pdf, "First sentence.", dest_name="tlxs.1")
-        chunks = [
-            {
-                "seq": i,
-                "chunk_id": f"c{i}",
-                "src_file": "main.tex",
-                "en": f"Sentence {i}.",
-                "zh": f"第{i}句。",
-                "kind": "para",
-                "status": "ok",
-            }
-            for i in range(10)
-        ]
-        assert assemble._has_native_tlxs(en_pdf, zh_pdf, chunks) is False  # noqa: SLF001
-
-        calls = 0
-
-        def _fake_sentmap(*_a: object, **_k: object) -> dict[str, object]:
-            nonlocal calls
-            calls += 1
-            return {"version": 1, "chunks": {}}
-
-        monkeypatch.setattr(assemble, "build_sentmap", _fake_sentmap)
-        dual = {"version": 1, "chunks": chunks}
-        dual_path = tmp_path / "dual.json"
-        dual_path.write_text(json.dumps(dual), encoding="utf-8")
-        res = assemble.align_for_build(
-            en_pdf, zh_pdf, dual_path, tmp_path / "seqpos.json", dual=dual
-        )
-        assert res is not None
-        assert calls == 1
-        assert res.sentmap_path == tmp_path / "sentmap.json"
 
 
 class TestResolveChunkTlxsGroups:

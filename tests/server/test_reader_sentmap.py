@@ -94,6 +94,12 @@ def _setup_published_task(
     reg_artifact(client, tid, "en_pdf", "builds/r1/en.pdf", en_pdf.read_bytes())
     reg_artifact(client, tid, "zh_pdf", "builds/r1/zh.pdf", zh_pdf.read_bytes())
     reg_artifact(client, tid, "dual_json", "builds/r1/dual.json", dual_bytes)
+    pos_txt = (
+        "SB 1 1 4718592 45875200 786432 30670848 30670848 4718592 1\n"
+        "SE 1 1 14417920 45875200 786432 30670848 30670848 4718592 1\n"
+    )
+    (build_dir / "en.pos").write_text(pos_txt, encoding="utf-8")
+    (build_dir / "zh.pos").write_text(pos_txt, encoding="utf-8")
     return tid, tdir, build_dir, build_dir / "dual.json"
 
 
@@ -372,8 +378,6 @@ def test_sentmap_404_fast_path_skips_recompute_when_fresh_cache_has_no_sentmap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """原生 ``tlxs.*`` 缓存新鲜且无 ``sentmap_sha256`` 时，``/sentmap`` 直接 404 不重算。"""
-    import importlib.util  # noqa: PLC0415
-
     from texlate.compile.align import SEQPOS_CACHE_VERSION  # noqa: PLC0415
 
     app = make_app(tmp_path)
@@ -391,10 +395,9 @@ def test_sentmap_404_fast_path_skips_recompute_when_fresh_cache_has_no_sentmap(
                         "en_sha256": en_sha,
                         "zh_sha256": zh_sha,
                         "dual_sha256": dual_sha,
-                        "geometry": importlib.util.find_spec("pymupdf") is not None,
                     },
                     "seqpos": {"0": {"o": {"page": 1, "fraction": 0.1}}},
-                    "sentmap_skipped": "native_tlxs",
+                    "sentmap_absent": True,
                 }
             ),
             encoding="utf-8",
@@ -451,18 +454,21 @@ def test_sentmap_v1_lazy_upgrade_to_v2_and_openapi_models(
         assert r_miss.json().get("code") == "not_found"
 
 
-def test_write_align_cache_unlinks_stale_v1_sentmap_on_native_skip(
+def test_write_align_cache_unlinks_stale_v1_sentmap_on_absent(
     tmp_path: Path,
 ) -> None:
-    """``sentmap is None``（如 ``native_skipped=True``）时须清理旧盘残留 v1 ``sentmap.json``。"""
+    """``sentmap is None`` 时须清理旧盘残留 v1 ``sentmap.json`` 并写入 ``sentmap_absent: true``。"""
     sm_path = tmp_path / "sentmap.json"
+    cache_path = tmp_path / "seqpos.json"
     sm_path.write_text('{"v":1,"beads":[]}', encoding="utf-8")
     align_assemble._write_align_cache(  # noqa: SLF001
-        tmp_path / "seqpos.json",
+        cache_path,
         sm_path,
-        {"v": 9},
+        {"v": 10},
         {"0": {}},
         None,
-        native_skipped=True,
     )
     assert not sm_path.exists()
+    cached = json.loads(cache_path.read_text(encoding="utf-8"))
+    assert cached.get("sentmap_absent") is True
+    assert "sentmap_skipped" not in cached

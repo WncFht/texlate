@@ -3,17 +3,21 @@ r"""编译错误分类器与归因桶。"""
 from __future__ import annotations
 
 import re
-from functools import lru_cache
 from typing import TYPE_CHECKING, Final, Literal
 
 from texlate.compile.log.taxonomy_rules import (
     TAXONOMY_HEAD,
     TAXONOMY_TAIL,
-    TAXONOMY_WARN,
     WARN_CATEGORIES,
+    WARN_TAXONOMY_PRIORITY,
     TaxonomyRule,
 )
-from texlate.compile.log.texlog import L_NUM_ROW_SRC, ParsedLog, is_runaway_output
+from texlate.compile.log.texlog import (
+    L_NUM_ROW_SRC,
+    ParsedLog,
+    WarningKind,
+    is_runaway_output,
+)
 from texlate.compile.project.filemap import FILEMAP_OVERRIDES
 
 if TYPE_CHECKING:
@@ -24,14 +28,14 @@ __all__ = [
     "FILEMAP_OVERRIDES",
     "TAXONOMY_HEAD",
     "TAXONOMY_TAIL",
-    "TAXONOMY_WARN",
     "WARN_CATEGORIES",
+    "WARN_TAXONOMY_PRIORITY",
     "TaxonomyRule",
     "classify_head",
+    "classify_logfix_bucket",
     "classify_parsed_log",
     "err_candidates",
     "is_runaway_output",
-    "logfix_bucket_rx",
 ]
 
 #: 首错即判脏（``judge.py`` 与 ``fixloop.py`` 共享唯一事实源）。
@@ -126,16 +130,23 @@ _UNDEF_KERNEL_CS: Final[frozenset[str]] = frozenset(
 )
 
 
-def _ctx_tail_css(ctx: str | None) -> set[str]:
+def _ctx_body_lines(first: str | None, ctx: str | None) -> list[str]:
+    lines = ctx.splitlines() if ctx else []
+    if lines and first and lines[0].strip() == first.strip():
+        return lines[1:]
+    return lines
+
+
+def _ctx_tail_css(ctx: str | None, *, first: str | None = None) -> set[str]:
     out: set[str] = set()
-    if not ctx:
+    lines = _ctx_body_lines(first, ctx)
+    if not lines:
         return out
-    lines = ctx.splitlines()
     ln_i = next((i for i, ln in enumerate(lines) if _LN_ROW_RE.match(ln)), len(lines))
-    for ln in lines[1:ln_i]:
+    for ln in lines[:ln_i]:
         if _CTX_HEAD_RE.match(ln) and (hits := _CS_NAME_RE.findall(ln)):
             out.add(hits[-1])
-    if hits := _CS_NAME_RE.findall("\n".join(lines[1:ln_i])):
+    if hits := _CS_NAME_RE.findall("\n".join(lines[:ln_i])):
         out.add(hits[-1])
     if ln_i < len(lines) and (hits := _CS_NAME_RE.findall(lines[ln_i])):
         out.add(hits[-1])
@@ -170,9 +181,7 @@ def _capacity_payload(first: str | None, ctx: str | None) -> str | None:
     blob = (first or "") + ("\n" + ctx if ctx else "")
     m = _CAP_BRACKET_RX.search(blob)
     tag = _cap_bracket_tag(m.group(1)) if m else None
-    lines = ctx.splitlines() if ctx else []
-    if lines and first and lines[0].strip() == first:
-        lines = lines[1:]
+    lines = _ctx_body_lines(first, ctx)
     tok = _capacity_pending(lines)
     if tag is None:
         return f"?|{tok}" if tok else None
@@ -190,10 +199,14 @@ def _cap_verdict_cat(entry_id: str, pay: str | None) -> str:
 def _undefined_cs_payload(first: str | None, ctx: str | None) -> str | None:
     lines = (ctx or "").splitlines()
     i = next((k for k, ln in enumerate(lines) if _UNDEF_MARK in ln), -1)
-    if i < 0:
-        lines = (first or "").splitlines()
-        i = next((k for k, ln in enumerate(lines) if _UNDEF_MARK in ln), 0)
-    rest = lines[i + 1 :]
+    if i >= 0:
+        rest = lines[i + 1 :]
+    else:
+        rest = _ctx_body_lines(first, ctx)
+        if not rest:
+            flines = (first or "").splitlines()
+            fi = next((k for k, ln in enumerate(flines) if _UNDEF_MARK in ln), 0)
+            rest = flines[fi + 1 :]
     if not rest:
         return None
     hits = _UNDEF_ANY_CS_RX.findall(rest[0])
@@ -255,7 +268,7 @@ def classify_head(
         if rule.subclassify is not None:
             sub_rx, into_id, grp = rule.subclassify
             allowed = {pay} if pay else set()
-            allowed.update(_ctx_tail_css(ctx))
+            allowed.update(_ctx_tail_css(ctx, first=first))
             for sm in sub_rx.finditer(head):
                 spay = (
                     sm.group(grp)
@@ -285,7 +298,7 @@ def classify_parsed_log(
 ) -> tuple[str | None, str | None]:
     """``ParsedLog`` → ``(category, payload)`` 单源分类入口。"""
     if timed_out:
-        if is_runaway_output(pl.raw_text or pl.tail_text):
+        if pl.runaway_output or is_runaway_output(pl.tail_text):
             return "runaway_output", None
         return "timeout", None
     fe = pl.first_error
@@ -303,10 +316,17 @@ def classify_parsed_log(
         m = rule.pattern.search(tail_text)
         if m and (rule.guard is None or rule.guard.search(tail_text)):
             return rule.id, _extract_payload(rule, m)
-    rules_hits = set(pl.warnings.rules_hits)
-    for rule in TAXONOMY_WARN:
-        if rule.warn_id and rule.warn_id in rules_hits:
-            return rule.id, None
+    kinds = pl.warnings.kinds
+    warn_cat: str | None = None
+    if WarningKind.FFFD_GLYPH in kinds:
+        warn_cat = "warn_utf8"
+    else:
+        warn_cat = next(
+            (cat_id for cat_id, kind in WARN_TAXONOMY_PRIORITY if kind in kinds),
+            None,
+        )
+    if warn_cat is not None:
+        return warn_cat, None
     return ("other" if fe is not None else "clean"), None
 
 
@@ -350,6 +370,7 @@ _INFRA_CATS: Final[frozenset[str]] = frozenset(
         "hyphenation",
         "illegal_unit",
         "pream_token",
+        "pdftex_prim",
         "invalid_in_math",
         "minted_froz",
         "toolchain_skew",
@@ -362,54 +383,31 @@ _INFRA_CATS: Final[frozenset[str]] = frozenset(
 _STRUCT_CATS: Final[frozenset[str]] = frozenset(
     {"env_undefined", "env_mismatch", "already_def"}
 )
-_FILELEVEL_CATS: Final[frozenset[str]] = frozenset({"undefined_cs", "capacity"})
+_FILELEVEL_CATS: Final[frozenset[str]] = frozenset(
+    {"undefined_cs", "capacity", "input_stack", "runaway_arg"}
+)
 
-_INFRA_EXTRA: Final = (
+_TAIL_INFRA_FALLBACK_RX: Final = re.compile(
     r"Enter\s+file\s+name"
     r"|please\s+update\s+your\s+system"
-    r"|(?:download|install|get|need)\s+\S+\.(?:cls|sty|clo|tex|def|fd|map|cfg)"
-    r"|File\s+`[^']+\.[a-zA-Z0-9_]+'\s+not\s+found"
-    r"|(?:Package|Class)\s+[\w@*+-]+\s+Error[\s\S]{0,600}?too\s+old"
     r"|Illegal\s+pream-token"
-    r"|Undefined\s+control\s+sequence[^\n]*\n[^\n]*\\pdf[a-zA-Z@]+"
-)
-_STRUCT_EXTRA: Final = (
-    r"Environment\s+[A-Za-z@*]+\s+undefined"
-    r"|begin\{[^}]*\}[^\n]*ended\s+by|Extra\s+\\end"
-    r"|Command\s+[`']?\\?[\w@]+'?\s+already\s+defined"
-    r"|Theorem\s+style\s+[\w@]+\s+already\s+defined"
-)
-_FILELEVEL_EXTRA: Final = (
-    r"Undefined\s+control\s+sequence"
-    r"|Command\s+[`']?\\[\w@]+'?\s+undefined"
-    r"|TeX\s+capacity\s+exceeded"
-    r"|Runaway\s+argument|Paragraph\s+ended\s+before"
-    r"|Forbidden\s+control\s+sequence"
+    r"|(?:download|install|get|need)\s+\S+\.(?:cls|sty|clo|tex|def|fd|map|cfg)"
+    r"|(?:Package|Class)\s+[\w@*+-]+\s+Error[\s\S]{0,600}?too\s+old",
+    re.IGNORECASE,
 )
 
-_BUCKETS: Final[dict[str, tuple[frozenset[str], str]]] = {
-    "infra": (_INFRA_CATS, _INFRA_EXTRA),
-    "struct": (_STRUCT_CATS, _STRUCT_EXTRA),
-    "filelevel": (_FILELEVEL_CATS, _FILELEVEL_EXTRA),
-}
-_ARM_FLAG_RX: Final = re.compile(r"^\(\?([aiLmsux]+)\)")
 
-
-@lru_cache(maxsize=8)
-def logfix_bucket_rx(
-    bucket: Literal["infra", "struct", "filelevel"],
-) -> re.Pattern[str]:
-    """基于 ``TAXONOMY_HEAD`` 单源构建并缓存 logfix 归因桶正则。"""
-    cats, extra = _BUCKETS[bucket]
-    known = {r.id for r in TAXONOMY_HEAD}
-    missing = cats - known
-    if missing:
-        msg = f"logfix bucket {bucket!r} references unknown taxonomy ids: {sorted(missing)}"
-        raise ValueError(msg)
-    scoped = [
-        f"(?{m.group(1)}:{p[m.end() :]})" if (m := _ARM_FLAG_RX.match(p)) else p
-        for rule in TAXONOMY_HEAD
-        if rule.id in cats
-        for p in (rule.pattern.pattern,)
-    ]
-    return re.compile("|".join(scoped) + f"|{extra}", re.IGNORECASE)
+def classify_logfix_bucket(
+    head: str | None, ctx: str | None = ""
+) -> Literal["infra", "struct", "filelevel"] | None:
+    """直查 ``classify_head`` + 分类集合判定 logfix 归因桶（``infra`` 绝对优先）。"""
+    hit = classify_head(head, ctx)
+    cat = hit[0] if hit is not None else None
+    blob = (head or "") + ("\n" + ctx if ctx else "")
+    if cat in _INFRA_CATS or _TAIL_INFRA_FALLBACK_RX.search(blob):
+        return "infra"
+    if cat in _STRUCT_CATS:
+        return "struct"
+    if cat in _FILELEVEL_CATS:
+        return "filelevel"
+    return None

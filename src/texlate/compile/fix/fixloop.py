@@ -28,7 +28,7 @@ from texlate.compile.log.taxonomy import (
     classify_parsed_log,
     err_candidates,
 )
-from texlate.compile.log.texlog import ParsedLog, parse_comp_log
+from texlate.compile.log.texlog import ParsedLog, WarningKind, parse_comp_log
 from texlate.compile.project.mainfile import find_main_tex
 
 if TYPE_CHECKING:
@@ -381,7 +381,10 @@ def _needs_final_pass(
     """首轮零错且无 rerun / 未定义引用 / 书目补跑 / 非空目录侧车提示时，跳过冗余终编趟。"""
     if rnd != 1 or pl.n_errors != 0 or res.bib_ran:
         return True
-    if "undef_ref_warn" in pl.warnings.rules_hits:
+    if (
+        WarningKind.UNDEF_REF in pl.warnings.kinds
+        or WarningKind.RERUN in pl.warnings.kinds
+    ):
         return True
     if wdir is not None and main_rel is not None:
         main_path = wdir / main_rel
@@ -390,7 +393,7 @@ def _needs_final_pass(
             for sidecar in (main_path.with_suffix(ext), wdir / f"{stem}{ext}"):
                 if sidecar.is_file() and sidecar.stat().st_size > 0:
                     return True
-    hay = (pl.raw_text or res.log_text or "") + "\n" + (res.stdout_tail or "")
+    hay = (res.log_text or "\n".join(pl.lines)) + "\n" + (res.stdout_tail or "")
     return _RERUN_HINT_RX.search(hay) is not None
 
 

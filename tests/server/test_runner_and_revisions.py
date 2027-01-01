@@ -285,7 +285,6 @@ class TestReaderPublishedRevResolution:
             "en_sha256": "en-sqlite-sha",
             "zh_sha256": "zh-sqlite-sha",
             "dual_sha256": "dual-sqlite-sha",
-            "geometry": True,
         }
         atomic_json(
             cache_path,
@@ -321,11 +320,8 @@ class TestReaderPublishedRevResolution:
         # 部分为空串/None → 仅对该文件回退 _sha256_file
         monkeypatch.setattr(
             assemble,
-            "_compute_alignment",
-            lambda *_args, **_kwargs: (
-                {"0": {"o": {"page": 1, "fraction": 0.1}}},
-                None,
-            ),
+            "interpolate_seqpos",
+            lambda *_args, **_kwargs: {"0": {"o": {"page": 1, "fraction": 0.1}}},
         )
         res = assemble.align_for_build(
             en_pdf,
