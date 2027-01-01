@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.fix.helpers import (
-    inject_before_doc,
     install_via_engine,
     safe_wdir_target,
 )
 from texlate.compile.fix.types import FixActionResult, FixContext
+from texlate.compile.project.preamble import Anchor
+from texlate.compile.project.prepare import JUNK_FILE_STUBS
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
@@ -79,7 +80,7 @@ LEGACY_JOURNAL_SHIMS: Final[dict[str, LegacyShim]] = {
     "amssym.sty": LegacyShim(needs=("amssymb.sty",), loads="amssymb"),
     "amssymbols.sty": LegacyShim(needs=("amssymb.sty",), loads="amssymb"),
     # 12-15. 常见兼容空壳
-    "aipcheck.tex": LegacyShim(body="\\endinput\n"),
+    "aipcheck.tex": LegacyShim(body=JUNK_FILE_STUBS["aipcheck.tex"]),
     "slashbox.sty": LegacyShim(
         needs=("diagbox.sty",),
         body="\\RequirePackage{diagbox}\\let\\slashbox\\diagbox\n",
@@ -132,12 +133,18 @@ def legacy_journal_shim(
         defn = JOURNAL_CS_POLYFILL.get(key)
         if defn is None:
             return _NOT_APPLIED
-        ok, detail = inject_before_doc(
-            ctx,
+        sentinel = f"TeXlateShimCS:{key}"
+        pr = ctx.patcher.inject_preamble(
             f"\\providecommand{{\\{key}}}{{{defn}}}\n",
-            sentinel=f"TeXlateShimCS:{key}",
+            anchor=Anchor.BEFORE_DOCUMENT,
+            sentinel=sentinel,
+            allow_subfile_fallback=False,
+            tag_sentinel=True,
         )
-        return FixActionResult(applied=ok, detail=detail)
+        return FixActionResult(
+            applied=pr.applied,
+            detail=f"injected {sentinel}" if pr.applied else "",
+        )
 
     shim = LEGACY_JOURNAL_SHIMS.get(payload)
     if shim is None:

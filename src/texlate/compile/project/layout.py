@@ -6,22 +6,9 @@ import re
 from typing import TYPE_CHECKING, Final, TypedDict
 
 from texlate.compile.contracts import apply_edits, group_end, visible_tex
-from texlate.compile.project.docseams import (
-    _sentinel_wrap,
-    _splice_after_seams,
-    _splice_before_document,
-    find_docclass_ends,
-)
-from texlate.compile.project.mainfile import _MAIN_TEX_SUFFIXES, _resolve_input
+from texlate.compile.project.graph import MAIN_TEX_SUFFIXES, ProjectGraph
+from texlate.compile.project.preamble import Anchor, PreamblePatcher
 from texlate.compile.project.prepare import iter_project_files, read_tex_safe
-from texlate.core.fs import safe_resolve
-from texlate.core.texscan import (
-    BEGIN_DOC_RX,
-    INPUT_BARE_RX,
-    INPUT_BRACED_RX,
-    clean_decl_name,
-    iter_depth0,
-)
 from texlate.latex.model import ws_skip
 
 if TYPE_CHECKING:
@@ -29,7 +16,6 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ANCHOR_PREAMBLE",
-    "FLOAT_SIZING",
     "GEOMAP_POS_FILE",
     "OVERFLOW_MITIGATION",
     "THEOREM_ANCHOR_SHIM",
@@ -40,7 +26,6 @@ __all__ = [
     "float_wrapfloats_text",
     "inject_anchor_preamble",
     "inject_shared_preamble",
-    "relax_float_specs_text",
 ]
 
 GEOMAP_POS_FILE: Final = "texlate-geomap.pos"
@@ -173,35 +158,9 @@ THEOREM_ANCHOR_SHIM: Final[str] = r"""
 \makeatother
 """
 
-FLOAT_SIZING: Final[str] = r"""% texlate: reactive fit for oversized float boxes v3
-\makeatletter
-\@ifpackageloaded{graphicx}{}{\RequirePackage{graphicx}}
-\AtBeginDocument{%
-\let\texlate@endfloatbox\@endfloatbox
-\def\@endfloatbox{%
-\xdef\texlate@maxw{\the\hsize}%
-\texlate@endfloatbox
-\ifdefined\resizebox
-\expandafter\ifx\csname @captype\endcsname\relax\else
-\ifdim\wd\@currbox>\texlate@maxw
-\typeout{TeXlate-Float-Fit: \@captype\space \csname the\@captype\endcsname; width \the\wd\@currbox; limit \texlate@maxw}%
-\global\setbox\@currbox=\vbox{\resizebox{\texlate@maxw}{!}{\box\@currbox}}%
-\fi
-\ifdim\dimexpr\ht\@currbox+\dp\@currbox\relax>\textheight
-\edef\texlate@floatwidth{\the\wd\@currbox}%
-\edef\texlate@floatheight{\the\dimexpr\textheight-\baselineskip\relax}%
-\ifdim\texlate@floatheight>0pt
-\typeout{TeXlate-Float-Fit: \@captype\space \csname the\@captype\endcsname; height \the\dimexpr\ht\@currbox+\dp\@currbox\relax; limit \texlate@floatheight}%
-\global\setbox\@currbox=\vbox{\hbox to\texlate@floatwidth{\hfil\resizebox*{!}{\texlate@floatheight}{\box\@currbox}\hfil}}%
-\fi\fi\fi\fi}%
-}
-\makeatother
-"""
-
 _SHARED_SENTINEL: Final = "TeXlateSharedLayout"
 _ANCHOR_SENTINEL: Final = "TeXlateAnchorPreamble"
 _ANCHOR_COMMENT_MARKER: Final = "% texlate: geomap v2"
-_INPUT_HOP_CAP: Final = 64
 
 
 def _is_xetex_family(engine_family: str) -> bool:
@@ -209,122 +168,19 @@ def _is_xetex_family(engine_family: str) -> bool:
     return engine_family in {"xelatex", "xetex"}
 
 
-def _splice_after_docclass(text: str, block: str, sentinel: str) -> str | None:
-    hits = find_docclass_ends(text)
-    if not hits:
-        return None
-    payload = _sentinel_wrap(block, sentinel, what=sentinel) if len(hits) > 1 else block
-    return _splice_after_seams(text, hits, payload)
-
-
-def _inject_block_on_text(
-    text: str, block: str, sentinel: str, *, prefer_docclass: bool = False
-) -> str:
-    r"""在 ``\begin{document}`` 前（或 ``\documentclass`` 缝后）幂等注入块。"""
-    if sentinel in text or block.strip() in text:
-        return text
-    vis = visible_tex(text)
-    has_bd = next(iter_depth0(BEGIN_DOC_RX, vis), None) is not None
-    if prefer_docclass:
-        spliced = _splice_after_docclass(text, block, sentinel)
-        if spliced is not None:
-            return spliced
-        return (
-            _splice_before_document(text, block, sentinel=sentinel) if has_bd else text
-        )
-    if has_bd:
-        return _splice_before_document(text, block, sentinel=sentinel)
-    return _splice_after_docclass(text, block, sentinel) or text
-
-
-def _first_hop_preamble(root: Path, main_path: Path, main_text: str) -> Path | None:
-    r"""主文件无 ``\documentclass``/``\begin{document}`` 时，查一跳 ``\input`` 找前导子件。"""
-    rroot = safe_resolve(root)
-    mpath = safe_resolve(main_path)
-    if rroot is None or mpath is None:
-        return None
-    vis = visible_tex(main_text)
-    bd_pos = [m.start() for m in iter_depth0(BEGIN_DOC_RX, vis)]
-    before = min(bd_pos) if bd_pos else None
-    seen = 0
-    for m in sorted(
-        (*INPUT_BRACED_RX.finditer(vis), *INPUT_BARE_RX.finditer(vis)),
-        key=lambda x: x.start(),
-    ):
-        if (m.groupdict().get("verb") or "input") != "input":
-            continue
-        if before is not None and m.start() > before:
-            break
-        name = clean_decl_name(m["arg"])
-        if name is None:
-            continue
-        tgt = _resolve_input(rroot, mpath.parent, name)
-        if tgt is None:
-            continue
-        seen += 1
-        sub = read_tex_safe(tgt)
-        if sub is not None and find_docclass_ends(sub):
-            return tgt
-        if seen >= _INPUT_HOP_CAP:
-            break
-    return None
-
-
-def _resolve_preamble_target(  # noqa: PLR0913 -- 导言区注入定位参数
-    root: Path,
-    main_path: Path,
-    text: str,
-    block: str,
-    *,
-    sentinel: str,
-    prefer_docclass: bool = False,
-) -> tuple[str, Path | None, str]:
-    r"""定位导言区注入目标（主文件优先，无缝时查一跳 ``\input`` 前导子件）。"""
-    new_text = _inject_block_on_text(
-        text, block, sentinel, prefer_docclass=prefer_docclass
-    )
-    if new_text != text:
-        return "ready", main_path, new_text
-    hop = _first_hop_preamble(root, main_path, text)
-    if hop is None:
-        return "no-seam", None, text
-    sub = read_tex_safe(hop)
-    if sub is None:
-        return "no-seam", None, text
-    new_sub = _inject_block_on_text(
-        sub, block, sentinel, prefer_docclass=prefer_docclass
-    )
-    if new_sub == sub:
-        return "already", None, text
-    return "ready", hop, new_sub
-
-
 def inject_anchor_preamble(root: Path, main_rel: str) -> dict[str, object]:
     r"""向主文件（或一跳 ``\input`` 前导子件）幂等注入 ``geomap v2`` 安全锚点宏。"""
-    main_path = root / main_rel
-    text = read_tex_safe(main_path)
-    if text is None:
-        return {"status": "unreadable"}
-    if _ANCHOR_COMMENT_MARKER in text or _ANCHOR_SENTINEL in text:
-        return {"status": "already"}
-    status, target, new_text = _resolve_preamble_target(
-        root,
-        main_path,
-        text,
+    patcher = PreamblePatcher(ProjectGraph(root, root / main_rel))
+    pr = patcher.inject_preamble(
         ANCHOR_PREAMBLE,
+        anchor=Anchor.AFTER_DOCCLASS,
         sentinel=_ANCHOR_SENTINEL,
-        prefer_docclass=True,
+        extra_markers=(_ANCHOR_COMMENT_MARKER,),
     )
-    if status != "ready" or target is None:
-        return {"status": status}
-    try:
-        target.write_text(new_text, encoding="utf-8", newline="")
-    except OSError:
-        return {"status": "write-failed"}
-    return {
-        "status": "injected",
-        "target": target.relative_to(root).as_posix(),
-    }
+    out: dict[str, object] = {"status": pr.status}
+    if pr.applied and pr.target_rel is not None:
+        out["target"] = pr.target_rel
+    return out
 
 
 def inject_shared_preamble(
@@ -345,31 +201,24 @@ def inject_shared_preamble(
     ]
     if not parts:
         return {"status": "skipped"}
-    main_path = root / main
-    text = read_tex_safe(main_path)
-    if text is None:
-        return {"status": "unreadable"}
-    if _SHARED_SENTINEL in text or (theorem_anchor and "TeXlate@thmtwin" in text):
-        return {"status": "already"}
-    status, target, new_text = _resolve_preamble_target(
-        root,
-        main_path,
-        text,
+    patcher = PreamblePatcher(ProjectGraph(root, root / main))
+    extra = ("TeXlate@thmtwin",) if theorem_anchor else ()
+    pr = patcher.inject_preamble(
         "".join(parts),
+        anchor=Anchor.BEFORE_DOCUMENT,
         sentinel=_SHARED_SENTINEL,
+        extra_markers=extra,
     )
-    if status != "ready" or target is None:
-        return {"status": status}
-    try:
-        target.write_text(new_text, encoding="utf-8", newline="")
-    except OSError:
-        return {"status": "write-failed"}
-    return {
-        "status": "injected",
-        "target": target.relative_to(root).as_posix(),
-        "overflow": overflow,
-        "theorem_anchor": theorem_anchor,
-    }
+    out: dict[str, object] = {"status": pr.status}
+    if pr.applied and pr.target_rel is not None:
+        out.update(
+            {
+                "target": pr.target_rel,
+                "overflow": overflow,
+                "theorem_anchor": theorem_anchor,
+            }
+        )
+    return out
 
 
 _WRAP_BEGIN_RX: Final = re.compile(
@@ -537,7 +386,7 @@ def float_wrapfloats_text(tex: str) -> tuple[str, int]:
 def float_wrapfloats(root: Path) -> int:
     """全树将 ``wrapfigure``/``wraptable``/``wrapfloat`` 小写定位升为大写浮动（用于 pdfTeX/hjfy）。"""
     n = 0
-    for path in iter_project_files(root, _MAIN_TEX_SUFFIXES):
+    for path in iter_project_files(root, MAIN_TEX_SUFFIXES):
         text = read_tex_safe(path)
         if text is None:
             continue
@@ -554,7 +403,7 @@ def float_wrapfloats(root: Path) -> int:
 def demote_wrapfloats(root: Path) -> int:
     """全树将 wrapfigure/wraptable/wrapfloat 降级为普通浮体 + 清理负间距（仅 XeLaTeX）。"""
     n = 0
-    for path in iter_project_files(root, _MAIN_TEX_SUFFIXES):
+    for path in iter_project_files(root, MAIN_TEX_SUFFIXES):
         text = read_tex_safe(path)
         if text is None:
             continue
@@ -566,45 +415,6 @@ def demote_wrapfloats(root: Path) -> int:
                 continue
             n += k
     return n
-
-
-_FLOAT_P_ENVS: Final = frozenset(
-    {
-        "figure",
-        "figure*",
-        "table",
-        "table*",
-        "algorithm",
-        "algocf",
-        "listing",
-        "sidewaysfigure",
-        "sidewaystable",
-    }
-)
-_FLOAT_SPEC_CHARS: Final = frozenset("!htbpH ")
-
-
-def relax_float_specs_text(tex: str) -> tuple[str, int]:
-    r"""单文件浮体 spec 缺 ``p`` 时补 ``p``（豁免 ``[H]`` 与非 spec 可选组）。"""
-    vis = visible_tex(tex)
-    edits: list[tuple[int, int, str]] = []
-    for m in _ENV_TOKEN_RX.finditer(vis):
-        if m.group(1) != "begin" or m.group(2) not in _FLOAT_P_ENVS:
-            continue
-        i = ws_skip(vis, m.end())
-        if i >= len(vis) or vis[i] != "[":
-            continue
-        end = group_end(vis, i)
-        spec = vis[i + 1 : end - 1]
-        s = spec.strip()
-        if not s or set(s) - _FLOAT_SPEC_CHARS or "p" in s or "H" in s:
-            continue
-        if not set(s) - {"!"}:
-            continue
-        edits.append((end - 1, end - 1, "p"))
-    if not edits:
-        return tex, 0
-    return apply_edits(tex, edits), len(edits)
 
 
 def apply_shared_layout(

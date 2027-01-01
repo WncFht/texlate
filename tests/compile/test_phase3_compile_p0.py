@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from texlate.compile import latex209
 from texlate.compile.engine import (
     HJFY_ZH_LOCALIZATION,
     HJFY_ZH_TW_LOCALIZATION,
@@ -28,14 +27,14 @@ from texlate.compile.engine import (
     prepare_build,
     route_project,
 )
-from texlate.compile.fix import fixloop, ops_bib, ops_fs
+from texlate.compile.fix import fixloop, ops_bib, ops_fs, ops_layout
 from texlate.compile.fix import helpers as fix_helpers
 from texlate.compile.fix.gates import hjfy_missing_glyph_fallback
 from texlate.compile.fix.slotrev import table as slotrev_table
 from texlate.compile.fix.types import FixContext
 from texlate.compile.log import judge, taxonomy
 from texlate.compile.log.texlog import parse_log_text
-from texlate.compile.project import layout
+from texlate.compile.project import latex209, layout
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -101,24 +100,20 @@ class _StubEngine:
         "\\ifxetex\n  \\RequirePackage{fontspec}\n\\else\n  \\usepackage[utf8]{inputenc}\n\\fi\n",
         "\\ifluatex\n  \\usepackage{unicode-math}\n\\fi\n",
         "\\ifXeTeX\n  \\setmainfont{Times New Roman}\n\\fi\n",
-        "\\ifLuaTeX\n  \\usepackage{fontspec}\n\\fi\n",
-        "\\ifPDFTeX\n  \\usepackage[utf8]{inputenc}\n\\else\n  \\usepackage{fontspec}\n\\fi\n",
-        "\\ifpdftex\n  \\usepackage[T1]{fontenc}\n\\else\n  \\RequirePackage{xeCJK}\n\\fi\n",
-        "\\ifpdf\n  \\usepackage[T1]{fontenc}\n\\else\n  \\usepackage{fontspec}\n\\fi\n",
-        "\\ifxetex\n  \\iftoggle{foo}{a}{b}\n  \\usepackage{fontspec}\n\\fi\n",
-        "\\ifxetex\n  \\if\\relax a\\fi\n  \\usepackage{fontspec}\n\\fi\n",
-        "\\sys_if_engine_xetex:T { \\RequirePackage{fontspec} }\n",
         "\\sys_if_engine_pdftex:TF { \\usepackage[utf8]{inputenc} } { \\RequirePackage{fontspec} }\n",
     ],
 )
-def test_route_project_ignores_guarded_unicode_packages(
+def test_route_project_ignores_guarded_unicode_in_cls_and_subfiles(
     tmp_path: Path, guarded_block: str
 ) -> None:
-    """条件保护下的 ``fontspec``/``unicode-math`` 不误锁到 ``xelatex``。"""
+    """``acmart.cls``/子文件中的条件保护 ``fontspec``/``unicode-math`` 不误锁到 ``xelatex``。"""
+    (tmp_path / "acmart.cls").write_text(
+        "\\LoadClass{article}\n" + guarded_block, encoding="utf-8"
+    )
+    (tmp_path / "packages.tex").write_text(guarded_block, encoding="utf-8")
     (tmp_path / "main.tex").write_text(
-        "\\documentclass{article}\n"
-        + guarded_block
-        + "\\begin{document}\nHello.\n\\end{document}\n",
+        "\\documentclass{acmart}\n\\input{packages}\n"
+        "\\begin{document}\nHello.\n\\end{document}\n",
         encoding="utf-8",
     )
     dec = route_project(tmp_path)
@@ -126,11 +121,10 @@ def test_route_project_ignores_guarded_unicode_packages(
     assert dec.requires_xetex is False
 
 
-def test_route_project_closure_only_ignores_unreferenced_sty_and_catches_reachable(
+def test_route_project_top_level_main_only_and_ignores_unreferenced_sty(
     tmp_path: Path,
 ) -> None:
-    """未引用的散落 ``.sty`` 不误锁；可达 ``\\input`` 与本地 ``.cls`` 的无条件 ``fontspec`` 正常命中。"""
-    # 未引用 bundled sty 含 fontspec → 忽略
+    """未引用 ``.sty`` 与子文件不误锁；顶层 ``main.tex`` 无条件 ``fontspec`` 直达 ``xelatex``。"""
     proj1 = tmp_path / "unreferenced"
     proj1.mkdir()
     (proj1 / "main.tex").write_text(
@@ -144,23 +138,20 @@ def test_route_project_closure_only_ignores_unreferenced_sty_and_catches_reachab
     assert dec1.engines == ("hjfy-pdflatex", "xelatex")
     assert dec1.requires_xetex is False
 
-    # 本地被加载的 dualcls.cls 含 \ifxetex 保护的 fontspec → 忽略
-    proj2 = tmp_path / "dualcls"
+    # 顶层 main 无条件使用 fontspec → 直接路由 xelatex
+    proj2 = tmp_path / "top_main"
     proj2.mkdir()
-    (proj2 / "dualcls.cls").write_text(
-        "\\LoadClass{article}\n\\ifxetex\\RequirePackage{fontspec}\\fi\n",
-        encoding="utf-8",
-    )
     (proj2 / "main.tex").write_text(
-        "\\documentclass{dualcls}\n\\begin{document}\nHi\n\\end{document}\n",
+        "\\documentclass{article}\n\\usepackage{fontspec}\n"
+        "\\begin{document}\nHi\n\\end{document}\n",
         encoding="utf-8",
     )
-    dec2 = route_project(proj2)
-    assert dec2.engines == ("hjfy-pdflatex", "xelatex")
-    assert dec2.requires_xetex is False
+    dec2 = route_project(proj2, main_rel="main.tex")
+    assert dec2.engines == ("xelatex",)
+    assert dec2.requires_xetex is True
 
-    # 可达 \input{preamble} 含无条件 unicode-math → 路由到 xelatex
-    proj3 = tmp_path / "reachable"
+    # 子文件/本地类若运行期真需 fontspec，由 Gate G2 秒切 xelatex
+    proj3 = tmp_path / "sub_runtime"
     proj3.mkdir()
     (proj3 / "preamble.tex").write_text(
         "\\usepackage{unicode-math}\n", encoding="utf-8"
@@ -171,8 +162,8 @@ def test_route_project_closure_only_ignores_unreferenced_sty_and_catches_reachab
         encoding="utf-8",
     )
     dec3 = route_project(proj3, main_rel="main.tex")
-    assert dec3.engines == ("xelatex",)
-    assert dec3.requires_xetex is True
+    assert dec3.engines == ("hjfy-pdflatex", "xelatex")
+    assert dec3.requires_xetex is False
 
 
 # ---------------------------------------------------------------- P0 #4: judge & fixloop & G3
@@ -419,7 +410,7 @@ def test_hjfy_1hop_preamble_xetex_driver_and_zh_tw(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``hjfy`` 支持 1-hop 导言注入、剥 ``\\documentclass[xetex]``/``\\PassOptionsToPackage``、以及 ``zh-TW``。"""
-    monkeypatch.setattr("texlate.compile.engine.hjfy.find_tool", lambda _n: None)
+    monkeypatch.setattr("texlate.compile.project.graphics.find_tool", lambda _n: None)
 
     # 1. 1-hop preamble + xetex driver stripping + zh-TW
     d_tw = tmp_path / "tw_1hop"
@@ -686,7 +677,10 @@ def test_dead_code_and_all_exports_cleaned() -> None:
     """死函数已移除，``__all__`` 不再导出标准库模块或类型别名。"""
     assert not hasattr(layout, "inject_float_sizing")
     assert not hasattr(layout, "relax_float_specs")
-    assert hasattr(layout, "relax_float_specs_text")
+    assert not hasattr(layout, "relax_float_specs_text")
+    assert not hasattr(layout, "FLOAT_SIZING")
+    assert hasattr(ops_layout, "relax_float_specs_text")
+    assert hasattr(ops_layout, "FLOAT_SIZING")
 
     for bad in ("re", "shutil", "subprocess", "Final", "NamedTuple"):
         assert bad not in latex209.__all__

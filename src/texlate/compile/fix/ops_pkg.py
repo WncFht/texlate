@@ -9,12 +9,11 @@ from texlate.compile.fix.helpers import (
     _NOT_APPLIED,
     _ok,
     _res,
-    inject_before_doc,
     live_matches,
     rewrite_tree,
     source_contains,
 )
-from texlate.compile.project.layout import _resolve_preamble_target
+from texlate.compile.project.preamble import Anchor
 from texlate.compile.project.prepare import DRIVER_OPT_TOKENS, rewrite_driver_options
 from texlate.core.sandbox import find_tool
 from texlate.core.text import apply_edits
@@ -128,7 +127,7 @@ def option_clash_passopts(
 ) -> FixActionResult:
     r"""将 ``\usepackage[opts]{pkg}`` 选项提升为 ``\documentclass`` 前的 ``\PassOptionsToPackage``。"""
     _ = eng
-    if not payload:
+    if not payload or ctx.read(ctx.main_path()) is None:
         return _NOT_APPLIED
     hoisted: list[str] = []
 
@@ -142,13 +141,18 @@ def option_clash_passopts(
     n, _files = rewrite_tree(ctx, _USE_RX, _repl, exts=(".tex",))
     if not n:
         return _NOT_APPLIED
-    mp = ctx.main_path()
-    text = ctx.read(mp) or ""
     opts = ",".join(
         dict.fromkeys(o for h in hoisted for o in h.split(",") if o.strip())
     )
-    ctx.write(mp, f"\\PassOptionsToPackage{{{opts}}}{{{payload}}}\n" + text)
-    return _ok(f"hoisted [{opts}] for {payload} to PassOptionsToPackage")
+    pr = ctx.patcher.inject_preamble(
+        f"\\PassOptionsToPackage{{{opts}}}{{{payload}}}\n",
+        anchor=Anchor.BEFORE_DOCCLASS,
+        sentinel="",
+        allow_subfile_fallback=False,
+    )
+    if pr.status in ("injected", "already"):
+        return _ok(f"hoisted [{opts}] for {payload} to PassOptionsToPackage")
+    return _NOT_APPLIED
 
 
 def minted_frozencache(
@@ -261,19 +265,15 @@ _SOUL_CJK_SHIM_BLOCK: Final = r"""% texlate: passive soul CJK shim (avoids Recon
 def soul_cjk_shim(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionResult:
     r"""被动兜底：仅在 ``soul_err`` 报错时重定义 ``\hl``/``\ul``/``\st``/``\so``，避免 CJK 触发 ``Reconstruction failed``。"""
     _ = (eng, payload)
-    ok, detail = inject_before_doc(
-        ctx, _SOUL_CJK_SHIM_BLOCK, sentinel=_SOUL_CJK_SHIM_SENTINEL
+    pr = ctx.patcher.inject_preamble(
+        _SOUL_CJK_SHIM_BLOCK,
+        anchor=Anchor.BEFORE_DOCUMENT,
+        sentinel=_SOUL_CJK_SHIM_SENTINEL,
+        allow_subfile_fallback=True,
+        tag_sentinel=True,
     )
-    if ok:
-        return _ok(detail)
-    mp = ctx.main_path()
-    text = ctx.read(mp)
-    if text is None or _SOUL_CJK_SHIM_SENTINEL in text:
-        return _NOT_APPLIED
-    status, target, new_text = _resolve_preamble_target(
-        ctx.wdir, mp, text, _SOUL_CJK_SHIM_BLOCK, sentinel=_SOUL_CJK_SHIM_SENTINEL
-    )
-    if status == "ready" and target is not None:
-        ctx.write(target, new_text)
-        return _ok(f"injected {_SOUL_CJK_SHIM_SENTINEL} into {target.name}")
+    if pr.applied:
+        if pr.input_hop is not None and pr.target is not None:
+            return _ok(f"injected {_SOUL_CJK_SHIM_SENTINEL} into {pr.target.name}")
+        return _ok(f"injected {_SOUL_CJK_SHIM_SENTINEL}")
     return _NOT_APPLIED

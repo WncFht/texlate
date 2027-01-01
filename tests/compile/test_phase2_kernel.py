@@ -122,7 +122,7 @@ def test_hjfy_prepare_zh_labels_and_eps_graceful_skip(
     )
     (tmp_path / "main.tex").write_text(tex, encoding="utf-8")
     (tmp_path / "fig.eps").write_text("%!PS-Adobe-3.0 EPSF-3.0\n", encoding="utf-8")
-    monkeypatch.setattr("texlate.compile.engine.hjfy.find_tool", lambda _n: None)
+    monkeypatch.setattr("texlate.compile.project.graphics.find_tool", lambda _n: None)
 
     en_info = eng.prepare(tmp_path, "main.tex", expect_cjk=False)
     assert en_info.get("zh_localization") == "skipped"

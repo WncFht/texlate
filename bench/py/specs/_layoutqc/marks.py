@@ -31,8 +31,10 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
 from texlate.compile.contracts import visible_tex
-from texlate.compile.project.docseams import _splice_before_document
-from texlate.compile.project.mainfile import _MAIN_TEX_SUFFIXES
+from texlate.compile.project.graph import MAIN_TEX_SUFFIXES as _MAIN_TEX_SUFFIXES
+from texlate.compile.project.preamble import (
+    splice_before_document as _splice_before_document,
+)
 from texlate.compile.project.prepare import iter_project_files as _iter_files
 from texlate.compile.project.prepare import read_tex_safe as _read_tex
 from texlate.latex.chars import match_brace, match_bracket

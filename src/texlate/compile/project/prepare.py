@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from texlate.compile.contracts import TEX_SOURCE_SUFFIXES, apply_edits, visible_tex
-from texlate.compile.latex209 import upgrade_209
+from texlate.compile.project.latex209 import upgrade_209
 from texlate.compile.project.transcode import (
     AUX_BIB_SUFFIXES,
     BINARY_SUFFIXES,
@@ -25,7 +25,7 @@ from texlate.compile.project.transcode import (
 )
 from texlate.core.encoding import decode_tex, decode_tex_with
 from texlate.core.fs import is_tar_disguised, safe_is_file, safe_resolve
-from texlate.core.texscan import CMD_BOUNDARY
+from texlate.core.texscan import CMD_BOUNDARY, TexMask, iter_input_args
 from texlate.core.text import apply_edits as _splice_edits
 
 if TYPE_CHECKING:
@@ -241,6 +241,8 @@ def strip_lead_junk(blob: bytes) -> bytes:
 # ================================================================ 引擎无关文本卫生
 def normalize_comment_terminators(text: str) -> str:
     r"""剥 ``\end{comment}`` 行尾空白。"""
+    if "comment" not in text:
+        return text
     visible = visible_tex(text, mask_comment_environments=False)
     edits = [
         (m.start(), m.end(), r"\end{comment}")
@@ -249,9 +251,7 @@ def normalize_comment_terminators(text: str) -> str:
     return apply_edits(text, edits)
 
 
-def normalize_float_positions(text: str) -> str:
-    r"""清 float ``[!htbpX]`` 非法定位字符。"""
-    visible = visible_tex(text)
+def _float_pos_edits(visible: str) -> list[tuple[int, int, str]]:
     edits: list[tuple[int, int, str]] = []
     for match in re.finditer(
         r"\\begin\s*\{(?:figure|table)\*?\}\s*(\[([A-Za-z!\s]+)\])", visible
@@ -263,14 +263,17 @@ def normalize_float_positions(text: str) -> str:
             "[" + positions + "]" if any(c in "htbpH" for c in positions) else ""
         )
         edits.append((match.start(1), match.end(1), replacement))
-    return apply_edits(text, edits)
+    return edits
 
 
-def normalize_manual_hyphens(text: str) -> str:
-    r"""还原散文手工断词 ``sphe\-ri\-cal`` → ``spherical``（豁免 ``tabbing``）。"""
-    visible = visible_tex(text)
+def normalize_float_positions(text: str) -> str:
+    r"""清 float ``[!htbpX]`` 非法定位字符。"""
+    return apply_edits(text, _float_pos_edits(TexMask.build(text).masked))
+
+
+def _manual_hyphen_edits(text: str, visible: str) -> list[tuple[int, int, str]]:
     tabbing = [m.span() for m in _TABBING_ENV_RX.finditer(visible)]
-    edits = [
+    return [
         (
             match.start(),
             match.end(),
@@ -279,18 +282,24 @@ def normalize_manual_hyphens(text: str) -> str:
         for match in _MANUAL_HYPHEN_RX.finditer(visible)
         if not any(s <= match.start() < e for s, e in tabbing)
     ]
-    return apply_edits(text, edits)
+
+
+def normalize_manual_hyphens(text: str) -> str:
+    r"""还原散文手工断词 ``sphe\-ri\-cal`` → ``spherical``（豁免 ``tabbing``）。"""
+    return apply_edits(text, _manual_hyphen_edits(text, TexMask.build(text).masked))
+
+
+def _inputenc_edits(visible: str) -> list[tuple[int, int, str]]:
+    return [
+        (m.start("opt"), m.end("opt"), "utf8")
+        for m in _LEGACY_INPUTENC_RX.finditer(visible)
+        if m.group("opt").strip().lower() in _NON_UTF8_INPUTENC_OPTS
+    ]
 
 
 def unify_inputenc_utf8(text: str) -> str:
     r"""将 ``\usepackage[latin1|cp1252|...]{inputenc}`` 统一为 ``[utf8]{inputenc}``。"""
-    visible = visible_tex(text)
-    edits: list[tuple[int, int, str]] = []
-    for m in _LEGACY_INPUTENC_RX.finditer(visible):
-        opt = m.group("opt").strip().lower()
-        if opt in _NON_UTF8_INPUTENC_OPTS:
-            edits.append((m.start("opt"), m.end("opt"), "utf8"))
-    return apply_edits(text, edits)
+    return apply_edits(text, _inputenc_edits(TexMask.build(text).masked))
 
 
 def _rewrite_opt_list(
@@ -336,8 +345,9 @@ def _driver_head_allowed(
     return True
 
 
-def rewrite_driver_options(  # noqa: PLR0913 -- 参数化覆盖四处驱动选项改写场景
+def _driver_option_edits(  # noqa: PLR0913 -- 参数化覆盖驱动选项改写场景
     text: str,
+    visible: str,
     *,
     drop: frozenset[str] = frozenset(),
     replace_fn: Callable[[str], str] | None = None,
@@ -345,9 +355,7 @@ def rewrite_driver_options(  # noqa: PLR0913 -- 参数化覆盖四处驱动选�
     include_documentclass: bool = True,
     include_loadclass: bool = False,
     include_passoptions: bool = True,
-) -> tuple[str, int]:
-    r"""在遮蔽视图上统一剥除或改写宏包/文档类/``\PassOptionsTo*`` 驱动选项。"""
-    visible = visible_tex(text)
+) -> list[tuple[int, int, str]]:
     edits: list[tuple[int, int, str]] = []
     for m in _DRIVER_SCOPE_RX.finditer(visible):
         if m.group("opt") is not None:
@@ -379,6 +387,32 @@ def rewrite_driver_options(  # noqa: PLR0913 -- 参数化覆盖四处驱动选�
             )
             if new_opts is not None:
                 edits.append((m.start("popt"), m.end("popt"), new_opts))
+    return edits
+
+
+def rewrite_driver_options(  # noqa: PLR0913 -- 参数化覆盖四处驱动选项改写场景
+    text: str,
+    *,
+    drop: frozenset[str] = frozenset(),
+    replace_fn: Callable[[str], str] | None = None,
+    packages: frozenset[str] | None = None,
+    include_documentclass: bool = True,
+    include_loadclass: bool = False,
+    include_passoptions: bool = True,
+    vis: str | None = None,
+) -> tuple[str, int]:
+    r"""在遮蔽视图上统一剥除或改写宏包/文档类/``\PassOptionsTo*`` 驱动选项。"""
+    visible = vis if vis is not None else TexMask.build(text).masked
+    edits = _driver_option_edits(
+        text,
+        visible,
+        drop=drop,
+        replace_fn=replace_fn,
+        packages=packages,
+        include_documentclass=include_documentclass,
+        include_loadclass=include_loadclass,
+        include_passoptions=include_passoptions,
+    )
     if not edits:
         return text, 0
     return apply_edits(text, edits), len(edits)
@@ -395,12 +429,26 @@ def strip_dvi_driver_options(text: str) -> str:
 
 
 def sanitize_tex_hygiene(text: str) -> str:
-    """组合 5 项引擎无关纯文本卫生手术。"""
+    """按严格互斥阶段执行 5 项引擎无关纯文本卫生手术（单遍 ``TexMask`` 优先）。"""
     text = normalize_comment_terminators(text)
-    text = normalize_float_positions(text)
-    text = normalize_manual_hyphens(text)
-    text = unify_inputenc_utf8(text)
-    return strip_dvi_driver_options(text)
+    vis = TexMask.build(text).masked
+    edits: list[tuple[int, int, str]] = []
+    edits.extend(_float_pos_edits(vis))
+    edits.extend(_inputenc_edits(vis))
+    edits.extend(
+        _driver_option_edits(
+            text, vis, drop=_DVI_DRIVER_TOKENS, packages=_DRIVER_PACKAGES
+        )
+    )
+    if edits:
+        text = apply_edits(text, edits)
+        if r"\-" not in text:
+            return text
+        vis = TexMask.build(text).masked
+    elif r"\-" not in text:
+        return text
+    hyphen_edits = _manual_hyphen_edits(text, vis)
+    return apply_edits(text, hyphen_edits) if hyphen_edits else text
 
 
 # ================================================================ bundled .bbl
@@ -495,15 +543,13 @@ def rebase_project_paths(root: Path, main: str) -> list[str]:
     decoded: dict[Path, str] = {}
     for path in iter_project_files(root, TEX_SOURCE_SUFFIXES | AUX_BIB_SUFFIXES):
         raw = read_tex_safe(path)
-        if raw is None:
+        if raw is None or "../" not in raw:
             continue
-        text = visible_tex(raw)
-        for match in re.finditer(
-            r"\\(?:input|include)(?![A-Za-z@])\s*(?:\{([^{}]*)\}|([^\s{}%]+))",
-            text,
-        ):
-            group = 1 if match[1] is not None else 2
-            name = match[group].strip()
+        vis = visible_tex(raw)
+        for match, _clean in iter_input_args(vis):
+            if (match.groupdict().get("verb") or "input") not in ("input", "include"):
+                continue
+            name = match["arg"].strip()
             if not name.startswith("../") or re.search(r"[\\#{}~]", name):
                 continue
             while name.startswith("../"):
@@ -515,7 +561,7 @@ def rebase_project_paths(root: Path, main: str) -> list[str]:
                 and safe_is_file(candidate)
             ):
                 relative = Path(os.path.relpath(candidate, cwd)).as_posix()
-                changes.setdefault(path, []).append((*match.span(group), relative))
+                changes.setdefault(path, []).append((*match.span("arg"), relative))
                 decoded[path] = raw
     locations: list[str] = []
     for path, edits in changes.items():

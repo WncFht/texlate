@@ -6,7 +6,7 @@ import re
 from collections import Counter
 from typing import TYPE_CHECKING, Final
 
-from texlate.compile.project.mainfile import _MAIN_TEX_SUFFIXES
+from texlate.compile.project.graph import MAIN_TEX_SUFFIXES
 from texlate.compile.project.prepare import iter_project_files, read_tex_safe
 from texlate.core.texscan import CITE_FAMILY_RE, CMD_BOUNDARY, live_tex
 
@@ -89,7 +89,7 @@ def _slot_scan(
 def machine_slot_audit(workdir: Path) -> list[str]:
     """审计工作树 ``.tex/.ltx`` 中机位实参非 ASCII 污染 → note 列表。"""
     hits: list[str] = []
-    for tex in sorted(iter_project_files(workdir, _MAIN_TEX_SUFFIXES)):
+    for tex in sorted(iter_project_files(workdir, MAIN_TEX_SUFFIXES)):
         src = read_tex_safe(tex)
         if src is None:
             continue

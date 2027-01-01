@@ -10,7 +10,6 @@ from texlate.compile.fix.types import FixActionResult, FixContext
 from texlate.compile.project.prepare import iter_project_files
 from texlate.core.fs import safe_rel
 from texlate.core.sandbox import _apply_sandbox, child_env, find_tool, run_process
-from texlate.core.texscan import BEGIN_DOC_RX
 from texlate.core.text import apply_edits
 
 if TYPE_CHECKING:
@@ -29,7 +28,6 @@ __all__ = [
     "_ok",
     "_purge",
     "_res",
-    "inject_before_doc",
     "install_via_engine",
     "live_matches",
     "rewrite_tree",
@@ -124,7 +122,8 @@ def rewrite_tree(
         t = ctx.read(f)
         if not t:
             continue
-        matches = list(live_matches(rx, t, masked=masked))
+        hay = ctx.graph.visible(f) if masked else t
+        matches = list(rx.finditer(hay))
         if not matches:
             continue
         edits: list[tuple[int, int, str]] = []
@@ -156,30 +155,10 @@ def source_contains(
         t = ctx.read(f)
         if not t:
             continue
-        hay = visible_tex(t) if masked else t
+        hay = ctx.graph.visible(f) if masked else t
         if rx.search(hay) is not None:
             return True
     return False
-
-
-def inject_before_doc(
-    ctx: FixContext, block: str, *, sentinel: str
-) -> tuple[bool, str]:
-    r"""在主文件 ``\begin{document}`` 前幂等注入 ``block``。"""
-    mp = ctx.main_path()
-    text = ctx.read(mp)
-    if text is None or sentinel in text:
-        return False, ""
-    vis = visible_tex(text)
-    m = BEGIN_DOC_RX.search(vis)
-    if m is None:
-        return False, ""
-    tagged = f"% {sentinel}\n{block}" if sentinel not in block else block
-    if not tagged.endswith("\n"):
-        tagged += "\n"
-    new_text = text[: m.start()] + tagged + text[m.start() :]
-    ctx.write(mp, new_text)
-    return True, f"injected {sentinel}"
 
 
 def install_via_engine(

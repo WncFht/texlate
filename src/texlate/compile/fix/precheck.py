@@ -139,20 +139,18 @@ def _strip_subfile_docclass(text: str) -> str | None:
 def subfile_docclass_strip(
     ctx: FixContext, eng: Engine, payload: str | None
 ) -> FixActionResult:
-    r"""被主文件 ``\input``/``\include`` 的子 ``.tex`` 若自带 ``\documentclass`` 则剥头尾。"""
+    r"""被主文件 ``\input``/``\include``/``\subfile`` 闭包引用的子 ``.tex`` 若自带 ``\documentclass`` 则剥头尾。"""
     _ = (eng, payload)
     main = ctx.main_path().resolve()
-    main_text = ctx.read(ctx.main_path()) or ""
-    vis_main = visible_tex(main_text)
-    if not re.search(r"\\(?:input|include|subfile)\s*\{", vis_main):
-        return _NOT_APPLIED
+    root = ctx.wdir.resolve()
     touched: list[str] = []
-    for f in ctx.tex_files((".tex",)):
-        if f.resolve() == main:
-            continue
-        rel_stem = f.relative_to(ctx.wdir).with_suffix("").as_posix()
-        name_stem = f.stem
-        if rel_stem not in vis_main and name_stem not in vis_main:
+    for f in ctx.graph.iter_closure(
+        main,
+        include_subfiles=True,
+        include_virtual=False,
+        strip_dead_tail=True,
+    ):
+        if f == main or f.suffix.lower() != ".tex":
             continue
         t = ctx.read(f)
         if not t:
@@ -160,7 +158,7 @@ def subfile_docclass_strip(
         new_t = _strip_subfile_docclass(t)
         if new_t is not None and new_t != t:
             ctx.write(f, new_t)
-            touched.append(f.relative_to(ctx.wdir).as_posix())
+            touched.append(f.relative_to(root).as_posix())
     if touched:
         return FixActionResult(
             applied=True, detail=f"stripped subfile wrapper in {', '.join(touched[:5])}"

@@ -94,7 +94,7 @@ reconstruct 回写树
 `prepare_common` 在回写源码后、引擎编译前执行无条件规整，所有源码正则定位均运行在 `compile/project/mask.py::visible_tex` 等长遮蔽视图（遮盖 verbatim、注释等原样区域）上并逆序应用编辑以保持行号稳定：
 
 - 剥离文件头异常字节与非法控制字符，将非 UTF-8 源码及 `.bib`/`.bbl`/`.bst`/`.aux` 辅助文件统一转码为 UTF-8（并截除可能被缓冲劈断的尾部残行）。
-- 仅在此处统一执行一次 LaTeX 2.09 升级（`compile/latex209/`：`upgrade_209` 将 `\documentstyle` 升级为对应 `\documentclass` 与兼容垫片，修复旧式数学字体切换与数学内裸引用），引擎层不再重复调用。
+- 仅在此处统一执行一次 LaTeX 2.09 升级（`compile/project/latex209.py`：`upgrade_209` 将 `\documentstyle` 升级为对应 `\documentclass` 与兼容垫片，修复旧式数学字体切换与数学内裸引用），引擎层不再重复调用。
 - 清理或中和已知的损坏中间产物与越界相对路径，复用随稿打包的 `.bbl`，并在 `xelatex` 路径下处理遗留拉丁字体与冲突驱动选项。
 
 ### 3.2 版式保护（`compile/project/layout.py`）
@@ -108,7 +108,7 @@ reconstruct 回写树
 ### 3.3 主文件定位、依赖权威与静态探测
 
 - `compile/project/mainfile.py::find_main_tex`：在顶层深度识别含 `\documentclass` 且在 `\input` 闭包内含 `\begin{document}` 的主文件，按辅助文件降权、常见主名、目录深度与正文体量排序；无主文件时通过 `classify_no_main` 区分 LaTeX 2.09、plain TeX 与非源码。
-- `compile/engine/deps.py::compiled_dependencies`：以编译器实测记录（`.fls` `INPUT` 行）作为工程实际参与编译的文件集合权威，静态 `\input` 扫描仅用于首次编译失败前的兜底估算。
+- `compile/engine/base.py::compiled_dependencies`：以编译器实测记录（`.fls` `INPUT` 行）作为工程实际参与编译的文件集合权威，静态 `\input` 扫描仅用于首次编译失败前的兜底估算。
 - `compile/project/probe.py`：提供静态 preamble 依赖探测作为诊断辅助，不阻塞主编译链。
 
 ## 4. 判定与日志分类（`compile/log/judge.py` + `compile/log/taxonomy.py`）

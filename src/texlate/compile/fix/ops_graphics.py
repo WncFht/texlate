@@ -16,6 +16,7 @@ from texlate.compile.fix.helpers import (
     rewrite_tree,
     run_tool_in_wdir,
 )
+from texlate.compile.project.graphics import preconvert_eps_ps
 from texlate.compile.project.prepare import iter_project_files
 from texlate.core.sandbox import find_tool
 
@@ -82,10 +83,6 @@ def graphic_ext_relax(
 def eps_to_pdf(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionResult:
     """``ps_image`` → 宿主机 ``gs`` 预转 EPS/PS 为 PDF 并剥引用后缀。"""
     _ = (eng, payload)
-    from texlate.compile.engine.hjfy import (  # noqa: PLC0415 -- 避免模块级循环/重依赖
-        preconvert_eps_ps,
-    )
-
     info = preconvert_eps_ps(ctx.wdir)
     raw_conv = info.get("converted", 0)
     raw_refs = info.get("rewritten_refs", 0)

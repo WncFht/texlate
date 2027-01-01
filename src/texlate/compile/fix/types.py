@@ -5,7 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from texlate.compile.project.prepare import iter_project_files, read_tex_safe
+from texlate.compile.project.graph import ProjectGraph
+from texlate.compile.project.preamble import PreamblePatcher
+from texlate.compile.project.prepare import iter_project_files
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -66,31 +68,32 @@ class FixContext:
     advisories: list[str] = field(default_factory=list)
     needs_pass: bool = False
     llm_hook: LlmHook | None = None
-    _text_cache: dict[Path, str | None] = field(default_factory=dict, repr=False)
     last_res: CompRes | None = field(default=None, repr=False)
+    graph: ProjectGraph = field(init=False, repr=False)
+    patcher: PreamblePatcher = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """初始化单实例工程依赖图与导言注入器。"""
+        self.graph = ProjectGraph(self.wdir, self.wdir / self.main_rel)
+        self.patcher = PreamblePatcher(self.graph, writer=self.write)
 
     def main_path(self) -> Path:
         """返回主 ``.tex`` 文件的绝对路径。"""
         return self.wdir / self.main_rel
 
     def read(self, p: Path) -> str | None:
-        """带缓存安全读取文本文件（编码自动嗅探）。"""
-        if p not in self._text_cache:
-            self._text_cache[p] = read_tex_safe(p)
-        return self._text_cache[p]
+        """带缓存安全读取文本文件（复用 ``ProjectGraph`` 缓存）。"""
+        return self.graph.read(p)
 
     def write(self, p: Path, text: str) -> None:
-        """UTF-8 写入文本文件，同步缓存并追踪改动路径。"""
+        """UTF-8 写入文本文件，同步 ``ProjectGraph`` 缓存并失效旧 ``TexMask``。"""
         p.write_text(text, encoding="utf-8", newline="")
-        self._text_cache[p] = text
+        self.graph.put_text(p, text)
         self.modified_files.add(p)
 
     def invalidate(self, p: Path | None = None) -> None:
-        """失效单个或全部文本缓存条目。"""
-        if p is None:
-            self._text_cache.clear()
-        else:
-            self._text_cache.pop(p, None)
+        """失效单个或全部文本与 ``TexMask`` 缓存条目。"""
+        self.graph.invalidate(p)
 
     def tex_files(
         self, exts: tuple[str, ...] = (".tex", ".ltx", ".sty", ".cls")

@@ -3,6 +3,7 @@ r"""TeX Live 包探测、filemap 反查与按需安装。"""
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import re
@@ -12,16 +13,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.ctan import MIRROR, TlpdbIndex, fetch_package
-from texlate.compile.engine.cache import (
-    save_search_cache,
-    tlmgr_search_cache_path,
-)
 from texlate.compile.project.filemap import (
     DENYLIST_PLATFORM_SUFFIXES,
     DENYLIST_PREFIXES,
     FILEMAP_OVERRIDES,
 )
-from texlate.core.config import env_raw
+from texlate.core.config import ENV_TLMGR_CACHE, env_raw
 from texlate.core.fs import safe_is_file
 from texlate.core.sandbox import find_tool, run_process
 
@@ -35,9 +32,46 @@ _PROBE_MEMO_MAX: Final = 4096
 __all__ = [
     "filemap",
     "install_file",
+    "load_search_cache",
     "probe_file",
     "rebuild_fontmaps",
+    "save_search_cache",
+    "tlmgr_search_cache_path",
 ]
+
+
+def tlmgr_search_cache_path() -> Path:
+    """定位 tlmgr file→pkg 搜索的跨进程落盘缓存位（fixloop 共用约定）。"""
+    return Path(
+        env_raw(ENV_TLMGR_CACHE)
+        or str(Path.home() / ".cache" / "texlate" / "tlmgr-search-cache.json")
+    )
+
+
+def load_search_cache() -> dict[str, list[str]]:
+    """读取 tlmgr 搜索缓存；过滤阴性空表与非法值型。"""
+    try:
+        raw = json.loads(tlmgr_search_cache_path().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        k: v
+        for k, v in raw.items()
+        if isinstance(v, list) and v and all(isinstance(e, str) for e in v)
+    }
+
+
+def save_search_cache(cache: dict[str, list[str]]) -> None:
+    """写 tlmgr 搜索缓存（父目录自动建）。空命中不落盘——阴性不跨进程固化。"""
+    p = tlmgr_search_cache_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(
+        json.dumps({k: v for k, v in cache.items() if v}, indent=0, sort_keys=True),
+        encoding="utf-8",
+        newline="",
+    )
 
 
 def _probe_tree(fname: str, base: Path, env: dict[str, str]) -> str | None:

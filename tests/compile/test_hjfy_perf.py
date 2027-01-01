@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 import texlate.compile.engine.hjfy as hjfy_mod
+import texlate.compile.project.graphics as graphics_mod
 from texlate.compile.engine.hjfy import HjfyPdflatexEngine
 
 
@@ -27,7 +28,7 @@ def test_preconvert_eps_ps_deduplicates_collisions_and_runs_parallel(
     )
 
     monkeypatch.setattr(
-        hjfy_mod, "find_tool", lambda n: "/fake/gs" if n == "gs" else None
+        graphics_mod, "find_tool", lambda n: "/fake/gs" if n == "gs" else None
     )
 
     lock = threading.Lock()
@@ -52,7 +53,7 @@ def test_preconvert_eps_ps_deduplicates_collisions_and_runs_parallel(
         out_path.write_bytes(b"%PDF-1.4\n% stub\n")
         return 0, "", 0.01, False
 
-    monkeypatch.setattr(hjfy_mod, "run_process", _fake_run_process)
+    monkeypatch.setattr(graphics_mod, "run_process", _fake_run_process)
 
     eng = HjfyPdflatexEngine(binary="/fake/hjfy-pdflatex")
     rep = eng.preconvert_eps_ps(tmp_path)
@@ -82,7 +83,7 @@ def test_file_sha256_short_caches_by_stat_signature(
         return real_sha(path)
 
     monkeypatch.setattr(hjfy_mod, "sha256_file", _counting_sha)
-    hjfy_mod._BIN_HASH_CACHE.clear()  # noqa: SLF001
+    hjfy_mod._sha256_short_cached.cache_clear()  # noqa: SLF001
 
     h1 = hjfy_mod._file_sha256_short(bin_file)  # noqa: SLF001
     h2 = hjfy_mod._file_sha256_short(bin_file)  # noqa: SLF001
@@ -106,7 +107,7 @@ def test_resolve_cjk_fonts_respects_env_overrides_without_stale_cache(
     font_a.write_bytes(b"OTTO-A")
     font_b.write_bytes(b"OTTO-B")
 
-    hjfy_mod._FONT_CACHE.clear()  # noqa: SLF001
+    hjfy_mod._resolve_cjk_fonts_cached.cache_clear()  # noqa: SLF001
     eng = HjfyPdflatexEngine(cjk_lang="SC")
 
     monkeypatch.setenv("HJFY_CJK_SERIF", str(font_a))
@@ -132,7 +133,7 @@ def test_resolve_cjk_fonts_skips_empty_negative_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``resolve_cjk_fonts`` 不得缓存空结果 ``{}``，避免后续新安装字体被永久屏蔽。"""
-    hjfy_mod._FONT_CACHE.clear()  # noqa: SLF001
+    hjfy_mod._resolve_cjk_fonts_cached.cache_clear()  # noqa: SLF001
     for key in hjfy_mod._ALL_CJK_ENV_KEYS:  # noqa: SLF001
         monkeypatch.delenv(key, raising=False)
 
@@ -154,7 +155,7 @@ def test_resolve_cjk_fonts_skips_empty_negative_cache(
         new_font.write_bytes(b"OTTO-NEW")
         assert eng.resolve_cjk_fonts()["HJFY_CJK_SERIF"] == new_font.resolve()
     finally:
-        hjfy_mod._FONT_CACHE.clear()  # noqa: SLF001
+        hjfy_mod._resolve_cjk_fonts_cached.cache_clear()  # noqa: SLF001
 
 
 def test_convert_ps_to_pdf_cleans_tmp_on_non_oserror(
@@ -171,10 +172,10 @@ def test_convert_ps_to_pdf_cleans_tmp_on_non_oserror(
         msg = "unexpected gs wrapper failure"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(hjfy_mod, "run_process", _raise_runtime)
+    monkeypatch.setattr(graphics_mod, "run_process", _raise_runtime)
 
     with pytest.raises(RuntimeError, match="unexpected gs wrapper failure"):
-        hjfy_mod._convert_ps_to_pdf(  # noqa: SLF001
+        graphics_mod._convert_ps_to_pdf(  # noqa: SLF001
             "/fake/gs",
             tmp_path,
             (src, dst, dst.resolve()),

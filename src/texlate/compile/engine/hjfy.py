@@ -9,23 +9,22 @@ import os
 import re
 import shutil
 import tempfile
-import threading
-from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from pathlib import Path
 from typing import Final
 
-from texlate.compile.contracts import PS_CONVERT_EXTS, apply_edits, visible_tex
 from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
-from texlate.compile.project.layout import _resolve_preamble_target
+from texlate.compile.project.graph import ProjectGraph
+from texlate.compile.project.graphics import preconvert_eps_ps
+from texlate.compile.project.preamble import Anchor, PreamblePatcher
 from texlate.compile.project.prepare import (
-    PS_GRAPHIC_SUFFIXES,
     iter_project_files,
     read_tex_safe,
     rewrite_driver_options,
 )
 from texlate.compile.toolchain import resolve_tool
-from texlate.core.fs import cache_root, safe_is_file, safe_resolve, sha256_file
-from texlate.core.sandbox import _texmfdist, child_env, find_tool, run_process
+from texlate.core.fs import cache_root, sha256_file
+from texlate.core.sandbox import _texmfdist, run_process
 
 log = logging.getLogger(__name__)
 
@@ -212,10 +211,6 @@ def hjfy_zh_localization(target_lang: str | None = None) -> str:
 
 
 _ZH_SENTINEL: Final = "TeXlateHjfyZh"
-_INCGFX_PS_RX: Final = re.compile(
-    r"\\includegraphics\*?\s*(?:\[[^\]]*\]\s*)*\{([^{}\n]+?\.(?:eps|ps|epsf|epsi))\}",
-    re.IGNORECASE,
-)
 _XETEX_DROP: Final[frozenset[str]] = frozenset({"xetex"})
 _XETEX_WORD_RX: Final = re.compile(r"\bxetex\b")
 
@@ -286,13 +281,6 @@ _ALL_CJK_ENV_KEYS: Final[tuple[str, ...]] = tuple(
         alias for aliases in _CJK_SLOT_ENV_ALIASES.values() for alias in aliases
     )
 )
-_BIN_HASH_CACHE_MAX: Final = 32
-_BIN_HASH_CACHE_LOCK: Final = threading.Lock()
-_BIN_HASH_CACHE: dict[tuple[str, int, int], str] = {}
-
-_FONT_CACHE_MAX: Final = 16
-_FONT_CACHE_LOCK: Final = threading.Lock()
-_FONT_CACHE: dict[tuple[str, tuple[tuple[str, str], ...]], dict[str, Path]] = {}
 
 
 def _cjk_env_override_key() -> tuple[tuple[str, str], ...]:
@@ -301,27 +289,20 @@ def _cjk_env_override_key() -> tuple[tuple[str, str], ...]:
     )
 
 
+@lru_cache(maxsize=32)
+def _sha256_short_cached(resolved: str, mtime_ns: int, size: int) -> str:
+    _ = (mtime_ns, size)
+    return sha256_file(Path(resolved))[:12]
+
+
 def _file_sha256_short(path: Path) -> str:
-    """按 ``(resolved_path, mtime_ns, size)`` 有界缓存的短 SHA-256（流式 ``sha256_file``）。"""
+    """按 ``(resolved_path, mtime_ns, size)`` 经 ``lru_cache`` 缓存短 SHA-256。"""
     try:
         resolved = path.resolve()
         st = resolved.stat()
+        return _sha256_short_cached(str(resolved), st.st_mtime_ns, st.st_size)
     except OSError:
         return "000000000000"
-    key = (str(resolved), st.st_mtime_ns, st.st_size)
-    with _BIN_HASH_CACHE_LOCK:
-        cached = _BIN_HASH_CACHE.get(key)
-    if cached is not None:
-        return cached
-    try:
-        digest = sha256_file(resolved)[:12]
-    except OSError:
-        return "000000000000"
-    with _BIN_HASH_CACHE_LOCK:
-        if len(_BIN_HASH_CACHE) >= _BIN_HASH_CACHE_MAX:
-            _BIN_HASH_CACHE.pop(next(iter(_BIN_HASH_CACHE)))
-        _BIN_HASH_CACHE[key] = digest
-    return digest
 
 
 def _font_search_roots() -> list[Path]:
@@ -401,180 +382,39 @@ def _candidate_font_paths_for_slot(slot: str, *, cjk_lang: str = "SC") -> list[P
     return [r / n for n in names for r in roots]
 
 
-def _env_font_path(*keys: str) -> Path | None:
-    for key in keys:
-        raw = (os.environ.get(key) or "").strip()
-        if raw:
-            p = Path(raw).expanduser()
-            if p.is_file():
-                return p.resolve()
-    return None
+class _NoFontsError(Exception):
+    """避免 ``lru_cache`` 缓存空字体结果。"""
 
 
-def _convert_ps_to_pdf(
-    gs: str,
-    root: Path,
-    item: tuple[Path, Path, Path],
-    *,
-    env: dict[str, str],
-    timeout_per_file: float,
-) -> tuple[bool, str | None, Path]:
-    src, dst, dst_key = item
-    fd, tmp_name = tempfile.mkstemp(
-        dir=src.parent, prefix=f".{src.stem}.", suffix=".pdf.tmp"
-    )
-    os.close(fd)
-    tmp_pdf = Path(tmp_name)
-    moved = False
-    try:
-        rc, _out_s, _sec, to = run_process(
-            [
-                gs,
-                "-dSAFER",
-                "-dBATCH",
-                "-dNOPAUSE",
-                "-dEPSCrop",
-                "-sDEVICE=pdfwrite",
-                f"-sOutputFile={tmp_pdf}",
-                str(src),
-            ],
-            cwd=src.parent,
-            env=env,
-            timeout=timeout_per_file,
-        )
-        if rc == 0 and not to and tmp_pdf.is_file() and tmp_pdf.stat().st_size > 0:
-            tmp_pdf.replace(dst)
-            moved = True
-            return True, None, dst_key
-        return False, src.relative_to(root).as_posix(), dst_key
-    except OSError:
-        return False, src.relative_to(root).as_posix(), dst_key
-    finally:
-        if not moved:
-            with contextlib.suppress(OSError):
-                tmp_pdf.unlink(missing_ok=True)
-
-
-def _collect_ps_candidates(
-    root: Path,
-) -> tuple[list[tuple[Path, Path, Path]], set[Path]]:
-    """按目标 ``.pdf`` 去重收集待转换 EPS/PS 清单与已存在 PDF 集合。"""
-    converted_stems: set[Path] = set()
-    seen_dsts: set[Path] = set()
-    candidates: list[tuple[Path, Path, Path]] = []
-    for src in sorted(iter_project_files(root, PS_CONVERT_EXTS)):
-        dst = src.with_suffix(".pdf")
-        dst_key = dst.resolve()
-        # 按目标 .pdf 去重，防止同目录 fig.eps + fig.ps 并发竞争写同一输出
-        if dst_key in seen_dsts:
-            continue
-        seen_dsts.add(dst_key)
-        if dst.is_file() and dst.stat().st_size > 0:
-            converted_stems.add(dst_key)
-            continue
-        candidates.append((src, dst, dst_key))
-    return candidates, converted_stems
-
-
-def _matches_converted_pdf(
-    root_res: Path,
-    bases: tuple[Path, Path],
-    ref_path: Path,
-    converted_pdfs: set[Path],
-) -> bool:
-    if (
-        ref_path.is_absolute()
-        or ".." in ref_path.parts
-        or ref_path.suffix.lower() not in PS_GRAPHIC_SUFFIXES
-    ):
-        return False
-    for base_dir in bases:
-        cand = safe_resolve((base_dir / ref_path).with_suffix(".pdf"))
-        if (
-            cand is not None
-            and cand.is_relative_to(root_res)
-            and safe_is_file(cand)
-            and cand in converted_pdfs
-        ):
-            return True
-    return False
-
-
-def _strip_converted_ps_exts(root: Path, converted_pdfs: set[Path]) -> int:
-    if not converted_pdfs:
-        return 0
-    root_res = safe_resolve(root)
-    if root_res is None:
-        return 0
-    rewritten = 0
-    for tex_path in iter_project_files(root, {".tex", ".ltx", ".sty"}):
-        text = read_tex_safe(tex_path)
-        if text is None:
-            continue
-        vis = visible_tex(text)
-        bases = (tex_path.parent, root)
-        edits = [
-            (m.start(1), m.end(1), raw_ref[: -len(ref_path.suffix)])
-            for m in _INCGFX_PS_RX.finditer(vis)
-            for raw_ref in (text[m.start(1) : m.end(1)],)
-            for ref_path in (Path(raw_ref),)
-            if _matches_converted_pdf(root_res, bases, ref_path, converted_pdfs)
-        ]
-        if edits:
-            new_text = apply_edits(text, edits)
-            if new_text != text:
-                with contextlib.suppress(OSError):
-                    tex_path.write_text(new_text, encoding="utf-8", newline="")
-                    rewritten += len(edits)
-    return rewritten
-
-
-def preconvert_eps_ps(
-    root: Path,
-    *,
-    env: dict[str, str] | None = None,
-    timeout_per_file: float = 30.0,
-) -> dict[str, object]:
-    """沙箱外用宿主机 Ghostscript 预转工程内 ``.eps/.ps/.epsf/.epsi`` → 同目录 ``.pdf``。"""
-    gs = find_tool("gs")
-    if gs is None:
-        log.warning("Ghostscript (gs) 缺席，跳过 EPS/PS 预转换")
-        return {
-            "skipped": "no_gs",
-            "converted": 0,
-            "failed": [],
-            "rewritten_refs": 0,
-        }
-    candidates, converted_stems = _collect_ps_candidates(root)
-    gs_env = child_env({"buf_size": "8000000"}) if env is None else env
-
-    def _run(item: tuple[Path, Path, Path]) -> tuple[bool, str | None, Path]:
-        return _convert_ps_to_pdf(
-            gs, root, item, env=gs_env, timeout_per_file=timeout_per_file
-        )
-
-    if len(candidates) <= 1:
-        results = [_run(item) for item in candidates]
-    else:
-        max_workers = min(4, os.cpu_count() or 2)
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            results = list(pool.map(_run, candidates))
-
-    converted = 0
-    failed: list[str] = []
-    for ok, err_rel, dst_key in results:
-        if ok:
-            converted += 1
-            converted_stems.add(dst_key)
-        elif err_rel is not None:
-            failed.append(err_rel)
-
-    rewritten_refs = _strip_converted_ps_exts(root, converted_stems)
-    return {
-        "converted": converted,
-        "failed": failed,
-        "rewritten_refs": rewritten_refs,
-    }
+@lru_cache(maxsize=16)
+def _resolve_cjk_fonts_cached(
+    lang: str, env_key: tuple[tuple[str, str], ...]
+) -> tuple[tuple[str, Path], ...]:
+    env_map = dict(env_key)
+    out: list[tuple[str, Path]] = []
+    for slot in _CJK_SLOT_CANDIDATES:
+        found: Path | None = None
+        for alias in _CJK_SLOT_ENV_ALIASES[slot]:
+            raw = env_map.get(alias, "")
+            if raw:
+                p = Path(raw).expanduser()
+                if p.is_file():
+                    found = p.resolve()
+                    break
+        if found is None:
+            found = next(
+                (
+                    p.resolve()
+                    for p in _candidate_font_paths_for_slot(slot, cjk_lang=lang)
+                    if p.is_file()
+                ),
+                None,
+            )
+        if found is not None:
+            out.append((slot, found))
+    if not out:
+        raise _NoFontsError
+    return tuple(out)
 
 
 class HjfyPdflatexEngine(_TeXLiveBase):
@@ -623,35 +463,18 @@ class HjfyPdflatexEngine(_TeXLiveBase):
         """确定性解析全部 6 个 CJK 字体槽位 → ``{env_var: resolved_path}``。"""
         lang = self.cjk_lang.strip().upper() or HJFY_CJK_DEFAULT_LANG
         use_cache = _font_search_roots is _DEFAULT_FONT_SEARCH_ROOTS
-        cache_key = (lang, _cjk_env_override_key())
-        cached: dict[str, Path] | None = None
-        if use_cache:
-            with _FONT_CACHE_LOCK:
-                cached = _FONT_CACHE.get(cache_key)
-        if cached and all(p.is_file() for p in cached.values()):
-            resolved = dict(cached)
-        else:
-            resolved = {}
-            for slot in _CJK_SLOT_CANDIDATES:
-                found = _env_font_path(*_CJK_SLOT_ENV_ALIASES[slot])
-                if found is None:
-                    found = next(
-                        (
-                            p.resolve()
-                            for p in _candidate_font_paths_for_slot(
-                                slot, cjk_lang=self.cjk_lang
-                            )
-                            if p.is_file()
-                        ),
-                        None,
-                    )
-                if found is not None:
-                    resolved[slot] = found
-            if use_cache and resolved:
-                with _FONT_CACHE_LOCK:
-                    if len(_FONT_CACHE) >= _FONT_CACHE_MAX:
-                        _FONT_CACHE.pop(next(iter(_FONT_CACHE)))
-                    _FONT_CACHE[cache_key] = dict(resolved)
+        env_key = _cjk_env_override_key()
+        try:
+            if use_cache:
+                items = _resolve_cjk_fonts_cached(lang, env_key)
+                if not all(p.is_file() for _slot, p in items):
+                    _resolve_cjk_fonts_cached.cache_clear()
+                    items = _resolve_cjk_fonts_cached(lang, env_key)
+            else:
+                items = _resolve_cjk_fonts_cached.__wrapped__(lang, env_key)
+        except _NoFontsError:
+            items = ()
+        resolved = dict(items)
 
         ctor_overrides: dict[str, Path | None] = {
             "HJFY_CJK_SERIF": self.cjk_font,
@@ -784,34 +607,21 @@ class HjfyPdflatexEngine(_TeXLiveBase):
             "xetex_driver_rewritten": self._replace_xetex_driver(root),
             "cjk_lang": self.cjk_lang,
         }
-        main_path = root / main
-        text = read_tex_safe(main_path)
         if expect_cjk:
             loc_block = hjfy_zh_localization(self.target_lang or self.cjk_lang)
-            if text is None:
-                info["zh_localization"] = "unreadable"
-            elif _ZH_SENTINEL in text or loc_block.strip() in text:
-                info["zh_localization"] = "already"
+            patcher = PreamblePatcher(ProjectGraph(root, root / main))
+            pr = patcher.inject_preamble(
+                loc_block,
+                anchor=Anchor.BEFORE_DOCUMENT,
+                sentinel=_ZH_SENTINEL,
+            )
+            if pr.applied and pr.target_rel is not None:
+                info["zh_localization"] = "injected"
+                info["zh_localization_target"] = pr.target_rel
             else:
-                status, target, new_text = _resolve_preamble_target(
-                    root,
-                    main_path,
-                    text,
-                    loc_block,
-                    sentinel=_ZH_SENTINEL,
+                info["zh_localization"] = (
+                    "no-bd" if pr.status == "no-seam" else pr.status
                 )
-                if status == "ready" and target is not None:
-                    try:
-                        target.write_text(new_text, encoding="utf-8", newline="")
-                    except OSError:
-                        info["zh_localization"] = "write-failed"
-                    else:
-                        info["zh_localization"] = "injected"
-                        info["zh_localization_target"] = target.relative_to(
-                            root
-                        ).as_posix()
-                else:
-                    info["zh_localization"] = "no-bd" if status == "no-seam" else status
         else:
             info["zh_localization"] = "skipped"
         return info

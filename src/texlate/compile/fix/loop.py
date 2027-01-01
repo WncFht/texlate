@@ -5,9 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.fix.ops_bib import (
-    bbl_regen,
-    bbl_version_regen,
     bib_backend_biber_swap,
+    biber_regen,
     cite_undef_aux_purge,
     restore_support_from_src,
 )
@@ -18,10 +17,9 @@ from texlate.compile.fix.ops_fs import (
     fileset_relocate,
     install_file,
     install_tfm,
-    invalid_char_recode,
     main_wrapper_promote,
-    non_utf8_source,
     pgf_library_install,
+    recode_non_utf8,
     tikz_library_install,
 )
 from texlate.compile.fix.ops_graphics import (
@@ -142,14 +140,14 @@ LOOP_RULES: Final[tuple[FixRule, ...]] = tuple(
                 pdf_asset_sanitize,
             ),
             # E. 编码与坏中间件
-            _rule("non_utf8_source", 95.0, ("warn_utf8",), non_utf8_source),
+            _rule("non_utf8_source", 95.0, ("warn_utf8",), recode_non_utf8),
             _rule(
                 "aux_purge_regen",
                 96.0,
                 ("aux_scan_eof", "runaway_scan", "undefined_cs"),
                 aux_purge_regen,
             ),
-            _rule("invalid_char_recode", 97.0, ("invalid_char",), invalid_char_recode),
+            _rule("invalid_char_recode", 97.0, ("invalid_char",), recode_non_utf8),
             # F. 宏包选项冲突与常用语法
             _rule(
                 "already_def_newcmd_renew",
@@ -205,8 +203,8 @@ LOOP_RULES: Final[tuple[FixRule, ...]] = tuple(
                 (),
                 restore_support_from_src,
             ),
-            _rule("bbl_regen", 158.0, ("undefined_cs",), bbl_regen, payload=True),
-            _rule("bbl_version_regen", 158.5, ("warn_bbl_version",), bbl_version_regen),
+            _rule("bbl_regen", 158.0, ("undefined_cs",), biber_regen, payload=True),
+            _rule("bbl_version_regen", 158.5, ("warn_bbl_version",), biber_regen),
             _rule(
                 "cite_undef_aux_purge", 159.0, ("warn_undef_ref",), cite_undef_aux_purge
             ),

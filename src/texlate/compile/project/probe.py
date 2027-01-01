@@ -1,29 +1,20 @@
-r"""声明依赖静态探针与 ``.fls`` 权威集差分。"""
+r"""声明依赖静态探针（基于单源 ``ProjectGraph`` 与 ``DepsDiff``）。"""
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Final
+from typing import Final
 
-from texlate.compile.contracts import UNICODE_ENGINE_PKG_RX, visible_tex
+from texlate.compile.contracts import UNICODE_ENGINE_PKG_RX
 from texlate.compile.ctan import TlpdbIndex
-from texlate.compile.latex209.tables import _KERNEL_OPTS
+from texlate.compile.project.graph import DepsDiff, ProjectGraph, deps_diff
+from texlate.compile.project.latex209 import KERNEL_OPTS
 from texlate.compile.project.prepare import iter_project_files
 from texlate.core.encoding import decode_tex
 from texlate.core.fs import is_tar_disguised, safe_is_file, safe_resolve
-from texlate.core.texscan import (
-    BEGIN_DOC_RX,
-    DECL_TAIL,
-    INPUT_BARE_RX,
-    INPUT_BRACED_RX,
-    clean_decl_name,
-    dead_tail_view,
-)
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable
+from texlate.core.texscan import BEGIN_DOC_RX, DECL_TAIL, clean_decl_name
 
 __all__ = [
     "DepProbe",
@@ -74,6 +65,7 @@ class ProbeReport:
 
 @dataclass(slots=True)
 class _ScanCtx:
+    graph: ProjectGraph
     root: Path
     cwd: Path
     index: TlpdbIndex | None
@@ -96,13 +88,6 @@ def _load_index() -> TlpdbIndex | None:
         return None
 
 
-def _find_local(root: Path, cwd: Path, fname: str) -> Path | None:
-    cand = safe_resolve(cwd / fname)
-    if cand is not None and safe_is_file(cand) and cand.is_relative_to(root):
-        return cand
-    return None
-
-
 def _resolve_dep(
     root: Path, cwd: Path, name: str, kind: str, index: TlpdbIndex | None
 ) -> tuple[str, str, str]:
@@ -111,9 +96,9 @@ def _resolve_dep(
         fname = name if Path(name).suffix else name + ext
     else:
         fname = name if name.lower().endswith(ext) else name + ext
-    local = _find_local(root, cwd, fname)
-    if local is not None:
-        return fname, "local", local.relative_to(root).as_posix()
+    cand = safe_resolve(cwd / fname)
+    if cand is not None and safe_is_file(cand) and cand.is_relative_to(root):
+        return fname, "local", cand.relative_to(root).as_posix()
     if index is not None and (kind == "input" or "/" not in name):
         pkgs = index.query(PurePosixPath(fname).name)
         if pkgs:
@@ -121,10 +106,25 @@ def _resolve_dep(
     return fname, "missing", ""
 
 
-def _record_dep(
-    ctx: _ScanCtx, rel: str, name: str, kind: str, *, optional: bool = False
+def _record_dep(  # noqa: PLR0913 -- 记录单条依赖及可选已解析本地路径
+    ctx: _ScanCtx,
+    rel: str,
+    name: str,
+    kind: str,
+    *,
+    optional: bool = False,
+    local_target: Path | None = None,
 ) -> DepProbe:
-    fname, resolved, detail = _resolve_dep(ctx.root, ctx.cwd, name, kind, ctx.index)
+    if local_target is not None:
+        detail = local_target.relative_to(ctx.root).as_posix()
+        fname = (
+            local_target.relative_to(ctx.cwd).as_posix()
+            if local_target.is_relative_to(ctx.cwd)
+            else detail
+        )
+        resolved = "local"
+    else:
+        fname, resolved, detail = _resolve_dep(ctx.root, ctx.cwd, name, kind, ctx.index)
     probe = DepProbe(
         name=name,
         kind=kind,
@@ -157,29 +157,6 @@ def _record_dep(
     return probe
 
 
-def _record_input(
-    ctx: _ScanCtx, rel: str, name: str, queue: list[Path], *, optional: bool = False
-) -> None:
-    probe = _record_dep(ctx, rel, name, "input", optional=optional)
-    if probe.resolved == "local" and probe.fname.lower().endswith(".tex"):
-        queued = safe_resolve(ctx.root / probe.detail)
-        if queued is not None:
-            queue.append(queued)
-
-
-def _scan_inputs(ctx: _ScanCtx, live: str, rel: str, queue: list[Path]) -> None:
-    for match in INPUT_BRACED_RX.finditer(live):
-        name = clean_decl_name(match["arg"])
-        if name is not None:
-            _record_input(
-                ctx, rel, name, queue, optional=match["verb"] == "InputIfFileExists"
-            )
-    for match in INPUT_BARE_RX.finditer(live):
-        name = clean_decl_name(match["arg"])
-        if name is not None:
-            _record_input(ctx, rel, name, queue)
-
-
 def _harvest_prevented(ctx: _ScanCtx, preamble: str) -> None:
     for match in _PREVENT_RE.finditer(preamble):
         for raw_name in match.group(1).split(","):
@@ -191,31 +168,13 @@ def _harvest_prevented(ctx: _ScanCtx, preamble: str) -> None:
 def _scan_docstyle_opts(ctx: _ScanCtx, rel: str, optspan: str | None) -> None:
     for raw_opt in (optspan or "").split(","):
         opt = clean_decl_name(raw_opt)
-        if opt is not None and opt not in _KERNEL_OPTS:
+        if opt is not None and opt not in KERNEL_OPTS:
             _record_dep(ctx, rel, opt, "package")
             if opt not in ctx.docstyle_opts:
                 ctx.docstyle_opts.append(opt)
 
 
-def _scan_file(ctx: _ScanCtx, tex: Path, rel: str, queue: list[Path]) -> None:
-    try:
-        blob = tex.read_bytes()
-    except OSError:
-        ctx.rep.notes.append(f"{rel} 读取失败——跳过声明扫描")
-        return
-    if is_tar_disguised(blob):
-        ctx.rep.notes.append(f"{rel} 是 tar 伪装件——跳过声明扫描")
-        return
-    raw_text = decode_tex(blob)
-    if not ctx.swp and _SWP_RE.search(raw_text):
-        ctx.swp = True
-    vis = visible_tex(raw_text)
-    ctx.blob_parts.append(vis)
-    ctx.interactive += len(_INTERACTIVE_RE.findall(vis))
-    ctx.psfile += len(_PSFILE_SPECIAL_RE.findall(vis))
-    m = BEGIN_DOC_RX.search(vis)
-    preamble = vis[: m.start()] if m is not None else vis
-    live = dead_tail_view(vis)
+def _scan_preamble_decls(ctx: _ScanCtx, rel: str, preamble: str) -> None:
     _harvest_prevented(ctx, preamble)
     for match in _PKG_RE.finditer(preamble):
         for raw in match.group(1).split(","):
@@ -229,7 +188,41 @@ def _scan_file(ctx: _ScanCtx, tex: Path, rel: str, queue: list[Path]) -> None:
         if match.group(1) == "documentstyle":
             ctx.latex209 = True
             _scan_docstyle_opts(ctx, rel, match.group(2))
-    _scan_inputs(ctx, live, rel, queue)
+
+
+def _scan_file(ctx: _ScanCtx, tex: Path, rel: str) -> None:
+    try:
+        blob = tex.read_bytes()
+    except OSError:
+        ctx.rep.notes.append(f"{rel} 读取失败——跳过声明扫描")
+        return
+    if is_tar_disguised(blob):
+        ctx.rep.notes.append(f"{rel} 是 tar 伪装件——跳过声明扫描")
+        return
+    raw_text = decode_tex(blob)
+    if not ctx.swp and _SWP_RE.search(raw_text):
+        ctx.swp = True
+    ctx.graph.put_text(tex, raw_text)
+    vis = ctx.graph.visible(tex)
+    ctx.blob_parts.append(vis)
+    ctx.interactive += len(_INTERACTIVE_RE.findall(vis))
+    ctx.psfile += len(_PSFILE_SPECIAL_RE.findall(vis))
+    m = BEGIN_DOC_RX.search(vis)
+    _scan_preamble_decls(ctx, rel, vis[: m.start()] if m is not None else vis)
+    for edge in ctx.graph.iter_refs(
+        tex,
+        include_virtual=False,
+        strip_dead_tail=True,
+        search_dirs=(ctx.cwd,),
+    ):
+        _record_dep(
+            ctx,
+            rel,
+            edge.raw_name,
+            "input",
+            optional=edge.optional,
+            local_target=edge.target,
+        )
 
 
 def _append_diag_notes(ctx: _ScanCtx) -> None:
@@ -291,67 +284,17 @@ def target_probe(
     ):
         rep.notes.append(f"main {main_rel} 不存在或越出 work_dir——空探针")
         return rep
-    ctx = _ScanCtx(root=root, cwd=main.parent, index=index, rep=rep)
-    queue = [main]
-    visited: set[Path] = set()
-    while queue:
-        tex = queue.pop(0)
-        if tex in visited or not safe_is_file(tex) or not tex.is_relative_to(root):
-            continue
-        visited.add(tex)
+    graph = ProjectGraph(root, main)
+    ctx = _ScanCtx(graph=graph, root=root, cwd=main.parent, index=index, rep=rep)
+    for tex in graph.iter_closure(
+        main,
+        order="bfs",
+        cwd_only=True,
+        include_virtual=False,
+        strip_dead_tail=True,
+    ):
         rel = tex.relative_to(root).as_posix()
         rep.inputs.append(rel)
-        _scan_file(ctx, tex, rel, queue)
+        _scan_file(ctx, tex, rel)
     _apply_signals(ctx)
     return rep
-
-
-def _norm_dep(p: str) -> str:
-    return PurePosixPath(p.replace("\\", "/")).as_posix()
-
-
-def _dep_match(recorded: frozenset[str], fname: str) -> bool:
-    norm = _norm_dep(fname)
-    if norm in recorded:
-        return True
-    base = norm.rsplit("/", 1)[-1]
-    return any(r.rsplit("/", 1)[-1] == base for r in recorded)
-
-
-@dataclass(frozen=True, slots=True)
-class DepsDiff:
-    """``deps_diff`` 产物：expected 声明集 vs recorded 权威输入集。"""
-
-    authoritative: bool
-    expected: frozenset[str]
-    recorded: frozenset[str]
-
-    @property
-    def seen(self) -> list[str]:
-        """期望 ∩ 权威。"""
-        return sorted(self.expected & self.recorded)
-
-    @property
-    def unseen(self) -> list[str]:
-        """期望 - 权威。"""
-        return sorted(self.expected - self.recorded)
-
-    @property
-    def extra(self) -> list[str]:
-        """权威 - 期望。"""
-        return sorted(self.recorded - self.expected)
-
-    def saw(self, fname: str) -> bool | None:
-        """判 ``fname`` 是否被权威集记录；无记录集 → ``None``。"""
-        if not self.authoritative:
-            return None
-        return _dep_match(self.recorded, fname)
-
-
-def deps_diff(expected: Iterable[str], recorded: Iterable[str] | None) -> DepsDiff:
-    """差分 expected 声明集 vs ``res.deps`` 权威输入集 → ``DepsDiff``。"""
-    exp = frozenset(_norm_dep(p) for p in expected)
-    if recorded is None:
-        return DepsDiff(authoritative=False, expected=exp, recorded=frozenset())
-    rec = frozenset(_norm_dep(p) for p in recorded)
-    return DepsDiff(authoritative=True, expected=exp, recorded=rec)

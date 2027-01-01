@@ -153,7 +153,11 @@ def install_tfm(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionR
 
 
 # ================================================================ E. 编码与坏中间件
-def _recode_non_utf8(ctx: FixContext) -> FixActionResult:
+def recode_non_utf8(
+    ctx: FixContext, eng: Engine, payload: str | None
+) -> FixActionResult:
+    """``Invalid UTF-8 byte`` / ``invalid character`` → 非 UTF-8 源转码。"""
+    _ = (eng, payload)
     fixed: list[str] = []
     for p in iter_project_files(ctx.wdir, {".tex", ".sty", ".cls", ".bib", ".ltx"}):
         try:
@@ -165,22 +169,6 @@ def _recode_non_utf8(ctx: FixContext) -> FixActionResult:
         except OSError:
             continue
     return _res(bool(fixed), f"recoded to utf-8: {', '.join(fixed[:8])}")
-
-
-def non_utf8_source(
-    ctx: FixContext, eng: Engine, payload: str | None
-) -> FixActionResult:
-    """``Invalid UTF-8 byte`` 红线 → 非 UTF-8 源转码。"""
-    _ = (eng, payload)
-    return _recode_non_utf8(ctx)
-
-
-def invalid_char_recode(
-    ctx: FixContext, eng: Engine, payload: str | None
-) -> FixActionResult:
-    """``Text line contains an invalid character`` → 非 UTF-8 源转码。"""
-    _ = (eng, payload)
-    return _recode_non_utf8(ctx)
 
 
 def aux_purge_regen(

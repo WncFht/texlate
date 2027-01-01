@@ -1,4 +1,4 @@
-r"""兜底引擎 ``XelatexEngine`` 与最小 ``ctex``/``xeCJK`` 注入。"""
+r"""兜底引擎 ``XelatexEngine`` 与最小 ``ctex``/``xeCJK`` 注入（单遍 ``TexMask``）。"""
 
 from __future__ import annotations
 
@@ -7,38 +7,26 @@ import re
 from pathlib import Path
 from typing import Final, Literal
 
-from texlate.compile.contracts import (
-    TEX_SOURCE_SUFFIXES,
-    apply_edits,
-    group_end,
-    visible_tex,
-)
+from texlate.compile.contracts import TEX_SOURCE_SUFFIXES, apply_edits, group_end
 from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
-from texlate.compile.project.docseams import (
-    _sentinel_wrap,
-    _splice_after_seams,
-    _splice_before_document,
+from texlate.compile.project.graph import ProjectGraph
+from texlate.compile.project.preamble import (
+    Anchor,
+    PreamblePatcher,
     find_docclass_ends,
+    sentinel_wrap,
+    splice_after_seams,
+    splice_before_document,
 )
-from texlate.compile.project.mainfile import _resolve_input
 from texlate.compile.project.prepare import (
     _DRIVER_PACKAGES,
     iter_project_files,
-    read_tex_bytes,
     read_tex_safe,
     rewrite_driver_options,
 )
-from texlate.core.encoding import decode_tex
-from texlate.core.fs import cache_root, is_tar_disguised, safe_resolve
+from texlate.core.fs import cache_root
 from texlate.core.sandbox import _texmfdist, find_tool
-from texlate.core.texscan import (
-    BEGIN_DOC_RX,
-    INPUT_BARE_RX,
-    INPUT_BRACED_RX,
-    SUBDOC_CHILD_RX,
-    clean_decl_name,
-    iter_depth0,
-)
+from texlate.core.texscan import BEGIN_DOC_RX, SUBDOC_CHILD_RX, TexMask, iter_depth0
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +46,6 @@ __all__ = [
 ]
 
 _DOC_SOURCE_SUFFIXES: Final = frozenset({".tex", ".ltx"})
-_INPUT_HOP_CAP: Final = 64
 
 PIXEL_COMPATIBILITY: Final[str] = r"""% texlate: pdfTeX pixel dimensions for XeTeX
 \ifdefined\pdfpxdimen\else\newdimen\pdfpxdimen\pdfpxdimen=65782sp\fi
@@ -156,7 +143,7 @@ CJK_MATH_FALLBACK: Final[str] = r"""
 
 
 class InjectRejectError(ValueError):
-    r"""不可注入形态（如无法升级的 ``\documentstyle`` 或 tar 伪装主文件）。"""
+    r"""不可注入形态（如无法升级的 ``\documentstyle``）。"""
 
     def __init__(self, reason: str = "latex209") -> None:
         """记录不可注入原因。"""
@@ -164,7 +151,7 @@ class InjectRejectError(ValueError):
         super().__init__("inject_reject:" + reason)
 
 
-# ================================================================ 5 个精简 XeTeX 剥离纯函数
+# ================================================================ 单遍 TexMask XeTeX 适配
 _PDFTEX_OUTPUT_RX: Final = re.compile(
     r"(?:\\global\s*)?\\(?P<control>pdf(?:compresslevel|objcompresslevel|"
     r"minorversion|majorversion|optionpdfminorversion|gentounicode))\s*=?\s*\d+\b"
@@ -173,40 +160,61 @@ _PDFTEX_OUTPUT_RX: Final = re.compile(
 _USEPACKAGE_NAMES_RX: Final = re.compile(
     r"\\(?:usepackage|RequirePackage)\s*(?:\[[^]]*\])?\s*\{([^}]+)\}"
 )
+_MICROTYPE_UNSUPPORTED: Final[frozenset[str]] = frozenset(
+    {"expansion", "spacing", "kerning"}
+)
+_MICROTYPE_PATTERNS: Final[tuple[str, ...]] = (
+    r"\\(?:usepackage|RequirePackage)\s*\[([^]]*)\]\s*\{[^}]*\bmicrotype\b[^}]*\}",
+    r"\\PassOptionsToPackage\s*\{([^{}]*)\}\s*\{[^}]*\bmicrotype\b[^}]*\}",
+    r"\\microtypesetup\s*\{([^{}]*)\}",
+)
+_LEGACY_CJK_ENV_RX: Final = re.compile(
+    r"\\begin\s*\{CJK\*?\}\s*\{[^{}]*\}\s*\{[^{}]*\}|\\end\s*\{CJK\*?\}"
+)
+_PDF_OUTPUT_ONE_RX: Final = re.compile(r"\\pdfoutput\s*=?\s*1\b")
+_PDFINFO_RX: Final = re.compile(r"\\pdfinfo\s*\{")
+_PX_DIM_RX: Final = re.compile(r"(?<![A-Za-z\\])([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*px\b")
+
+
+_DROP_PKG_NAMES: Final[frozenset[str]] = frozenset(
+    {"inputenc", "fontenc", "CJK", "CJKutf8"}
+)
+_LEGACY_CJK_PKGS: Final[frozenset[str]] = frozenset({"CJK", "CJKutf8"})
 
 
 def _filter_usepackage_names(
-    text: str, visible: str, drop: set[str], *, empty: str, suffix: str = ""
+    visible: str, *, native_xecjk: str
 ) -> list[tuple[int, int, str]]:
+    """单遍剥离 ``inputenc``/``fontenc``/``CJK``/``CJKutf8``，与 ``[opts]`` 编辑数学严格不相交。"""
     edits: list[tuple[int, int, str]] = []
     for match in _USEPACKAGE_NAMES_RX.finditer(visible):
         names = [v.strip() for v in match[1].split(",")]
-        kept = [v for v in names if v not in drop]
-        if kept != names:
-            value = (
-                text[match.start() : match.start(1)] + ",".join(kept) + "}"
-                if kept
-                else empty
-            )
-            edits.append((match.start(), match.end(), value + suffix))
+        kept = [v for v in names if v not in _DROP_PKG_NAMES]
+        if kept == names:
+            continue
+        had_cjk = any(v in _LEGACY_CJK_PKGS for v in names)
+        if kept:
+            edits.append((match.start(1), match.end(1), ",".join(kept)))
+            if had_cjk:
+                edits.append((match.end(), match.end(), native_xecjk))
+        else:
+            edits.append((match.start(), match.end(), native_xecjk if had_cjk else " "))
     return edits
 
 
-def _strip_pdftex_outputs(text: str, *, doc_source: bool = True) -> str:
-    visible = visible_tex(text)
+def _pdftex_output_edits(
+    text: str, visible: str, *, doc_source: bool
+) -> list[tuple[int, int, str]]:
     edits: list[tuple[int, int, str]] = []
     if doc_source:
-        edits = [(m.start(), m.end(), "") for m in _PDFTEX_OUTPUT_RX.finditer(visible)]
+        edits.extend(
+            (m.start(), m.end(), "") for m in _PDFTEX_OUTPUT_RX.finditer(visible)
+        )
         edits.extend(
             (m.start(), group_end(visible, m.end() - 1), "")
             for m in re.finditer(r"\\DisableLigatures\s*(?:\[[^]]*\]\s*)?\{", visible)
         )
-    unsupported = {"expansion", "spacing", "kerning"}
-    for pattern in (
-        r"\\(?:usepackage|RequirePackage)\s*\[([^]]*)\]\s*\{[^}]*\bmicrotype\b[^}]*\}",
-        r"\\PassOptionsToPackage\s*\{([^{}]*)\}\s*\{[^}]*\bmicrotype\b[^}]*\}",
-        r"\\microtypesetup\s*\{([^{}]*)\}",
-    ):
+    for pattern in _MICROTYPE_PATTERNS:
         for match in re.finditer(pattern, visible):
             options = text[match.start(1) : match.end(1)]
             edits.extend(
@@ -218,13 +226,15 @@ def _strip_pdftex_outputs(text: str, *, doc_source: bool = True) -> str:
                 for option in re.finditer(
                     r"(?:^|,)\s*([A-Za-z]+)(?:\s*=\s*([^,]*))?", options
                 )
-                if option[1] in unsupported and (option[2] or "").strip() != "false"
+                if option[1] in _MICROTYPE_UNSUPPORTED
+                and (option[2] or "").strip() != "false"
             )
-    return apply_edits(text, edits)
+    return edits
 
 
-def _convert_pixel_dims(text: str) -> str:
-    visible = visible_tex(text)
+def _pixel_dim_edits(visible: str) -> list[tuple[int, int, str]]:
+    if "px" not in visible:
+        return []
     ranges: list[tuple[int, int, str]] = []
     for match in re.finditer(r"\\includegraphics\*?\s*\[([^]]*)\]", visible):
         ranges.extend(
@@ -263,98 +273,68 @@ def _convert_pixel_dims(text: str) -> str:
             )
     edits: dict[tuple[int, int], str] = {}
     for start, end, suffix in ranges:
-        for match in re.finditer(
-            r"(?<![A-Za-z\\])([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*px\b",
-            visible[start:end],
-        ):
+        for match in _PX_DIM_RX.finditer(visible[start:end]):
             edits[(start + match.start(), start + match.end())] = match[1] + suffix
-    return apply_edits(text, [(s, e, v) for (s, e), v in edits.items()])
-
-
-def _strip_inputenc_fontenc(text: str) -> str:
-    return apply_edits(
-        text,
-        _filter_usepackage_names(
-            text, visible_tex(text), {"inputenc", "fontenc"}, empty=" "
-        ),
-    )
-
-
-def _rewrite_pdf_primitives_xetex(text: str, *, doc_source: bool = True) -> str:
-    visible = visible_tex(text)
-    edits: list[tuple[int, int, str]] = []
-    if doc_source:
-        edits = [
-            (m.start(), group_end(visible, m.end() - 1), "\n")
-            for m in re.finditer(r"\\pdfinfo\s*\{", visible)
-        ]
-        edits.extend(
-            (m.start(), m.end(), " ")
-            for m in re.finditer(r"\\pdfoutput\s*=?\s*1\b", visible)
-        )
-    text = apply_edits(text, edits)
-    if "pdftex" not in text:
-        return text
-    new_text, _count = rewrite_driver_options(
-        text,
-        replace_fn=lambda tok: "xetex" if tok == "pdftex" else tok,
-        packages=_DRIVER_PACKAGES,
-    )
-    return new_text
-
-
-def _adapt_legacy_cjk_xetex(text: str) -> str:
-    visible = visible_tex(text)
-    loader = "usepackage" if BEGIN_DOC_RX.search(visible) else "RequirePackage"
-    native = (
-        "\n% texlate: adapted legacy CJK\n\\"
-        + loader
-        + "{xeCJK}\n"
-        + "\\setCJKmainfont{FandolSong-Regular.otf}"
-        + "[BoldFont=FandolSong-Bold.otf,ItalicFont=FandolKai-Regular.otf]\n"
-        + "\\setCJKsansfont{FandolHei-Regular.otf}[BoldFont=FandolHei-Bold.otf]\n"
-        + "\\setCJKmonofont{FandolFang-Regular.otf}\n"
-    )
-    changes = _filter_usepackage_names(
-        text, visible, {"CJK", "CJKutf8"}, empty="", suffix=native
-    )
-    changes.extend(
-        (match.start(), match.end(), "{" if match[0].startswith(r"\begin") else "}")
-        for match in re.finditer(
-            r"\\begin\s*\{CJK\*?\}\s*\{[^{}]*\}\s*\{[^{}]*\}|\\end\s*\{CJK\*?\}",
-            visible,
-        )
-    )
-    return apply_edits(text, changes)
-
-
-def _splice_early_defs(text: str) -> str:
-    if XETEX_EARLY_DEFS in text:
-        return text
-    if any(iter_depth0(SUBDOC_CHILD_RX, visible_tex(text))):
-        return text
-    seams = [hit for hit in find_docclass_ends(text) if hit[2] == "documentclass"]
-    return _splice_after_seams(text, seams, XETEX_EARLY_DEFS) if seams else text
+    return [(s, e, v) for (s, e), v in edits.items()]
 
 
 def _adapt_xetex_text(text: str, *, doc_source: bool = True) -> str:
-    text = _strip_pdftex_outputs(text, doc_source=doc_source)
+    """单遍 ``TexMask`` 融合 pdfTeX 剥离、像素维度适配、inputenc/fontenc 去除与旧 CJK 转换。"""
+    visible = TexMask.build(text).masked
+    has_bd = BEGIN_DOC_RX.search(visible) is not None
+    edits: list[tuple[int, int, str]] = []
+    edits.extend(_pdftex_output_edits(text, visible, doc_source=doc_source))
+    px_edits = _pixel_dim_edits(visible) if doc_source else []
+    edits.extend(px_edits)
+    loader = "usepackage" if has_bd else "RequirePackage"
+    native_xecjk = XECJK_BLOCK.replace("\\usepackage{xeCJK}", f"\\{loader}{{xeCJK}}", 1)
+    edits.extend(_filter_usepackage_names(visible, native_xecjk=native_xecjk))
     if doc_source:
-        text = _convert_pixel_dims(text)
-    visible = visible_tex(text)
-    if r"\pdfpxdimen" in visible and PIXEL_COMPATIBILITY not in text:
-        text = PIXEL_COMPATIBILITY + text
-        visible = visible_tex(text)
-    preamble_ok = bool(BEGIN_DOC_RX.search(visible)) and not any(
-        iter_depth0(SUBDOC_CHILD_RX, visible)
+        edits.extend(
+            (m.start(), group_end(visible, m.end() - 1), "\n")
+            for m in _PDFINFO_RX.finditer(visible)
+        )
+        edits.extend(
+            (m.start(), m.end(), " ") for m in _PDF_OUTPUT_ONE_RX.finditer(visible)
+        )
+    edits.extend(
+        (match.start(), match.end(), "{" if match[0].startswith(r"\begin") else "}")
+        for match in _LEGACY_CJK_ENV_RX.finditer(visible)
     )
+    if edits:
+        text = apply_edits(text, edits)
+        visible = TexMask.build(text).masked
+    if "pdftex" in text:
+        text, drv_n = rewrite_driver_options(
+            text,
+            replace_fn=lambda tok: "xetex" if tok == "pdftex" else tok,
+            packages=_DRIVER_PACKAGES,
+            vis=visible,
+        )
+        if drv_n > 0:
+            visible = TexMask.build(text).masked
+    preamble_ok = has_bd and not any(iter_depth0(SUBDOC_CHILD_RX, visible))
+    prefix = ""
+    if (px_edits or r"\pdfpxdimen" in visible) and PIXEL_COMPATIBILITY not in text:
+        prefix += PIXEL_COMPATIBILITY
     if preamble_ok and r"\PassOptionsToPackage{no-math}{fontspec}" not in visible:
-        text = "\\PassOptionsToPackage{no-math}{fontspec}\n" + text
-    if doc_source:
-        text = _splice_early_defs(text)
-    text = _strip_inputenc_fontenc(text)
-    text = _rewrite_pdf_primitives_xetex(text, doc_source=doc_source)
-    return _adapt_legacy_cjk_xetex(text)
+        prefix += "\\PassOptionsToPackage{no-math}{fontspec}\n"
+    if prefix:
+        text = prefix + text
+        visible = TexMask.build(text).masked
+    if (
+        doc_source
+        and XETEX_EARLY_DEFS not in text
+        and not any(iter_depth0(SUBDOC_CHILD_RX, visible))
+    ):
+        seams = [
+            hit
+            for hit in find_docclass_ends(text, vis=visible)
+            if hit[2] == "documentclass"
+        ]
+        if seams:
+            text = splice_after_seams(text, seams, XETEX_EARLY_DEFS, vis=visible)
+    return text
 
 
 # ================================================================ 精简 XeTeX CJK 注入
@@ -364,96 +344,77 @@ def _inject_cjk_text(
     mode: Literal["ctex", "xecjk"] = "ctex",
     defer_math_fallback: bool = False,
 ) -> tuple[str, dict[str, object]]:
-    if CJK_PRESENT_RE.search(visible_tex(tex)):
+    vis = TexMask.build(tex).masked
+    if CJK_PRESENT_RE.search(vis):
         return tex, {"status": "already"}
-    hits = find_docclass_ends(tex)
+    hits = find_docclass_ends(tex, vis=vis)
     if not hits:
         return tex, {"status": "no-docline"}
-    _pos, lineno, cmd = hits[0]
-    if cmd == "documentstyle":
+    if all(cmd == "documentstyle" for _p, _l, cmd in hits):
         raise InjectRejectError(reason="latex209")
+    _pos, lineno, _cmd = hits[0]
     block = (
         CTEX_LINE + "  % [texlate injected]" + ACM_BASELINESTRETCH_GUARD
         if mode == "ctex"
         else XECJK_BLOCK
     )
     block += CJK_FONT_FALLBACK + CJK_FIRST_USE_WARMUP + TIE_ACCENT_FIX
-    bd_in_main = any(
-        m.start() > hits[0][0] for m in iter_depth0(BEGIN_DOC_RX, visible_tex(tex))
-    )
+    bd_in_main = any(m.start() > hits[0][0] for m in iter_depth0(BEGIN_DOC_RX, vis))
     if not bd_in_main and not defer_math_fallback:
         block += CJK_MATH_FALLBACK
     if len(hits) > 1:
-        block = _sentinel_wrap(block, "TeXlateCJKloaded", what="CJK support")
-    out = _splice_after_seams(tex, hits, block)
+        block = sentinel_wrap(block, "TeXlateCJKloaded", what="CJK support")
+    out = splice_after_seams(tex, hits, block, vis=vis)
     if bd_in_main and not defer_math_fallback:
-        out = _splice_before_document(out, CJK_MATH_FALLBACK, after=hits[0][0])
+        out = splice_before_document(out, CJK_MATH_FALLBACK, after=hits[0][0])
     info: dict[str, object] = {"status": "injected", "mode": mode, "line": lineno}
     if len(hits) > 1:
         info["seams"] = len(hits)
     return out, info
 
 
-def _collect_input_hops(
-    rroot: Path, parent_dir: Path, main_vis: str, first_bd: int | None
-) -> list[tuple[Path, str, int]]:
-    hops: list[tuple[Path, str, int]] = []
-    for m in sorted(
-        (*INPUT_BRACED_RX.finditer(main_vis), *INPUT_BARE_RX.finditer(main_vis)),
-        key=lambda x: x.start(),
-    ):
-        if (m.groupdict().get("verb") or "input") != "input":
-            continue
-        if first_bd is not None and m.start() > first_bd:
-            break
-        name = clean_decl_name(m["arg"])
-        tgt = _resolve_input(rroot, parent_dir, name) if name is not None else None
-        blob = read_tex_bytes(tgt) if tgt is not None else None
-        if tgt is not None and blob is not None:
-            hops.append((tgt, decode_tex(blob), m.start()))
-            if len(hops) >= _INPUT_HOP_CAP:
-                break
-    return hops
-
-
-def _input_hop_inject(
+def _try_inject_cjk_hop(
+    graph: ProjectGraph,
     root: Path,
     main_path: Path,
-    main_text: str,
     *,
     mode: Literal["ctex", "xecjk"],
-) -> tuple[str, dict[str, object]] | None:
-    rroot = safe_resolve(root)
-    mpath = safe_resolve(main_path)
-    if rroot is None or mpath is None:
-        return None
-    main_vis = visible_tex(main_text)
-    bd_positions = [m.start() for m in iter_depth0(BEGIN_DOC_RX, main_vis)]
-    first_bd = min(bd_positions) if bd_positions else None
-    hops = _collect_input_hops(rroot, mpath.parent, main_vis, first_bd)
-    if not hops:
-        return None
-    for tgt, sub, _ipos in hops:
-        if CJK_PRESENT_RE.search(visible_tex(sub)):
-            return main_text, {
+) -> dict[str, object] | None:
+    patcher = PreamblePatcher(graph)
+    hops = patcher.find_preamble_hops(main_path)
+    resolved_root = root.resolve()
+    for tgt, _ipos in hops:
+        if CJK_PRESENT_RE.search(graph.visible(tgt)):
+            return {
                 "status": "already",
-                "input_hop": tgt.relative_to(rroot).as_posix(),
+                "input_hop": tgt.relative_to(resolved_root).as_posix(),
             }
-    for tgt, sub, ipos in hops:
+    main_vis = graph.visible(main_path)
+    first_bd = next((m.start() for m in iter_depth0(BEGIN_DOC_RX, main_vis)), None)
+    for tgt, ipos in hops:
+        sub = graph.read(tgt)
+        if sub is None:
+            continue
         defer = first_bd is not None
         new_sub, sinfo = _inject_cjk_text(sub, mode=mode, defer_math_fallback=defer)
         if sinfo.get("status") == "no-docline":
             continue
-        sinfo["input_hop"] = tgt.relative_to(rroot).as_posix()
+        sinfo["input_hop"] = tgt.relative_to(resolved_root).as_posix()
         if sinfo.get("status") != "injected":
-            return main_text, sinfo
+            return sinfo
         tgt.write_text(new_sub, encoding="utf-8", newline="")
+        graph.put_text(tgt, new_sub)
         if defer:
-            main_text = _splice_before_document(
-                main_text, CJK_MATH_FALLBACK, after=ipos
+            pr = patcher.inject_preamble(
+                CJK_MATH_FALLBACK,
+                anchor=Anchor.BEFORE_DOCUMENT,
+                sentinel="TeXlateMathFB",
+                allow_subfile_fallback=False,
+                after=ipos,
             )
-            sinfo["math_fallback"] = "main-bd"
-        return main_text, sinfo
+            if pr.applied:
+                sinfo["math_fallback"] = "main-bd"
+        return sinfo
     return None
 
 
@@ -465,15 +426,15 @@ def inject_xetex_cjk(
 ) -> dict[str, object]:
     r"""向主文件（或一跳 ``\input`` preamble）注入精简 ``ctex`` / ``xeCJK`` 支持。"""
     main_path = root / main if isinstance(main, str) else main
-    blob = main_path.read_bytes()
-    if is_tar_disguised(blob):
-        raise InjectRejectError(reason="nontex")
-    text = decode_tex(blob)
+    graph = ProjectGraph(root, main_path)
+    text = graph.read(main_path)
+    if text is None:
+        return {"status": "unreadable"}
     new_text, info = _inject_cjk_text(text, mode=mode)
     if info.get("status") == "no-docline":
-        hop = _input_hop_inject(root, main_path, text, mode=mode)
-        if hop is not None:
-            new_text, info = hop
+        hop_info = _try_inject_cjk_hop(graph, root, main_path, mode=mode)
+        if hop_info is not None:
+            return hop_info
     if new_text != text:
         main_path.write_text(new_text, encoding="utf-8", newline="")
     return info
@@ -562,7 +523,7 @@ class XelatexEngine(_TeXLiveBase):
         *,
         expect_cjk: bool = True,
     ) -> dict[str, object]:
-        """精简 XeTeX 编译前准备：最小 pdfTeX 剥离 + 按需 ``ctex``/``xeCJK`` 注入。"""
+        """精简 XeTeX 编译前准备：单遍 ``TexMask`` 适配 + 按需 ``ctex``/``xeCJK`` 注入。"""
         rewritten = 0
         for path in iter_project_files(root, TEX_SOURCE_SUFFIXES):
             text = read_tex_safe(path)

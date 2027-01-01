@@ -41,6 +41,7 @@ from texlate.compile.engine import (
 )
 from texlate.compile.fix.fixloop import run_fixloop
 from texlate.compile.fix.ops_layout import (
+    FLOAT_SIZING,
     float_oversize_fit,
     float_unprocessed_relax,
     tabular_overfull_fit,
@@ -52,7 +53,6 @@ from texlate.compile.log.texlog import parse_log_text
 from texlate.compile.project import layout as layout_mod
 from texlate.compile.project.layout import (
     ANCHOR_PREAMBLE,
-    FLOAT_SIZING,
     OVERFLOW_MITIGATION,
     apply_shared_layout,
     inject_anchor_preamble,
@@ -225,7 +225,7 @@ def test_prepare_build_forwards_expect_cjk_engine_family_and_seq_marks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``prepare_build`` 透传 ``expect_cjk``、``engine_family`` 与 ``seq_marks``，不再输出 ``mark_style``。"""
-    monkeypatch.setattr("texlate.compile.engine.hjfy.find_tool", lambda _n: None)
+    monkeypatch.setattr("texlate.compile.project.graphics.find_tool", lambda _n: None)
     base_tex = (
         "\\documentclass{article}\n"
         "\\begin{document}\n"

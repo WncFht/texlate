@@ -72,16 +72,8 @@ def _run_biber_all(ctx: FixContext, eng: Engine) -> FixActionResult:
     return _res(bool(done), f"biber regenerated: {', '.join(done)}", needs_pass=True)
 
 
-def bbl_regen(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionResult:
-    """书目宏未定义且 ``.bcf`` 在场 → ``biber`` 重生 ``.bbl``。"""
-    _ = payload
-    return _run_biber_all(ctx, eng)
-
-
-def bbl_version_regen(
-    ctx: FixContext, eng: Engine, payload: str | None
-) -> FixActionResult:
-    """``.bbl`` 版本过旧 → ``biber`` 重生。"""
+def biber_regen(ctx: FixContext, eng: Engine, payload: str | None) -> FixActionResult:
+    """书目宏未定义或 ``.bbl`` 版本过旧 → ``biber`` 重生 ``.bbl``。"""
     _ = payload
     return _run_biber_all(ctx, eng)
 

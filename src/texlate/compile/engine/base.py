@@ -13,12 +13,12 @@ from typing import TYPE_CHECKING, Final, Literal, Protocol, runtime_checkable
 import texlate.compile.engine.pkg as pkg  # noqa: PLR0402 -- 直引子模块避开 compile.engine 包级静态 SCC
 from texlate.compile.contracts import (
     DRIVER_FATAL_RE,
+    TEX_SOURCE_SUFFIXES,
     CompRes,
     driver_fatal_of,
     reference_stamp,
 )
-from texlate.compile.engine.cache import load_search_cache
-from texlate.compile.engine.deps import compiled_dependencies
+from texlate.compile.engine.pkg import load_search_cache
 from texlate.compile.log.texlog import (
     ParsedLog,
     parse_log_text,
@@ -68,10 +68,6 @@ _AUX_CITE_RX: Final = re.compile(
 )
 _BBL_KEY_RX: Final = re.compile(r"\\(?:bibitem(?:\[[^\]]*\])?|entry)\{([^}]*)\}")
 _BIBDATA_RX: Final = re.compile(r"\\bibdata\{([^}]*)\}")
-_BBL_VER_RX: Final = re.compile(rb"biblatex bbl format version\s+([\d.]+)")
-_BBL_HEAD_BYTES: Final = 2048
-_BLX_VER_RX: Final = re.compile(r"\\def\\blx@bblversion\{([\d.]+)\}")
-_BLX_VER_MEMO: dict[str, str | None] = {}
 
 __all__ = [
     "ADAPTIVE_PASS_CAP",
@@ -81,6 +77,7 @@ __all__ = [
     "Engine",
     "EngineFamily",
     "_TeXLiveBase",
+    "compiled_dependencies",
     "driver_fatal_of",
     "run_biber",
 ]
@@ -202,6 +199,39 @@ def _collect_compile_outputs(res: CompRes, outputs: list[str]) -> None:
         res.timed_out = True
 
 
+def compiled_dependencies(root: Path, main: str, out: Path) -> list[str] | None:
+    """解析 ``{stem}.fls`` 的 ``INPUT`` 行 → 工程内实际读取的相对路径列表。"""
+    root = root.resolve()
+    cwd = (root / main).parent
+    record = out.resolve() / (Path(main).stem + ".fls")
+    if not record.is_file():
+        return None
+    try:
+        lines = record.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    names = [ln[6:] for ln in lines if ln.startswith("INPUT ")]
+    if not names:
+        return None
+    files: set[str] = set()
+    for name in names:
+        path = Path(name)
+        cand = path if path.is_absolute() else (cwd / path)
+        try:
+            resolved = cand.resolve()
+        except OSError:
+            continue
+        if (
+            resolved.is_relative_to(root)
+            and resolved.is_file()
+            and resolved.suffix.lower() in TEX_SOURCE_SUFFIXES
+        ):
+            files.add(resolved.relative_to(root).as_posix())
+    if Path(main).as_posix() not in files:
+        return None
+    return sorted(files)
+
+
 def _harvest(  # noqa: PLR0913, PLR0917 -- 编译尾段归位
     res: CompRes,
     wdir: Path,
@@ -217,7 +247,7 @@ def _harvest(  # noqa: PLR0913, PLR0917 -- 编译尾段归位
     res.pdf_bytes = pdf.stat().st_size if pdf.exists() else 0
     res.ok = not res.timed_out and res.rc is not None and res.rc >= 0
     res.workdir = wdir
-    res.deps = compiled_dependencies(wdir, main, out, res.engine)
+    res.deps = compiled_dependencies(wdir, main, out)
 
 
 # ================================================================ bib 辅助纯函数
@@ -237,34 +267,6 @@ def _bbl_complete(bbl: Path) -> bool:
     except OSError:
         return False
     return _BBL_TAIL_RX.search(tail) is not None
-
-
-def _bbl_decl_version(bbl: Path) -> str | None:
-    try:
-        with bbl.open("rb") as fh:
-            head = fh.read(_BBL_HEAD_BYTES)
-    except OSError:
-        return None
-    m = _BBL_VER_RX.search(head)
-    return m.group(1).decode("ascii", "replace") if m else None
-
-
-def _bbl_version_skewed(bbl: Path, probe: Callable[[str], str | None]) -> bool:
-    decl = _bbl_decl_version(bbl)
-    if decl is None:
-        return False
-    sty = probe("biblatex.sty")
-    if sty is None:
-        return False
-    if sty not in _BLX_VER_MEMO:
-        try:
-            text = Path(sty).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            text = ""
-        m = _BLX_VER_RX.search(text)
-        _BLX_VER_MEMO[sty] = m.group(1) if m else None
-    want = _BLX_VER_MEMO[sty]
-    return want is not None and decl != want
 
 
 def _bcf_intact(bcf: Path) -> bool:
@@ -334,18 +336,6 @@ def _natbib_restart_ready(stdout: str, aux: Path) -> bool:
     )
 
 
-def _bbl_stray_candidate(bbl: Path) -> bool:
-    try:
-        text = bbl.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    return (
-        "\\begin{thebibliography}" in text
-        and "\\end{thebibliography}" in text
-        and "\\bibitem" in text
-    )
-
-
 def _bibdata_resolvable(aux_text: str, wdir: Path, out: Path) -> bool:
     for m in _BIBDATA_RX.finditer(aux_text):
         for name in (n.strip() for n in m.group(1).split(",")):
@@ -357,6 +347,44 @@ def _bibdata_resolvable(aux_text: str, wdir: Path, out: Path) -> bool:
             if any(wdir.rglob(Path(base).name)):
                 return True
     return False
+
+
+def _run_bib_tool(  # noqa: PLR0913 -- biber/bibtex 共享沙箱执行入口
+    tool_name: str,
+    arg: str,
+    *,
+    wdir: Path,
+    cwd: Path,
+    env: dict[str, str] | None = None,
+    timeout: float = _BIB_TOOL_TIMEOUT_MAX,
+    sandbox: bool = True,
+    extra_rw: Iterable[Path] = (),
+    extra_read: Iterable[Path] = (),
+    should_cancel: Callable[[], bool] | None = None,
+) -> tuple[int | None, str, float, bool | str]:
+    tool = find_tool(tool_name)
+    if tool is None:
+        return None, "", 0.0, False
+    bib_env = dict(child_env() if env is None else env)
+    for key in ("BIBINPUTS", "BSTINPUTS"):
+        bib_env[key] = os.pathsep.join((str(wdir), str(cwd), bib_env.get(key, "")))
+    wrapped, _mode = _apply_sandbox(
+        [tool, arg],
+        root=wdir,
+        out=cwd,
+        env=bib_env,
+        enabled=sandbox,
+        allow_net=False,
+        extra_rw=list(extra_rw),
+        extra_read=list(extra_read),
+    )
+    return run_process(
+        wrapped,
+        cwd=cwd,
+        env=bib_env,
+        timeout=timeout,
+        should_cancel=should_cancel,
+    )
 
 
 def run_biber(  # noqa: PLR0913 -- 跨 engine/base 与 fix/ops_bib 共用的 biber 执行入口
@@ -372,27 +400,16 @@ def run_biber(  # noqa: PLR0913 -- 跨 engine/base 与 fix/ops_bib 共用的 bib
     should_cancel: Callable[[], bool] | None = None,
 ) -> tuple[int | None, str, float, bool | str]:
     """在工作目录下增补 ``BIBINPUTS``/``BSTINPUTS`` 并安全运行 ``biber``。"""
-    tool = find_tool("biber")
-    if tool is None:
-        return None, "", 0.0, False
-    bib_env = dict(child_env() if env is None else env)
-    for key in ("BIBINPUTS", "BSTINPUTS"):
-        bib_env[key] = os.pathsep.join((str(wdir), str(cwd), bib_env.get(key, "")))
-    wrapped, _mode = _apply_sandbox(
-        [tool, stem],
-        root=wdir,
-        out=cwd,
-        env=bib_env,
-        enabled=sandbox,
-        allow_net=False,
-        extra_rw=list(extra_rw),
-        extra_read=list(extra_read),
-    )
-    return run_process(
-        wrapped,
+    return _run_bib_tool(
+        "biber",
+        stem,
+        wdir=wdir,
         cwd=cwd,
-        env=bib_env,
+        env=env,
         timeout=timeout,
+        sandbox=sandbox,
+        extra_rw=extra_rw,
+        extra_read=extra_read,
         should_cancel=should_cancel,
     )
 
@@ -688,6 +705,7 @@ class _TeXLiveBase:
                     sandbox=sandbox,
                     per_pass=per_pass,
                     extra_read=extra_read,
+                    bbl_skewed="wrong format version" in out_s.lower(),
                     should_cancel=should_cancel,
                 )
                 adopted = bool(res.bib_ran)
@@ -742,32 +760,25 @@ class _TeXLiveBase:
         sandbox: bool,
         per_pass: float,
         extra_read: Iterable[Path] = (),
+        bbl_skewed: bool = False,
         should_cancel: Callable[[], bool] | None = None,
     ) -> list[str]:
         ran: list[str] = []
-        bib_env = dict(env)
-        for key in ("BIBINPUTS", "BSTINPUTS"):
-            bib_env[key] = os.pathsep.join((str(wdir), str(out), bib_env.get(key, "")))
         budget = min(_BIB_TOOL_TIMEOUT_MAX, per_pass)
         extra_rw = [self.texmfhome] if self.texmfhome else []
         extra_ro = list(extra_read)
 
-        def _run(argv: list[str]) -> tuple[int | None, str, float, bool | str]:
-            wrapped, _mode = _apply_sandbox(
-                argv,
-                root=wdir,
-                out=out,
-                env=bib_env,
-                enabled=sandbox,
-                allow_net=False,
+        def _bib(tool: str, arg: str) -> tuple[int | None, str, float, bool | str]:
+            return _run_bib_tool(
+                tool,
+                arg,
+                wdir=wdir,
+                cwd=out,
+                env=env,
+                timeout=budget,
+                sandbox=sandbox,
                 extra_rw=extra_rw,
                 extra_read=extra_ro,
-            )
-            return run_process(
-                wrapped,
-                cwd=out,
-                env=bib_env,
-                timeout=budget,
                 should_cancel=should_cancel,
             )
 
@@ -794,7 +805,7 @@ class _TeXLiveBase:
         bbl_main = out / f"{stem}.bbl"
         bcf_main = out / f"{stem}.bcf"
         if bcf_main.is_file():
-            if not _bcf_intact(bcf_main):
+            if not _bcf_intact(bcf_main) or find_tool("biber") is None:
                 return ran
             cite_keys: set[str] = set()
             aux_main = out / f"{stem}.aux"
@@ -805,25 +816,14 @@ class _TeXLiveBase:
                     )
             need = not _has_bbl(bbl_main)
             bak: Path | None = None
-            if not need and cite_keys and (cite_keys - _bbl_keys(bbl_main)):
-                need = True
-                bak = _backup(bbl_main)
-            if not need and _bbl_version_skewed(bbl_main, self.probe_file):
+            if not need and (
+                bbl_skewed or (cite_keys and (cite_keys - _bbl_keys(bbl_main)))
+            ):
                 need = True
                 bak = _backup(bbl_main)
             if not need:
                 return ran
-            rc, _out_s, _sec, to = run_biber(
-                stem,
-                wdir=wdir,
-                cwd=out,
-                env=env,
-                timeout=budget,
-                sandbox=sandbox,
-                extra_rw=extra_rw,
-                extra_read=extra_ro,
-                should_cancel=should_cancel,
-            )
+            rc, _out_s, _sec, to = _bib("biber", stem)
             if rc is None and not to:
                 return ran
             if rc == 0 and not to and _bbl_complete(bbl_main):
@@ -834,9 +834,8 @@ class _TeXLiveBase:
                 _rollback(bak, bbl_main)
             return ran
 
-        if (tool := find_tool("bibtex")) is None:
+        if find_tool("bibtex") is None:
             return ran
-        all_bbls: list[Path] | None = None
         for aux in sorted(out.rglob("*.aux"), key=lambda p: p.as_posix())[
             :_BIB_AUX_SCAN_MAX
         ]:
@@ -848,17 +847,14 @@ class _TeXLiveBase:
                 continue
             bbl = aux.with_suffix(".bbl")
             cite_keys = _aux_cite_keys(text)
+            if not _bibdata_resolvable(text, wdir, out):
+                continue
+            rel = aux.relative_to(out).with_suffix("").as_posix()
             if _has_bbl(bbl):
-                missing = cite_keys - _bbl_keys(bbl)
-                if (
-                    not missing
-                    or not cite_keys
-                    or not _bibdata_resolvable(text, wdir, out)
-                ):
+                if not cite_keys or not (cite_keys - _bbl_keys(bbl)):
                     continue
                 bak = _backup(bbl)
-                rel = aux.relative_to(out).with_suffix("").as_posix()
-                _run([tool, rel])
+                _bib("bibtex", rel)
                 if _bbl_complete(bbl):
                     ran.append(f"bibtex:{rel}(coverage)")
                     if bak is not None:
@@ -866,27 +862,7 @@ class _TeXLiveBase:
                 else:
                     _rollback(bak, bbl)
                 continue
-            if not _bibdata_resolvable(text, wdir, out):
-                if all_bbls is None:
-                    all_bbls = sorted(
-                        set(wdir.rglob("*.bbl")) | set(out.rglob("*.bbl")),
-                        key=lambda p: p.as_posix(),
-                    )
-                strays = [
-                    p
-                    for p in all_bbls
-                    if p.resolve() != bbl.resolve()
-                    and p.suffix == ".bbl"
-                    and _bbl_stray_candidate(p)
-                ]
-                if len(strays) == 1:
-                    with contextlib.suppress(OSError):
-                        shutil.copyfile(strays[0], bbl)
-                        all_bbls.append(bbl)
-                        ran.append(f"adopt:{strays[0].name}->{bbl.name}")
-                continue
-            rel = aux.relative_to(out).with_suffix("").as_posix()
-            _run([tool, rel])
+            _bib("bibtex", rel)
             if _bbl_complete(bbl):
                 missed = len(cite_keys - _bbl_keys(bbl)) if cite_keys else 0
                 ran.append(f"bibtex:{rel}" + (f"(missing:{missed})" if missed else ""))
