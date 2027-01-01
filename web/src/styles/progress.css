@@ -187,7 +187,6 @@
 /* ---------- 棋盘格 ---------- */
 
 .tp-grid-block {
-    position: relative;
     margin-top: 18px;
 }
 
@@ -196,12 +195,12 @@
 }
 
 .tp-grid-legend {
-    position: absolute;
-    top: 0;
-    right: 0;
-    display: inline-flex;
+    display: flex;
+    justify-content: flex-end;
+    flex-wrap: wrap;
     align-items: center;
     gap: 10px;
+    margin-bottom: 6px;
     font-size: 11.5px;
     color: var(--ink-3);
 }
@@ -234,14 +233,6 @@
 .tp-grid-legend .lg-dot.cell-failed {
     background: var(--danger);
     border-color: var(--danger);
-}
-
-@media (max-width: 680px) {
-    .tp-grid-legend {
-        position: static;
-        margin-bottom: 6px;
-        flex-wrap: wrap;
-    }
 }
 
 .progress-grid-wrap {
