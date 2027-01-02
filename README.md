@@ -6,7 +6,7 @@
 
 输入 arXiv 编号或本地 LaTeX 源码，重编译排版完好的中文 PDF，并在双栏或单栏阅读器中对照阅读。
 
-![TeXlate 双栏 PDF 阅读器（浅色）](shots/reader-split.png)
+![TeXlate 双栏 PDF 阅读器（浅色）](shots/reader-split.webp)
 
 ## 核心特性
 
@@ -20,21 +20,21 @@
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="shots/home.png" alt="TeXlate 首页：翻译入口与继续阅读" />
+      <img src="shots/home.webp" alt="TeXlate 首页：翻译入口与继续阅读" />
       <br /><sub><b>首页</b> · 翻译入口、模型选择与继续阅读</sub>
     </td>
     <td width="50%" align="center">
-      <img src="shots/reader-zh.png" alt="TeXlate 单栏沉浸译文阅读" />
+      <img src="shots/reader-zh.webp" alt="TeXlate 单栏沉浸译文阅读" />
       <br /><sub><b>沉浸译文</b> · 单栏专注阅读中文 PDF</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="shots/library.png" alt="TeXlate 论文库与多译本切换" />
+      <img src="shots/library.webp" alt="TeXlate 论文库与多译本切换" />
       <br /><sub><b>论文库</b> · 单行收拢、<code>v*</code> 版本与多译本切换</sub>
     </td>
     <td width="50%" align="center">
-      <img src="shots/discover.png" alt="TeXlate 发现页（alphaXiv）" />
+      <img src="shots/discover.webp" alt="TeXlate 发现页（alphaXiv）" />
       <br /><sub><b>发现页</b> · 浏览 alphaXiv 热门论文并一键翻译</sub>
     </td>
   </tr>
@@ -75,7 +75,80 @@ texlate web                        # 交互终端下自动打开浏览器
 
 内置 Studio、Classic、GitHub Primer、Radix Grass、Flexoki、Catppuccin、Rosé Pine 和 One Dark Pro，界面色与阅读纸色可独立切换。
 
-![TeXlate 8 套配色明暗 4×4 总览](shots/themes-grid.webp)
+<table>
+  <tr>
+    <td width="25%" align="center">
+      <img src="shots/themes/studio-light.webp" alt="Studio 浅色" />
+      <br /><sub>Studio · 浅色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/classic-light.webp" alt="Classic 浅色" />
+      <br /><sub>Classic · 浅色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/primer-light.webp" alt="GitHub Primer 浅色" />
+      <br /><sub>GitHub Primer · 浅色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/radix-light.webp" alt="Radix Grass 浅色" />
+      <br /><sub>Radix Grass · 浅色</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="25%" align="center">
+      <img src="shots/themes/flexoki-light.webp" alt="Flexoki 浅色" />
+      <br /><sub>Flexoki · 浅色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/cat-light.webp" alt="Catppuccin 浅色" />
+      <br /><sub>Catppuccin · 浅色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/rose-light.webp" alt="Rosé Pine 浅色" />
+      <br /><sub>Rosé Pine · 浅色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/onedark-light.webp" alt="One Dark Pro 浅色" />
+      <br /><sub>One Dark Pro · 浅色</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="25%" align="center">
+      <img src="shots/themes/studio-dark.webp" alt="Studio 深色" />
+      <br /><sub>Studio · 深色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/classic-dark.webp" alt="Classic 深色" />
+      <br /><sub>Classic · 深色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/primer-dark.webp" alt="GitHub Primer 深色" />
+      <br /><sub>GitHub Primer · 深色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/radix-dark.webp" alt="Radix Grass 深色" />
+      <br /><sub>Radix Grass · 深色</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="25%" align="center">
+      <img src="shots/themes/flexoki-dark.webp" alt="Flexoki 深色" />
+      <br /><sub>Flexoki · 深色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/cat-dark.webp" alt="Catppuccin 深色" />
+      <br /><sub>Catppuccin · 深色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/rose-dark.webp" alt="Rosé Pine 深色" />
+      <br /><sub>Rosé Pine · 深色</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/onedark-dark.webp" alt="One Dark Pro 深色" />
+      <br /><sub>One Dark Pro · 深色</sub>
+    </td>
+  </tr>
+</table>
 
 ## 许可与致谢
 

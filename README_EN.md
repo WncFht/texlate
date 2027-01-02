@@ -6,7 +6,7 @@
 
 Translate arXiv LaTeX papers into well-typeset Chinese PDFs and read them in a side-by-side or single-column web reader.
 
-![TeXlate bilingual side-by-side PDF reader (light)](shots/reader-split.png)
+![TeXlate bilingual side-by-side PDF reader (light)](shots/reader-split.webp)
 
 ## Key Features
 
@@ -20,21 +20,21 @@ Translate arXiv LaTeX papers into well-typeset Chinese PDFs and read them in a s
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="shots/home.png" alt="TeXlate home: translate input and continue reading" />
+      <img src="shots/home.webp" alt="TeXlate home: translate input and continue reading" />
       <br /><sub><b>Home</b> · Translate box, model selector & resume reading</sub>
     </td>
     <td width="50%" align="center">
-      <img src="shots/reader-zh.png" alt="TeXlate immersive single-column Chinese reader" />
+      <img src="shots/reader-zh.webp" alt="TeXlate immersive single-column Chinese reader" />
       <br /><sub><b>Translated View</b> · Distraction-free single-column reading</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <img src="shots/library.png" alt="TeXlate library with version and edition switcher" />
+      <img src="shots/library.webp" alt="TeXlate library with version and edition switcher" />
       <br /><sub><b>Library</b> · Single-row papers with <code>v*</code> & edition picker</sub>
     </td>
     <td width="50%" align="center">
-      <img src="shots/discover.png" alt="TeXlate Discover page powered by alphaXiv" />
+      <img src="shots/discover.webp" alt="TeXlate Discover page powered by alphaXiv" />
       <br /><sub><b>Discover</b> · Browse alphaXiv papers & translate in one click</sub>
     </td>
   </tr>
@@ -77,7 +77,80 @@ Detailed documentation is maintained in Chinese as the single source of truth:
 
 Includes Studio, Classic, GitHub Primer, Radix Grass, Flexoki, Catppuccin, Rosé Pine, and One Dark Pro, with independent interface and paper theme controls.
 
-![TeXlate 8 palettes in light and dark 4×4 grid](shots/themes-grid.webp)
+<table>
+  <tr>
+    <td width="25%" align="center">
+      <img src="shots/themes/studio-light.webp" alt="Studio Light" />
+      <br /><sub>Studio · Light</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/classic-light.webp" alt="Classic Light" />
+      <br /><sub>Classic · Light</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/primer-light.webp" alt="GitHub Primer Light" />
+      <br /><sub>GitHub Primer · Light</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/radix-light.webp" alt="Radix Grass Light" />
+      <br /><sub>Radix Grass · Light</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="25%" align="center">
+      <img src="shots/themes/flexoki-light.webp" alt="Flexoki Light" />
+      <br /><sub>Flexoki · Light</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/cat-light.webp" alt="Catppuccin Light" />
+      <br /><sub>Catppuccin · Light</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/rose-light.webp" alt="Rosé Pine Light" />
+      <br /><sub>Rosé Pine · Light</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/onedark-light.webp" alt="One Dark Pro Light" />
+      <br /><sub>One Dark Pro · Light</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="25%" align="center">
+      <img src="shots/themes/studio-dark.webp" alt="Studio Dark" />
+      <br /><sub>Studio · Dark</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/classic-dark.webp" alt="Classic Dark" />
+      <br /><sub>Classic · Dark</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/primer-dark.webp" alt="GitHub Primer Dark" />
+      <br /><sub>GitHub Primer · Dark</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/radix-dark.webp" alt="Radix Grass Dark" />
+      <br /><sub>Radix Grass · Dark</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="25%" align="center">
+      <img src="shots/themes/flexoki-dark.webp" alt="Flexoki Dark" />
+      <br /><sub>Flexoki · Dark</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/cat-dark.webp" alt="Catppuccin Dark" />
+      <br /><sub>Catppuccin · Dark</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/rose-dark.webp" alt="Rosé Pine Dark" />
+      <br /><sub>Rosé Pine · Dark</sub>
+    </td>
+    <td width="25%" align="center">
+      <img src="shots/themes/onedark-dark.webp" alt="One Dark Pro Dark" />
+      <br /><sub>One Dark Pro · Dark</sub>
+    </td>
+  </tr>
+</table>
 
 ## License & Credits
 
