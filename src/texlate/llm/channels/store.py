@@ -123,9 +123,9 @@ def _normalize_for_save(
         api_key = ""
         key_env = ""
     else:
-        # 切换 base_url 且未显式提供新 key 时绝不继承旧内联凭据，防止跨端点泄露
+        # 切换 base_url 且未显式提供新凭据时绝不继承旧凭据，防止跨端点泄露
         api_key = inp.api_key or (old_key if same_endpoint else "")
-        key_env = inp.key_env or old_env
+        key_env = inp.key_env or (old_env if same_endpoint else "")
         if inp.key_env:
             api_key = ""
         if inp.api_key:

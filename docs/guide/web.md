@@ -132,13 +132,13 @@ texlate web --host 0.0.0.0 -p 8765 --trust-tailnet
 
 开启后，`local` 模式会在回环地址之外额外放行来自 Tailscale CGNAT 网段（`100.64.0.0/10`）、Tailscale IPv6 网段（`fd7a:115c:a1e0::/48`）及 `*.ts.net` 主机头的请求，同时继续拦截普通局域网与公网来源。
 
-Docker 单机镜像默认以 `local` 模式运行并开启 `TEXLATE_TRUST_PRIVATE_PEER=1`（仅放行容器桥接私有对端 IP，仍严守回环 `Host` 与跨站 `Origin` 校验），映射回环端口即可开箱使用：
+Docker 镜像默认以安全的 `server` 模式运行（避免旧部署升级时静默降级或误暴露端口）。单机开箱推荐直接使用仓库根目录的 [compose.yml](../../compose.yml)，或显式传入回环端口与本地信任环境变量（`TEXLATE_TRUST_PRIVATE_PEER=1` 仅自动放行容器默认路由网关 IP，仍严守回环 `Host` 与跨站 `Origin` 校验）：
 
 ```bash
-docker run -p 127.0.0.1:8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
+docker run -p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
 ```
 
-也可直接使用仓库根目录的 [compose.yml](../../compose.yml)。要部署给多人用，设置 `TEXLATE_MODE=server`：
+要部署给多人用，设置 `TEXLATE_MODE=server`（或直接运行镜像默认值）：
 
 ```bash
 export TEXLATE_MODE=server

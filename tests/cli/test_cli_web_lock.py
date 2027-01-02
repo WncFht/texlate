@@ -10,7 +10,7 @@ import contextlib
 import json
 import sys
 import webbrowser
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 import pytest
 from typer.testing import CliRunner
@@ -128,9 +128,107 @@ class TestServiceLock:
         monkeypatch.delenv("SSH_CLIENT")
         monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
         monkeypatch.delenv("DISPLAY")
+        # 纯终端 WSL2（无 DISPLAY/WAYLAND_DISPLAY）不误判为图形桌面
+        assert _should_auto_open("127.0.0.1", mode="local", open_browser=None) is False
+        monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
         assert _should_auto_open("127.0.0.1", mode="local", open_browser=None) is True
         assert _should_auto_open("127.0.0.1", mode="local", open_browser=False) is False
         assert _should_auto_open("127.0.0.1", mode="server", open_browser=True) is True
+
+    def test_open_when_ready_checks_started_at_stop_event_and_trust_env(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """校验 ``started_at`` 匹配、``server`` 形态直通、``stop_event`` 中止与 ``trust_env=False``。"""
+        import threading  # noqa: PLC0415
+
+        import httpx  # noqa: PLC0415
+
+        from texlate.cli.web import _open_when_ready  # noqa: PLC0415
+
+        opened: list[str] = []
+        seen_trust_env: list[bool] = []
+        monkeypatch.setattr(webbrowser, "open", opened.append)
+
+        def _make_client_stub(payloads: list[dict[str, object]]) -> type:
+            idx = 0
+
+            class _StubClient:
+                def __init__(self, *, trust_env: bool = True, **_kw: object) -> None:
+                    seen_trust_env.append(trust_env)
+
+                def __enter__(self) -> Self:
+                    return self
+
+                def __exit__(self, *_a: object) -> None:
+                    return None
+
+                def get(self, _url: str) -> httpx.Response:
+                    nonlocal idx
+                    body = payloads[min(idx, len(payloads) - 1)]
+                    idx += 1
+                    return httpx.Response(200, json=body)
+
+            return _StubClient
+
+        # 1) 旧实例 started_at 不匹配时拒开，收到匹配 started_at 后打开
+        stop = threading.Event()
+        monkeypatch.setattr(
+            httpx,
+            "Client",
+            _make_client_stub(
+                [
+                    {"mode": "local", "started_at": "old"},
+                    {"mode": "local", "started_at": "cur"},
+                ]
+            ),
+        )
+        _open_when_ready(
+            "http://127.0.0.1:8765",
+            expected_started_at="cur",
+            stop_event=stop,
+            timeout=1.0,
+        )
+        deadline = threading.Event()
+        for _ in range(40):
+            if opened:
+                break
+            deadline.wait(0.02)
+        stop.set()
+        assert opened == ["http://127.0.0.1:8765"]
+        assert seen_trust_env == [False]
+
+        # 2) stop_event 已置位时不发起轮询
+        opened.clear()
+        stop_early = threading.Event()
+        stop_early.set()
+        _open_when_ready(
+            "http://127.0.0.1:8765",
+            expected_started_at="cur",
+            stop_event=stop_early,
+            timeout=0.5,
+        )
+        deadline.wait(0.05)
+        assert opened == []
+        assert len(seen_trust_env) == 1
+
+        # 3) server 模式（无 started_at）正常打开
+        stop_srv = threading.Event()
+        monkeypatch.setattr(
+            httpx, "Client", _make_client_stub([{"mode": "server", "ok": True}])
+        )
+        _open_when_ready(
+            "http://127.0.0.1:8765",
+            expected_started_at="cur",
+            stop_event=stop_srv,
+            timeout=1.0,
+        )
+        for _ in range(40):
+            if opened:
+                break
+            deadline.wait(0.02)
+        stop_srv.set()
+        assert opened == ["http://127.0.0.1:8765"]
+        assert seen_trust_env == [False, False]
 
     def test_acquire_writes_meta_and_releases(self, tmp_path: Path) -> None:
         """拿锁写 {pid,url}；fd 关闭后锁可重获取（进程死亡释放语义）。"""

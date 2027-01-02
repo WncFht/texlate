@@ -425,7 +425,13 @@ class TestLocalHostGate:
             assert r.status_code == HTTPStatus.OK, host
 
     def test_malformed_ipv6_host_rejected(self, client: TestClient) -> None:
-        for host in ("[::1]evil.example", "[::1]:abc", "[::1"):
+        for host in (
+            "[::1]evil.example",
+            "[::1]:abc",
+            "[::1",
+            "localhost:abc",
+            "localhost:8765@evil.com",
+        ):
             r = client.get("/api/health", headers={"Host": host})
             assert r.status_code == HTTPStatus.FORBIDDEN, host
 
@@ -541,12 +547,50 @@ class TestTrustPrivatePeer:
 
         clean_env.setattr(security, "_PROC_ROUTE", tmp_path / "missing_route")
         clean_env.setenv("TEXLATE_TRUST_PRIVATE_PEER", "1")
+        assert security.trust_private_peer() is False
         with TestClient(
             make_app(tmp_path),
             base_url="http://127.0.0.1:8765",
             client=("172.17.0.1", 50000),
         ) as c:
             assert c.get("/api/health").status_code == HTTPStatus.FORBIDDEN
+
+    def test_proc_route_ignores_non_default_or_down_routes(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,
+    ) -> None:
+        from texlate.server.http import security  # noqa: PLC0415
+
+        route_file = tmp_path / "proc_route_bad"
+        route_file.write_text(
+            "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT\n"
+            "eth0\t00000000\t010011AC\t0002\t0\t0\t0\t00000000\t0\t0\t0\n"
+            "eth0\t00000000\t020011AC\t0003\t0\t0\t0\t00FFFFFF\t0\t0\t0\n",
+            encoding="ascii",
+        )
+        clean_env.setattr(security, "_PROC_ROUTE", route_file)
+        clean_env.setenv("TEXLATE_TRUST_PRIVATE_PEER", "1")
+        assert security.trusted_private_networks() == frozenset()
+        assert security.trust_private_peer() is False
+
+    def test_overbroad_public_and_invalid_cidr_rejected(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,
+    ) -> None:
+        from texlate.server.http import security  # noqa: PLC0415
+
+        for bad in ("0.0.0.0/0", "::/0", "8.8.8.8/32", "not-a-cidr"):
+            clean_env.setenv("TEXLATE_TRUST_PRIVATE_PEER", bad)
+            assert security.trusted_private_networks() == frozenset(), bad
+            assert security.trust_private_peer() is False
+            with TestClient(
+                make_app(tmp_path),
+                base_url="http://127.0.0.1:8765",
+                client=("172.17.0.1", 50000),
+            ) as c:
+                assert c.get("/api/health").status_code == HTTPStatus.FORBIDDEN, bad
 
 
 class TestModelControlChars:

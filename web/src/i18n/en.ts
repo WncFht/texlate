@@ -167,6 +167,7 @@ export const t = {
         installEngineFail: "Install failed: {detail}",
         copyCmd: "Copy command",
         cmdCopied: "Command copied",
+        cmdCopyFail: "Copy failed — select and copy manually",
         recheck: "Recheck",
         quickKeyTitle: "Add an API key to start translating",
         quickKeyPreset: "Provider",

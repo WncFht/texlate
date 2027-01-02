@@ -20,6 +20,7 @@ from texlate.server.auth import (
     auth_is_ready,
     env_base_url,
     env_model,
+    is_loopback_url,
     pinned_auth,
     resolve_auth,
     routed_auth,
@@ -426,7 +427,9 @@ class AppDeps:
         if (
             not auth_is_ready(
                 auth,
-                allow_loopback_keyless=bool(auth.channel_id or env_base_url()),
+                allow_loopback_keyless=bool(
+                    auth.channel_id or is_loopback_url(env_base_url())
+                ),
             )
             and not explicit_mock
             and kind != "share"

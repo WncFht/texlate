@@ -26,8 +26,8 @@ vi.mock("../api/client", async (importOriginal) =>
 
 import Home from "../pages/Home";
 import Settings from "../pages/Settings";
-import { t } from "../i18n";
-import { refreshHealthNow } from "../home/health";
+import { fmt, t } from "../i18n";
+import { createHomeHealth, refreshHealthNow } from "../home/health";
 import { settingsStore } from "../stores/settings";
 import { EMPTY_CHANNELS, flush, resetHomeMocks, type } from "./_homekit";
 import { mountToBody } from "./helpers";
@@ -374,7 +374,7 @@ describe("Home 内联就绪条", () => {
             ],
             priority: 30,
             max_concurrency: null,
-            enabled: false,
+            enabled: true,
             has_api_key: true,
             key_env: "",
             has_env_key: false,
@@ -383,8 +383,8 @@ describe("Home 内联就绪条", () => {
         mocks.getChannels.mockResolvedValue({
             channels: [existingChannel],
             route: { channel_id: "auto", model: "" },
-            active_id: "",
-            active_model: "",
+            active_id: "ch-old",
+            active_model: "gpt-4o-mini",
             cooling: [],
         });
         mocks.health.mockResolvedValue({
@@ -435,7 +435,30 @@ describe("Home 内联就绪条", () => {
         expect(mocks.putChannels.mock.calls[0][1]).toBeUndefined();
     });
 
-    it("回环无 Key 渠道就绪时不渲染就绪条", async () => {
+    it("回环无 Key 渠道就绪时不渲染就绪条且可直接提交论文", async () => {
+        mocks.health.mockResolvedValue({
+            ok: true,
+            mode: "local",
+            version: "0.1.1",
+            commit: "abc",
+            started_at: "2026-01-01T00:00:00Z",
+            data_dir: "/tmp",
+            platform: "linux",
+            compilers: {
+                "hjfy-pdflatex": true,
+                xelatex: true,
+                babeldoc: false,
+                tex_packages: true,
+                pymupdf: false,
+            },
+            env_override: {
+                active: false,
+                base_url: false,
+                model: false,
+                effective_model: "",
+            },
+            ready: { compiler: true, credential: true },
+        });
         mocks.getChannels.mockResolvedValue({
             channels: [
                 {
@@ -473,6 +496,203 @@ describe("Home 内联就绪条", () => {
         await flush();
 
         expect(document.body.querySelector(".home-readiness")).toBeNull();
+        const idInput =
+            document.body.querySelector<HTMLInputElement>(".arxiv-input")!;
+        type(idInput, "1706.03762");
+        document.body
+            .querySelector<HTMLFormElement>("form.arxiv-form")!
+            .dispatchEvent(
+                new Event("submit", { bubbles: true, cancelable: true }),
+            );
+        await vi.waitFor(() => expect(mocks.translate).toHaveBeenCalledOnce());
+    });
+
+    it("失效固定路由、探针缺模型与 saveChannels 抛错处理正确", async () => {
+        mocks.health.mockResolvedValue({
+            ok: true,
+            mode: "local",
+            version: "0.1.1",
+            commit: "abc",
+            started_at: "2026-01-01T00:00:00Z",
+            data_dir: "/tmp",
+            platform: "linux",
+            compilers: {
+                "hjfy-pdflatex": true,
+                xelatex: true,
+                babeldoc: false,
+                tex_packages: true,
+                pymupdf: false,
+            },
+            env_override: {
+                active: false,
+                base_url: false,
+                model: false,
+                effective_model: "",
+            },
+            ready: { compiler: true, credential: false },
+        });
+        mocks.getChannels.mockResolvedValue({
+            channels: [
+                {
+                    id: "ch-dead",
+                    name: "Dead",
+                    preset: "openai",
+                    base_url: "https://api.openai.com",
+                    protocol: "openai",
+                    models: [
+                        {
+                            model: "gpt-4o-mini",
+                            redirect_model: "",
+                            enabled: true,
+                            max_concurrency: null,
+                            reasoning_effort: "",
+                        },
+                    ],
+                    priority: 10,
+                    max_concurrency: null,
+                    enabled: false,
+                    has_api_key: true,
+                    key_env: "",
+                    has_env_key: false,
+                    last_probe: null,
+                },
+            ],
+            route: { channel_id: "ch-dead", model: "gpt-4o-mini" },
+            active_id: "",
+            active_model: "",
+            cooling: [],
+        });
+        await settingsStore.refreshChannels();
+        mountToBody(() => Home({}));
+        await refreshHealthNow();
+        await flush();
+
+        const keyInput = document.body.querySelector<HTMLInputElement>(
+            ".readiness-key-row input[type='password']",
+        )!;
+        type(keyInput, "sk-miss");
+        // probe.models 缺失声明模型 deepseek-chat → 拒绝保存
+        mocks.probeChannel.mockResolvedValueOnce({
+            at: "2026-01-01T00:00:00Z",
+            key_fp: "abcd1234",
+            stage1: { verdict: "ok", models: ["other"], detail: "" },
+            models: {},
+        });
+        document.body
+            .querySelector<HTMLFormElement>("form.readiness-key")!
+            .dispatchEvent(
+                new Event("submit", { bubbles: true, cancelable: true }),
+            );
+        await vi.waitFor(() =>
+            expect(
+                document.body.querySelector(".readiness-key .form-error")
+                    ?.textContent,
+            ).toContain(fmt(t.home.quickKeySavedWarn, { detail: "ok" })),
+        );
+        expect(mocks.putChannels).not.toHaveBeenCalled();
+
+        // 探针通过但 saveChannels 失败 → 直接报保存错误，不误报「验证未通过」
+        mocks.putChannels.mockRejectedValueOnce(new Error("disk full"));
+        document.body
+            .querySelector<HTMLFormElement>("form.readiness-key")!
+            .dispatchEvent(
+                new Event("submit", { bubbles: true, cancelable: true }),
+            );
+        await vi.waitFor(() =>
+            expect(
+                document.body.querySelector(".readiness-key .form-error")
+                    ?.textContent,
+            ).toContain("disk full"),
+        );
+        expect(
+            document.body.querySelector(".readiness-key .form-error")
+                ?.textContent,
+        ).not.toContain(t.home.quickKeySavedWarn.split("{detail}")[0]);
+
+        // 探针通过且保存成功 → 失效固定路由重置为 auto
+        document.body
+            .querySelector<HTMLFormElement>("form.readiness-key")!
+            .dispatchEvent(
+                new Event("submit", { bubbles: true, cancelable: true }),
+            );
+        await vi.waitFor(() =>
+            expect(mocks.putChannels).toHaveBeenCalledTimes(2),
+        );
+        expect(mocks.putChannels.mock.calls[1][1]).toEqual({
+            channel_id: "auto",
+            model: "",
+        });
+    });
+
+    it("慢健康探测晚于新 refreshHealthNow 返回时不覆写较新快照", async () => {
+        let resolveSlow!: (v: unknown) => void;
+        let resolveFast!: (v: unknown) => void;
+        const slow = new Promise((r) => {
+            resolveSlow = r;
+        });
+        const fast = new Promise((r) => {
+            resolveFast = r;
+        });
+        mocks.health.mockReturnValueOnce(slow).mockReturnValueOnce(fast);
+
+        const hh = createHomeHealth();
+        hh.recheck();
+        const pFast = refreshHealthNow();
+        resolveFast({
+            ok: true,
+            mode: "local",
+            version: "new",
+            commit: "new",
+            started_at: "2026-01-02T00:00:00Z",
+            data_dir: "/tmp",
+            platform: "linux",
+            compilers: {
+                "hjfy-pdflatex": true,
+                xelatex: true,
+                babeldoc: false,
+                tex_packages: true,
+                pymupdf: false,
+            },
+            env_override: {
+                active: false,
+                base_url: false,
+                model: false,
+                effective_model: "",
+            },
+            ready: { compiler: true, credential: true },
+        });
+        await pFast;
+        resolveSlow({
+            ok: true,
+            mode: "local",
+            version: "stale",
+            commit: "old",
+            started_at: "2026-01-01T00:00:00Z",
+            data_dir: "/tmp",
+            platform: "linux",
+            compilers: {
+                "hjfy-pdflatex": false,
+                xelatex: false,
+                babeldoc: false,
+                tex_packages: false,
+                pymupdf: false,
+            },
+            env_override: {
+                active: false,
+                base_url: false,
+                model: false,
+                effective_model: "",
+            },
+            ready: { compiler: false, credential: false },
+        });
+        await flush();
+        const h = hh.health();
+        expect(h?.mode).toBe("local");
+        if (h?.mode === "local") {
+            expect(h.version).toBe("new");
+            expect(h.ready.credential).toBe(true);
+        }
+        hh.dispose();
     });
 
     it("env_override 生效时首页和 ModelPicker 显示真实生效模型并隐藏不可选渠道项", async () => {

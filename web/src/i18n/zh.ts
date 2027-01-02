@@ -163,6 +163,7 @@ export const t = {
         installEngineFail: "安装失败：{detail}",
         copyCmd: "复制命令",
         cmdCopied: "命令已复制",
+        cmdCopyFail: "复制失败，请手动选中命令复制",
         recheck: "重新检测",
         quickKeyTitle: "填写 API Key 即可开始翻译",
         quickKeyPreset: "服务商",

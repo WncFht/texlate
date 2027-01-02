@@ -58,7 +58,7 @@ function texInstallCommand(platform: string): string {
         return "brew install --cask basictex && brew install poppler ghostscript && sudo /Library/TeX/texbin/tlmgr install ctex fandol amsmath";
     }
     if (platform === "windows") {
-        return "docker run -p 127.0.0.1:8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest";
+        return "docker run -p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1 -v texlate-data:/data ghcr.io/wncfht/texlate:latest";
     }
     return "sudo apt install -y texlive-latex-base texlive-latex-recommended texlive-fonts-recommended texlive-science texlive-pictures texlive-xetex texlive-lang-chinese fonts-noto-cjk ghostscript poppler-utils";
 }
@@ -70,11 +70,16 @@ async function copyText(text: string): Promise<boolean> {
     } catch {
         const ta = document.createElement("textarea");
         ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        ta.style.pointerEvents = "none";
         document.body.appendChild(ta);
-        ta.select();
-        const copied = document.execCommand("copy");
-        ta.remove();
-        return copied;
+        try {
+            ta.select();
+            return document.execCommand("copy");
+        } finally {
+            ta.remove();
+        }
     }
 }
 
@@ -142,7 +147,7 @@ export default function ReadinessBar(props: {
 
     const copyCmd = async (cmd: string) => {
         if (await copyText(cmd)) toast.ok(t.home.cmdCopied);
-        else toast.err(t.settings.channels.exportFail);
+        else toast.err(t.home.cmdCopyFail);
     };
 
     const installEngine = async () => {
@@ -182,28 +187,38 @@ export default function ReadinessBar(props: {
             : [];
         setSavingKey(true);
         setKeyErr("");
+        let probe;
         try {
             // 先探后存：探针失败时不写入脏渠道、不卸载表单、保留输入便于重试
-            const probe = await settingsStore.probeChannelBare({
+            probe = await settingsStore.probeChannelBare({
                 base_url: spec.base_url,
                 api_key: key,
                 protocol: spec.protocol,
                 models: entry,
             });
-            const mv = model ? probe.models?.[model]?.verdict : undefined;
-            const stageOk =
-                probe.stage1?.verdict === "ok" ||
-                probe.stage1?.verdict === "no_models_dir";
-            if (!stageOk || (mv && mv !== "usable")) {
-                const detail =
-                    (model ? probe.models?.[model]?.detail : "") ||
-                    mv ||
-                    probe.stage1?.detail ||
-                    probe.stage1?.verdict ||
-                    "";
-                setKeyErr(fmt(t.home.quickKeySavedWarn, { detail }));
-                return;
-            }
+        } catch (err) {
+            setKeyErr(
+                fmt(t.home.quickKeySavedWarn, { detail: apiErrText(err) }),
+            );
+            setSavingKey(false);
+            return;
+        }
+        const mv = model ? probe.models?.[model]?.verdict : undefined;
+        const stageOk =
+            probe.stage1?.verdict === "ok" ||
+            probe.stage1?.verdict === "no_models_dir";
+        if (!stageOk || (model && mv !== "usable")) {
+            const detail =
+                (model ? probe.models?.[model]?.detail : "") ||
+                mv ||
+                probe.stage1?.detail ||
+                probe.stage1?.verdict ||
+                "";
+            setKeyErr(fmt(t.home.quickKeySavedWarn, { detail }));
+            setSavingKey(false);
+            return;
+        }
+        try {
             // 写盘前确保已有渠道表已加载，防止 channels() === null 时覆盖既有渠道
             if (settingsStore.channels() === null) {
                 await settingsStore.refreshChannels();
@@ -230,19 +245,19 @@ export default function ReadinessBar(props: {
                 api_key: key,
                 key_env: "",
             });
+            const resetRoute =
+                existing.length === 0 ||
+                view.route.channel_id !== "auto" ||
+                !view.active_id;
             await settingsStore.saveChannels(
                 rows,
-                existing.length === 0
-                    ? { channel_id: "auto", model: "" }
-                    : undefined,
+                resetRoute ? { channel_id: "auto", model: "" } : undefined,
             );
             setApiKey("");
             toast.ok(t.home.quickKeyReady);
             props.onReadyFocus?.();
         } catch (err) {
-            setKeyErr(
-                fmt(t.home.quickKeySavedWarn, { detail: apiErrText(err) }),
-            );
+            setKeyErr(apiErrText(err));
         } finally {
             setSavingKey(false);
         }

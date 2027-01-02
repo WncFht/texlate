@@ -360,11 +360,12 @@ def _verify_smoke(binary: Path, tool_name: str) -> None:
         raise RuntimeError(msg)
 
 
-def ensure_or_upgrade_tool(  # noqa: PLR0913 -- 可选目标目录、强装、平台与进度回调
+def ensure_or_upgrade_tool(  # noqa: PLR0913 -- 可选目标目录、强装、升级开关、平台与进度回调
     spec: ToolSpec,
     *,
     dest_dir: Path | None = None,
     force: bool = False,
+    upgrade: bool = True,
     system: str | None = None,
     machine: str | None = None,
     client: httpx.Client | None = None,
@@ -378,7 +379,7 @@ def ensure_or_upgrade_tool(  # noqa: PLR0913 -- 可选目标目录、强装、�
             candidate = dest_dir / fname
             if candidate.is_file() and not force:
                 cur = installed_version(candidate, spec)
-                if not is_outdated_version(cur, spec.version):
+                if not upgrade or not is_outdated_version(cur, spec.version):
                     return InstallOutcome(candidate, cur, "up_to_date")
                 was_outdated = True
         else:
@@ -388,7 +389,7 @@ def ensure_or_upgrade_tool(  # noqa: PLR0913 -- 可选目标目录、强装、�
                 cur = installed_version(existing, spec)
                 if existing != managed:
                     return InstallOutcome(Path(existing), cur, "system")
-                if not is_outdated_version(cur, spec.version):
+                if not upgrade or not is_outdated_version(cur, spec.version):
                     return InstallOutcome(Path(existing), cur, "up_to_date")
                 was_outdated = True
         if not download_allowed():
@@ -414,10 +415,10 @@ def ensure_tool(
     machine: str | None = None,
     client: httpx.Client | None = None,
 ) -> str | None:
-    """解析工具；缺席且允许下载时自动安装（含自检，失败降级返回 ``None``）。"""
+    """解析工具；仅缺席且允许下载时自动安装（已有旧版托管件离线仍直接复用）。"""
     try:
         outcome = ensure_or_upgrade_tool(
-            spec, system=system, machine=machine, client=client
+            spec, upgrade=False, system=system, machine=machine, client=client
         )
     except DownloadDisabledError:
         return None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import logging
 import socket
 import struct
 from pathlib import Path
@@ -23,6 +24,8 @@ if TYPE_CHECKING:
 
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
+log = logging.getLogger(__name__)
+
 _TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
 _TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 _PROC_ROUTE = Path("/proc/net/route")
@@ -31,19 +34,21 @@ _FALSE_WORDS = frozenset({"0", "false", "no", "off", ""})
 
 
 def _host_only(host: str) -> str:
-    """``Host`` 头剥端口 → 小写主机名；方括号 IPv6 后仅允许空串或 ``:<数字端口>``。"""
+    """``Host`` 头剥端口 → 小写主机名；拒绝 userinfo、畸形括号与非数字端口。"""
     h = host.strip().lower()
+    if not h or "@" in h:
+        return ""
     if h.startswith("["):
         end = h.find("]")
-        if end <= 1:
-            return ""
-        rest = h[end + 1 :]
-        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
-            return ""
-        return h[1:end]
+        rest = h[end + 1 :] if end > 1 else "!"
+        valid = not rest or (rest.startswith(":") and rest[1:].isdigit())
+        return h[1:end] if valid else ""
     if h.count(":") > 1:
         return h  # 裸 IPv6（无括号写法）
-    return h.split(":", 1)[0]
+    if ":" in h:
+        name, port = h.split(":", 1)
+        return name if port.isdigit() else ""
+    return h
 
 
 def trust_tailnet() -> bool:
@@ -60,15 +65,15 @@ def _default_gateway_v4() -> frozenset[IPNetwork]:
     nets: set[IPNetwork] = set()
     for line in text.splitlines()[1:]:
         cols = line.split()
-        if len(cols) < 4:  # noqa: PLR2004 -- /proc/net/route 固定列
+        if len(cols) < 8:  # noqa: PLR2004 -- /proc/net/route 至少含 Mask 列
             continue
-        dest_hex, gw_hex, flags_hex = cols[1], cols[2], cols[3]
-        if dest_hex != "00000000" or gw_hex == "00000000":
+        dest_hex, gw_hex, flags_hex, mask_hex = cols[1], cols[2], cols[3], cols[7]
+        if dest_hex != "00000000" or mask_hex != "00000000" or gw_hex == "00000000":
             continue
         try:
-            if not (int(flags_hex, 16) & 0x2):
+            if (int(flags_hex, 16) & 0x3) != 0x3:  # noqa: PLR2004 -- RTF_UP | RTF_GATEWAY
                 continue
-            gw_ip = socket.inet_ntoa(struct.pack("<L", int(gw_hex, 16)))
+            gw_ip = socket.inet_ntoa(struct.pack("=I", int(gw_hex, 16)))
             nets.add(ipaddress.ip_network(f"{gw_ip}/32"))
         except (ValueError, OSError, struct.error):
             continue
@@ -78,8 +83,8 @@ def _default_gateway_v4() -> frozenset[IPNetwork]:
 def trusted_private_networks() -> frozenset[IPNetwork]:
     """解析 ``TEXLATE_TRUST_PRIVATE_PEER`` 允许的容器桥接对端网段。
 
-    真值（``1/true/yes/on``）仅自动解析本机默认路由 IPv4 网关（不盲放行全部 RFC1918）；
-    非布尔字符串按逗号分隔的显式 IP/CIDR 解析。
+    真值（``1/true/yes/on``）仅自动解析本机默认路由 IPv4 网关；
+    显式逗号分隔 IP/CIDR 仅接受非全网的私有或链路本地网段。
     """
     raw = env_raw(ENV_TRUST_PRIVATE_PEER)
     low = raw.lower()
@@ -93,15 +98,25 @@ def trusted_private_networks() -> frozenset[IPNetwork]:
         if not item:
             continue
         try:
-            nets.add(ipaddress.ip_network(item, strict=False))
+            net = ipaddress.ip_network(item, strict=False)
         except ValueError:
+            log.warning("忽略非法 TEXLATE_TRUST_PRIVATE_PEER 项：%s", item)
             continue
+        if (
+            net.prefixlen > 0
+            and (net.is_private or net.is_link_local)
+            and not net.is_unspecified
+            and not net.is_multicast
+        ):
+            nets.add(net)
+        else:
+            log.warning("拒绝过宽或非私有 TEXLATE_TRUST_PRIVATE_PEER 项：%s", item)
     return frozenset(nets)
 
 
 def trust_private_peer() -> bool:
-    """本地模式下是否启用了容器桥接对端信任（``TEXLATE_TRUST_PRIVATE_PEER``）。"""
-    return env_raw(ENV_TRUST_PRIVATE_PEER).lower() not in _FALSE_WORDS
+    """本地模式下是否实际存在可信任的容器桥接对端网段。"""
+    return bool(trusted_private_networks())
 
 
 def _private_peer(

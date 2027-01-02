@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from texlate.llm.channels.store import ChannelStore
 
 from texlate.core.config import (
-    ENV_API_KEY,
     ENV_BASE_URL,
     ENV_DIALECT,
     ENV_MODEL,
@@ -349,7 +348,6 @@ def resolve_local_credential(
     has_env_url = bool(env_base_url())
     raw_env_model = env_raw(ENV_MODEL)
     has_env_model = bool(raw_env_model)
-    has_env_api_key = bool(env_raw(ENV_API_KEY))
     active = has_env_url or has_env_model
     try:
         env_auth: AuthContext | None = resolve_auth(
@@ -417,7 +415,7 @@ def resolve_local_credential(
             env_active=False,
             env_base_url=False,
             env_model=False,
-            effective_model=env_auth.model if has_env_api_key else "",
+            effective_model=env_auth.model,
             effective_base_url=env_auth.base_url,
             api_key=env_auth.api_key,
             dialect=env_auth.dialect,

@@ -7,10 +7,10 @@
 ### 方式一：Docker 单机（零环境依赖，推荐）
 
 ```bash
-docker run -p 127.0.0.1:8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
+docker run -p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
 ```
 
-镜像已内置前端阅读器、`hjfy-pdflatex`、常用学术宏包（含 `texlive-science` 与 `texlive-pictures`）、`xelatex`、中文字体、`ghostscript` 与 `poppler-utils`。若需团队多用户部署，见 [compose.yml](../../compose.yml) 与 [Web 服务](web.md#多用户部署与内网访问)。
+镜像已内置前端阅读器、`hjfy-pdflatex`、常用学术宏包（含 `texlive-science` 与 `texlive-pictures`）、`xelatex`、中文字体、`ghostscript` 与 `poppler-utils`；镜像本身默认以 `TEXLATE_MODE=server` 运行，零参数单机启动推荐直接用仓库根目录的 [compose.yml](../../compose.yml)（详见 [Web 服务](web.md#多用户部署与内网访问)）。
 
 ### 方式二：本机安装（uv 自动托管 Python 3.12）
 

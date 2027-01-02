@@ -34,7 +34,13 @@ export function fetchHealthShared(): Promise<Health | null> {
             }
             return res;
         })
-        .catch(() => null)
+        .catch(() => {
+            if (seq === reqSeq) {
+                setHealth(null);
+                setHealthPending(false);
+            }
+            return null;
+        })
         .finally(() => {
             if (inFlightHealth === p) inFlightHealth = null;
         });
@@ -53,9 +59,8 @@ function runHealthCheck(): Promise<void> {
     if (activeCheck) return activeCheck;
     activeCheck = (async () => {
         try {
-            setHealth(await fetchHealthShared());
+            await fetchHealthShared();
         } finally {
-            setHealthPending(false);
             activeCheck = null;
             for (const fn of healthListeners) fn();
         }

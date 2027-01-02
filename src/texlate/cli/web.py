@@ -36,14 +36,10 @@ def _connect_url(host: str, port: int) -> str:
 
 
 def _has_local_gui() -> bool:
-    """Linux 桌面或 WSL 环境探测（无图形环境时不自动弹出浏览器）。"""
+    """Linux 桌面或 WSLg 环境探测（无 DISPLAY/WAYLAND_DISPLAY 时不自动弹浏览器）。"""
     if sys.platform != "linux":
         return True
-    return bool(
-        os.environ.get("DISPLAY")
-        or os.environ.get("WAYLAND_DISPLAY")
-        or os.environ.get("WSL_DISTRO_NAME")
-    )
+    return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
 def _should_auto_open(host: str, *, mode: str, open_browser: bool | None) -> bool:
@@ -75,6 +71,8 @@ def _open_when_ready(
     """后台等待本实例 ``/api/health``（校验 ``started_at``）就绪后打开浏览器。"""
 
     def _poll() -> None:
+        if stop_event.is_set():
+            return
         import httpx  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
 
         deadline = time.monotonic() + timeout
@@ -82,12 +80,14 @@ def _open_when_ready(
             while not stop_event.is_set() and time.monotonic() < deadline:
                 try:
                     r = client.get(f"{url}/api/health")
-                    if (
-                        r.is_success
-                        and r.json().get("started_at") == expected_started_at
-                    ):
-                        webbrowser.open(url)
-                        return
+                    if r.is_success:
+                        data = r.json()
+                        if isinstance(data, dict) and (
+                            data.get("mode") == "server"
+                            or data.get("started_at") == expected_started_at
+                        ):
+                            webbrowser.open(url)
+                            return
                 except (httpx.HTTPError, httpx.InvalidURL, ValueError):
                     pass
                 stop_event.wait(0.2)

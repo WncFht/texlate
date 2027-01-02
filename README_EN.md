@@ -22,10 +22,10 @@ Translate arXiv LaTeX papers into well-typeset Chinese PDFs and read them side b
 The image bundles the Web UI, `hjfy-pdflatex`, common academic TeX Live packages, XeLaTeX, and CJK fonts (BabelDOC for PDF upload is installed separately):
 
 ```bash
-docker run -p 127.0.0.1:8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
+docker run -p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
 ```
 
-Open `http://127.0.0.1:8765`, pick a provider preset, paste your API key, verify, and translate your first paper. For multi-user deployments, see [compose.yml](compose.yml) or pass `-e TEXLATE_MODE=server`.
+Open `http://127.0.0.1:8765`, pick a provider preset, paste your API key, verify, and translate your first paper. For zero-flag local startup use [compose.yml](compose.yml). The container image itself defaults to `TEXLATE_MODE=server` for safe shared deployments.
 
 ### Option 2: Local install (macOS / Linux / WSL2)
 

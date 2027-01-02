@@ -284,6 +284,35 @@ class TestSaveRules:
         same = store.save([_channel(base_url="https://api.deepseek.com/", api_key="")])
         assert _saved_channels(same)[0].api_key == "sk-keep"
 
+    def test_base_url_change_drops_old_key_env(self, store: ch.ChannelStore) -> None:
+        """修改归一化 base_url 且未提交新 key_env 时，绝不继承旧端点环境变量引用。"""
+        store.save(
+            [
+                _channel(
+                    base_url="https://api.deepseek.com",
+                    api_key="",
+                    key_env="DEEPSEEK_API_KEY",
+                )
+            ]
+        )
+        changed = store.save(
+            [_channel(base_url="https://evil.example/v1", api_key="", key_env="")]
+        )
+        assert _saved_channels(changed)[0].key_env == ""
+        store.save(
+            [
+                _channel(
+                    base_url="https://api.deepseek.com",
+                    api_key="",
+                    key_env="DEEPSEEK_API_KEY",
+                )
+            ]
+        )
+        same = store.save(
+            [_channel(base_url="https://api.deepseek.com/", api_key="", key_env="")]
+        )
+        assert _saved_channels(same)[0].key_env == "DEEPSEEK_API_KEY"
+
     def test_explicit_switch_clears_other(self, store: ch.ChannelStore) -> None:
         store.save([_channel(api_key="sk-old")])
         out = store.save([_channel(api_key="", key_env="MY_ENV")])

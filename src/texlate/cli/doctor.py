@@ -150,7 +150,7 @@ def _tex_install_cmd() -> str:
             "sudo /Library/TeX/texbin/tlmgr install ctex fandol amsmath"
         )
     if plat == "windows":
-        return "推荐 Docker Desktop（docker run -p 127.0.0.1:8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest）或 WSL2"
+        return "推荐 Docker Desktop（docker run -p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1 -v texlate-data:/data ghcr.io/wncfht/texlate:latest）或 WSL2"
     return (
         "sudo apt install -y texlive-latex-base texlive-latex-recommended "
         "texlive-fonts-recommended texlive-science texlive-pictures "
@@ -275,6 +275,7 @@ def _doc_gateway_response(  # noqa: PLR0913 -- 响应汇总字段直传
     *,
     url: str,
     reason: str,
+    credential_ready: bool,
     api_key: str,
     eff: str,
     tag: str,
@@ -288,11 +289,14 @@ def _doc_gateway_response(  # noqa: PLR0913 -- 响应汇总字段直传
             data = None
         if isinstance(data, dict) and isinstance(data.get("data"), list):
             n = f"，{len(data['data'])} models"
-        if reason == "env_missing_key":
+        if not credential_ready:
+            note = (
+                "环境变量端点可达但缺 API Key"
+                if reason == "env_missing_key"
+                else "远端端点可达但未配置 API Key"
+            )
             return _Check(
-                "gateway",
-                "warn",
-                f"GET {url} → {r.status_code}{n}（环境变量端点可达但缺 API Key）{tag}",
+                "gateway", "warn", f"GET {url} → {r.status_code}{n}（{note}）{tag}"
             )
         suffix = (
             "（本机回环无 key 探活）"
@@ -367,6 +371,7 @@ def _doc_gateway() -> _Check:
         r,
         url=url,
         reason=cred.reason,
+        credential_ready=cred.credential_ready,
         api_key=cred.api_key,
         eff=eff,
         tag=tag,
@@ -469,8 +474,10 @@ def _doc_channels() -> _Check:
     if cred.reason == "env_override":
         override_s = "；环境变量 override 生效（网页渠道路由暂不介入）"
     elif cred.reason == "env_missing_key":
+        warn = True
         override_s = "；环境变量 override 生效但缺 API Key"
     elif cred.reason == "cooling":
+        warn = True
         override_s = "；启用渠道均在冷却中"
     else:
         override_s = ""

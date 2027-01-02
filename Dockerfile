@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
-# TeXlate 单镜像双模（默认 local 单机模式，可通过 TEXLATE_MODE=server 切团队模式）：
+# TeXlate 单镜像双模（镜像默认 server 安全模式；本地开箱推荐 compose.yml）：
 #   阶段 1 node 构建 SPA → 阶段 2 python:3.12-slim + 常用学术 TeX Live +
 #   uv sync + hjfy-pdflatex（以 toolchain.py 的 HJFY_PDFLATEX_SPEC 为唯一事实源）。
 #
 #   构建:  docker build -t texlate .   （需要 BuildKit；代理宿主可传 --network=host）
-#   单机:  docker run -p 127.0.0.1:8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
-#   团队:  docker run -p 8765:8765 -e TEXLATE_MODE=server -v texlate-data:/data ghcr.io/wncfht/texlate:latest
+#   单机:  docker run -p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
+#   团队:  docker run -p 8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
 #   子命令: docker run --rm texlate fetch 1706.03762
 
 ARG NODE_VERSION=22
@@ -58,12 +58,11 @@ RUN useradd --create-home --uid 10001 texlate \
     && chown -R texlate:texlate /data /app
 USER texlate
 
-# 默认 local 模式开箱即用；TEXLATE_TRUST_PRIVATE_PEER=1 仅放行容器桥接 NAT 私有对端，
-# 仍严格校验 Host 为回环与 Origin/Sec-Fetch-Site 同源。团队部署请设 TEXLATE_MODE=server。
+# 镜像默认 server 安全模式（防旧部署静默降级或误暴露端口被穿透）；
+# 本地单机请使用 compose.yml 或显式传 -p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1。
 ENV PATH="/app/.venv/bin:${PATH}" \
     TEXLATE_DATA_DIR=/data \
-    TEXLATE_MODE=local \
-    TEXLATE_TRUST_PRIVATE_PEER=1
+    TEXLATE_MODE=server
 
 VOLUME /data
 EXPOSE 8765

@@ -22,10 +22,10 @@
 镜像内置前端、`hjfy-pdflatex`、常用学术 TeX Live 宏包、XeLaTeX 与中文字体（PDF 上传所需的 BabelDOC 侧车需另装）：
 
 ```bash
-docker run -p 127.0.0.1:8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
+docker run -p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
 ```
 
-打开 `http://127.0.0.1:8765`，在首页选择服务商并填入 API Key，验证通过即可翻译第一篇论文。团队多用户部署可使用 [compose.yml](compose.yml) 或传入 `-e TEXLATE_MODE=server`（详见 [Web 服务与部署](docs/guide/web.md)）。
+打开 `http://127.0.0.1:8765`，在首页选择服务商并填入 API Key，验证通过即可翻译第一篇论文。零参数启动可直接用 [compose.yml](compose.yml)；镜像本身默认安全 `server` 模式，团队多用户部署直接映射端口或按 [Web 服务与部署](docs/guide/web.md) 配置即可。
 
 ### 方式二：本机安装（macOS / Linux / WSL2）
 

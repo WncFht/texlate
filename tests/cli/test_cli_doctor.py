@@ -493,7 +493,7 @@ class TestDoctor:
     def test_gateway_cooling_warns(
         self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
     ) -> None:
-        """启用渠道全在冷却中 → gateway 与 channels 均提示冷却。"""
+        """启用渠道全在冷却中 → gateway 与 channels 均判 warn 并提示冷却。"""
         from texlate.llm import channels as ch  # noqa: PLC0415
 
         cd = ch.Cooldowns()
@@ -506,8 +506,44 @@ class TestDoctor:
         )
         r = _RUNNER.invoke(app, ["doctor"])
         assert r.exit_code == 0, r.output
-        assert _statuses(r.stdout)["gateway"] == "warn"
+        st = _statuses(r.stdout)
+        assert st["gateway"] == "warn"
+        assert st["channels"] == "warn"
         assert "冷却中" in r.stdout
+
+    def test_gateway_remote_keyless_200_warns(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """远端渠道无 Key 且 /v1/models 匿名 200 → gateway 判 warn 而非 ok。"""
+        _write_channels(tmp_path / "data", _GW_URL, "")
+        doctor_env.setattr(
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+        )
+        doctor_env.setattr(
+            httpx, "get", lambda *_a, **_kw: httpx.Response(200, json={"data": []})
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        assert _statuses(r.stdout)["gateway"] == "warn"
+        assert "未配置 API Key" in r.stdout
+
+    def test_channels_env_missing_key_warns(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """``TEXLATE_BASE_URL`` 指向远端但无 Key → channels 判 warn。"""
+        _write_channels(tmp_path / "data", _GW_URL, _GW_KEY)
+        doctor_env.setenv("TEXLATE_BASE_URL", "https://override.example")
+        doctor_env.setattr(
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+        )
+        doctor_env.setattr(
+            httpx, "get", lambda *_a, **_kw: httpx.Response(200, json={"data": []})
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        st = _statuses(r.stdout)
+        assert st["gateway"] == "warn"
+        assert st["channels"] == "warn"
 
     def test_data_dir_unwritable_fail(
         self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
