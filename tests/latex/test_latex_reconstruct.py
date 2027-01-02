@@ -7,11 +7,13 @@ from conftest import DOC, scan_doc
 from texlate.latex import reconstruct
 from texlate.latex.model import Chunk, ScanResult
 from texlate.latex.reconstruct import (
+    validate_result,
+    validate_translation,
+)
+from texlate.latex.reconstruct.fix import (
     cjk_glue_fix,
     cjk_punct_close_guard,
     unicode_math_fix,
-    validate_result,
-    validate_translation,
 )
 
 

@@ -174,6 +174,8 @@ def _sig(res: object, name: str) -> tuple[frozenset[str], str]:
         ):
             covers.add("piece")
     for marker, body in ph_map.items():
+        if marker.startswith("[[CHUNK_"):
+            continue
         if pat.search(_expand(body, ph_map)):
             covers.add(marker[2:-2].rsplit("_", 1)[0])
     for c in res.chunks:  # type: ignore[attr-defined]

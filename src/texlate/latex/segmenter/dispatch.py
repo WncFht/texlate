@@ -15,7 +15,7 @@ from texlate.latex.cursor import (
     read_group,
 )
 from texlate.latex.gullet import IfSetter
-from texlate.latex.model import PhType, ScanWarning, env_opt_is_format
+from texlate.latex.model import PhType, ScanWarning, SiteFlags, env_opt_is_format
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.tables import (
     BOUNDARY_NAMES,
@@ -33,8 +33,10 @@ from texlate.latex.tables import (
     PAIR_BLOCK_CMDS,
     PROTECT_BLOCK_NAMES,
     PROTECT_NAMES,
+    REGISTRY,
     TRANSPARENT_HEAD_SPEC,
     TRANSPARENT_NAMES,
+    CmdFlags,
     looks_like_colspec,
 )
 
@@ -85,6 +87,22 @@ if TYPE_CHECKING:
 _FRONT_ARG_NAMES = frozenset({"title", "author", "abstract", "abst"})
 _STAR_SPEC = compile_xparse("s")
 _HYPERREF_BRACE_SPEC = compile_xparse("mmmm")
+
+
+def _build_cs_site_flags() -> dict[str, SiteFlags]:
+    out: dict[str, SiteFlags] = {}
+    for flag, site in (
+        (CmdFlags.SOUL, SiteFlags.IN_SOUL_CS),
+        (CmdFlags.NONTEXT_MARK, SiteFlags.IN_NONTEXT_CS),
+        (CmdFlags.MOVING_CTX, SiteFlags.IN_MOVING_CTX),
+    ):
+        for name in REGISTRY.cmds_with(flag):
+            key = name.rstrip("*").lower()
+            out[key] = out.get(key, SiteFlags.NONE) | site
+    return out
+
+
+_CS_SITE_FLAG: dict[str, SiteFlags] = _build_cs_site_flags()
 
 
 class _Dispatch(_Scanners):
@@ -272,6 +290,8 @@ class _Dispatch(_Scanners):
         if end < 0:
             return False
         self._cover_to(fid, end)
+        if self._doc_vpos < 0:
+            self._doc_vpos = len(self.vt)
         start = self.pieces[-1].span.end if self.pieces else 0
         self._emit(start, len(self.vt))
         self._preamble = False
@@ -306,12 +326,38 @@ class _Dispatch(_Scanners):
     def _dispatch(self: Segmenter, t: Tok, cur: StreamCursor) -> None:  # noqa: C901, PLR0911, PLR0912, PLR0915
         fid, _a, b = t.pos
         if t.kind in ("letter", "other", "param", "active") and t.gen == 0:
+            if t.kind == "other" and t.text == "&":
+                self._align_pre = False
+            if self._in_env_args:
+                if t.kind == "other" and t.text == "[":
+                    self._env_arg_depth += 1
+                elif t.kind == "other" and t.text == "]" and self._env_arg_depth > 0:
+                    self._env_arg_depth -= 1
+                elif self._env_arg_depth == 0 and not (
+                    t.kind == "other" and t.text == "*"
+                ):
+                    self._in_env_args = False
+            if self._pending_cs_flag:
+                if t.kind == "other" and t.text == "[":
+                    self._pending_opt_depth += 1
+                elif (
+                    t.kind == "other" and t.text == "]" and self._pending_opt_depth > 0
+                ):
+                    self._pending_opt_depth -= 1
+                elif self._pending_opt_depth == 0 and not (
+                    t.kind == "other" and t.text == "*"
+                ):
+                    self._pending_cs_flag = SiteFlags.NONE
             end = self._text_run_end(t, cur)
             if end is not None:
                 self._rappend_text_run(fid, t.pos[1], end)
                 return
         if t.kind == "cs":
             name = t.text
+            if self._in_env_args and self._env_arg_depth == 0:
+                self._in_env_args = False
+            self._pending_cs_flag = SiteFlags.NONE
+            self._pending_opt_depth = 0
             if name in _VERB_LIKE:
                 if not self._scan_verb(self, t, cur):
                     self._rappend_tok(t)
@@ -352,6 +398,9 @@ class _Dispatch(_Scanners):
                 hit = self._try_head_spec(t, cur, fid, b, name)
                 if hit is not None:
                     self._cover_ph(fid, hit, PhType.CMD, gap=t)
+                    self._pending_cs_flag = _CS_SITE_FLAG.get(
+                        name.rstrip("*").lower(), SiteFlags.NONE
+                    )
                 else:
                     self._rappend_tok(t)
                 return
@@ -360,11 +409,17 @@ class _Dispatch(_Scanners):
                 if end is not None:
                     self._cover_ph(fid, end, PhType.CMD, gap=t)
                 elif name == "hbox":
+                    self._pending_cs_flag = _CS_SITE_FLAG.get(
+                        name.rstrip("*").lower(), SiteFlags.NONE
+                    )
                     self._rappend_tok(t)
                 else:
                     self._handle_unknown_stream(self, t, cur, name)
                 return
             if name in TRANSPARENT_NAMES:
+                self._pending_cs_flag = _CS_SITE_FLAG.get(
+                    name.rstrip("*").lower(), SiteFlags.NONE
+                )
                 self._rappend_tok(t)
                 return
             if name in BOUNDARY_NAMES:
@@ -393,6 +448,7 @@ class _Dispatch(_Scanners):
                 self._rappend_tok(t)
                 return
             if name == "\\":
+                self._align_pre = False
                 bs_end = scan_bsbs_opt(self.file_texts[fid], b)
                 if bs_end is not None and bs_end > b:
                     self._cover_ph(fid, bs_end, PhType.CMD, gap=t)
@@ -439,10 +495,19 @@ class _Dispatch(_Scanners):
             return
         if t.kind == "lbrace":
             cur.scope_push()
+            if self._in_env_args:
+                self._env_arg_depth += 1
+            self._cs_flags_stack.append(self._cs_flags_cur)
+            self._cs_flags_cur |= self._pending_cs_flag
+            self._pending_cs_flag = SiteFlags.NONE
+            self._pending_opt_depth = 0
             self._run_brace += 1
             self._rappend_tok(t)
             return
         if t.kind == "rbrace":
+            self._align_pre = False
+            self._pending_cs_flag = SiteFlags.NONE
+            self._pending_opt_depth = 0
             if self._run_brace > 0:
                 self._run_brace -= 1
                 self._rappend_tok(t)
@@ -453,8 +518,17 @@ class _Dispatch(_Scanners):
                 self._emit(vspan.start, vspan.end)
             else:
                 self._rappend_tok(t)
+            if self._cs_flags_stack:
+                self._cs_flags_cur = self._cs_flags_stack.pop()
+            if self._in_env_args and self._env_arg_depth > 0:
+                self._env_arg_depth -= 1
             cur.scope_pop()
             return
+        if t.kind in {"eol_par", "mathshift"}:
+            self._pending_cs_flag = SiteFlags.NONE
+            self._pending_opt_depth = 0
+            if self._in_env_args and self._env_arg_depth == 0:
+                self._in_env_args = False
         self._rappend_tok(t)
 
     def _try_head_spec(

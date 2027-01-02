@@ -21,7 +21,6 @@ from texlate.pipeline.tex.revision import (
     load_revision,
     save_revision,
 )
-from texlate.pipeline.tex.supplement import supplement_tables
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -186,10 +185,8 @@ def test_equal_cells_have_distinct_source_ranges_and_keep_caption() -> None:
     source = SOURCE.replace("$x$", cell).replace(
         r"\begin{table}", r"\begin{table}\caption{A caption describing this table}"
     )
-    original = parse_tex(source)
-    plan = supplement_tables(original)
+    plan = parse_tex(source)
     assert reconstruct(plan) == source
-    assert reconstruct(original) == source
     repeated = [c for c in plan.chunks if c.content == cell]
     a, b = repeated
     assert a.span.end < b.span.start
@@ -292,7 +289,7 @@ def test_table_supplement_ignores_non_cell_text() -> None:
         rf"$left & {phrase} & right$",
     ):
         source = rf"\begin{{tabular}}{{cc}}{body}" + "\n" + r"\end{tabular}"
-        plan = supplement_tables(parse_tex(source))
+        plan = parse_tex(source)
         assert not any(c.context == "table_text" for c in plan.chunks), body
         assert reconstruct(plan) == source
 

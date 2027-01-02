@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+from texlate.core.text import technical_payload
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.tables import CHUNK_ARG_NAMES
 
@@ -169,6 +170,90 @@ FUNCWORDS: frozenset[str] = frozenset(
 
 _MIN_FUNCWORDS = 3
 _WORD_RX = re.compile(r"[a-z]{3,}")
+_CELL_WORD_RX = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
+_CELL_DIGIT_RX = re.compile(r"\d")
+_CELL_IDENT_RX = re.compile(r"[a-z_][a-z0-9_]*,?")
+_CELL_ELISION_RX = re.compile(r"[a-z]+'[A-Z]")
+_CELL_LINKERS: frozenset[str] = frozenset(
+    {
+        "al",
+        "d",
+        "da",
+        "das",
+        "de",
+        "del",
+        "den",
+        "der",
+        "des",
+        "di",
+        "dos",
+        "du",
+        "e",
+        "el",
+        "het",
+        "i",
+        "l",
+        "la",
+        "le",
+        "ten",
+        "ter",
+        "van",
+        "von",
+        "y",
+    }
+)
+_CELL_MIN_WORDS = 4
+_CELL_FULL_WORDS = 8
+_CELL_MIN_LATIN = 18
+_CELL_NAME_MIN = 3
+_CELL_NAME_CAP_SHARE = 0.70
+_CELL_IDENT_MIN = 6
+_CELL_IDENT_SHARE = 0.6
+_CELL_IDENT_COMMA_SHARE = 0.5
+
+
+def _is_name_or_ident_cell(core: str, words: list[str]) -> bool:
+    if len(words) >= _CELL_NAME_MIN:
+        cap = sum(
+            1
+            for w in words
+            if w[:1].isupper()
+            or w.lower() in _CELL_LINKERS
+            or _CELL_ELISION_RX.match(w)
+        )
+        if cap / len(words) >= _CELL_NAME_CAP_SHARE:
+            return True
+    toks = core.split()
+    if len(toks) >= _CELL_IDENT_MIN:
+        ident = sum(1 for t in toks if _CELL_IDENT_RX.fullmatch(t))
+        comma = sum(1 for t in toks if t.endswith(","))
+        if (
+            ident / len(toks) >= _CELL_IDENT_SHARE
+            and comma / len(toks) >= _CELL_IDENT_COMMA_SHARE
+        ):
+            return True
+    return False
+
+
+def is_translatable_cell(text: str) -> bool:
+    """无 LLM 依赖的纯词法表格单元格可译性判定（供原生 ``tabular`` 切分复用）。"""
+    core = text.strip("()[].,:;!?' \t\n-")
+    if not core:
+        return False
+    words = _CELL_WORD_RX.findall(core)
+    latin = sum(1 for ch in core if ch.isascii() and ch.isalpha())
+    if len(words) < _CELL_MIN_WORDS or latin < _CELL_MIN_LATIN:
+        return False
+    if len(words) < _CELL_FULL_WORDS:
+        dig = sum(1 for w in words if _CELL_DIGIT_RX.search(w))
+        if dig * 2 >= len(words):
+            return False
+        segs = [s.strip() for s in core.split(",") if s.strip()]
+        if len(segs) >= 2 and all(  # noqa: PLR2004
+            len(_CELL_WORD_RX.findall(s)) == 1 and s.islower() for s in segs
+        ):
+            return False
+    return not technical_payload(core) and not _is_name_or_ident_cell(core, words)
 
 
 def is_prose(chunk: Chunk) -> bool:

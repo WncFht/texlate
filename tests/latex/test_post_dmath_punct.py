@@ -5,307 +5,348 @@ from __future__ import annotations
 from texlate.latex import parse_tex, reconstruct
 from texlate.latex.model import PhType
 from texlate.latex.reconstruct import (
-    cjk_mixed_paren_fix,
-    post_display_math_punct_fix,
     reconstruct_with_spans,
     splice_emit_issues,
     validate_result,
 )
-from texlate.latex.reconstruct.fix import _scan_dmath_tail
+from texlate.latex.reconstruct.core import _apply_pending_dmath, _push_with_dmath
+from texlate.latex.reconstruct.fix import cjk_mixed_paren_fix
+from texlate.latex.segmenter.surface import build_dmath_meta
 from texlate.llm.protocol import placeholders, prompts
 
 _DOC = "\\documentclass{article}\n\\begin{document}\n%s\n\\end{document}\n"
 
 
-# ---------------------------------------------------------------- post_display_math_punct_fix
+def _dmath_fix_pair(dmath_body: str, after: str) -> str:
+    """用扫描期 ``build_dmath_meta`` + 运行期 ``_apply_pending_dmath`` 验证单个 DMATH 邻接标点。"""
+    meta = build_dmath_meta(dmath_body)
+    if meta.is_subequations:
+        return dmath_body + after
+    tail_off = (
+        len(dmath_body) - meta.punct_insert_pos if meta.punct_insert_pos >= 0 else -1
+    )
+    prev, _sp, nxt, _nxt_sp, _consumed = _apply_pending_dmath(
+        dmath_body, {}, (meta, tail_off), after
+    )
+    return prev + nxt
+
+
+# ---------------------------------------------------------------- build_dmath_meta + 原地邻接标点
 
 
 class TestPostDisplayMathPunctFix:
-    """显示数学闭合符后孤立标点的确定性修复（分支 A 删重复 + 分支 B 折入）。"""
+    """显示数学闭合符后孤立标点的原地修复（分支 A 删重复 + 分支 B 折入）。"""
 
     def test_duplicate_punct_env_and_brackets(self) -> None:
         cases = [
             (
-                "\\begin{equation}x=1.\\end{equation}。学习率为正。",
+                "\\begin{equation}x=1.\\end{equation}",
+                "。学习率为正。",
                 "\\begin{equation}x=1.\\end{equation}学习率为正。",
             ),
             (
-                "\\begin{equation*}x=1,\\end{equation*}，其中 $x>0$。",
+                "\\begin{equation*}x=1,\\end{equation*}",
+                "，其中 $x>0$。",
                 "\\begin{equation*}x=1,\\end{equation*}其中 $x>0$。",
             ),
             (
-                "\\begin{align}a&=b;\\end{align}；同理可得。",
+                "\\begin{align}a&=b;\\end{align}",
+                "；同理可得。",
                 "\\begin{align}a&=b;\\end{align}同理可得。",
             ),
             (
-                "\\begin{gather}a=b:\\end{gather}：如下。",
+                "\\begin{gather}a=b:\\end{gather}",
+                "：如下。",
                 "\\begin{gather}a=b:\\end{gather}如下。",
             ),
             (
-                "\\[ x = 1. \\] 。后续内容。",
+                "\\[ x = 1. \\]",
+                " 。后续内容。",
                 "\\[ x = 1. \\]后续内容。",
             ),
             (
-                "$$ x = 1, $$，其中 $x$ 为实数。",
+                "$$ x = 1, $$",
+                "，其中 $x$ 为实数。",
                 "$$ x = 1, $$其中 $x$ 为实数。",
             ),
         ]
-        for src, want in cases:
-            assert post_display_math_punct_fix(src) == want
+        for body, after, want in cases:
+            assert _dmath_fix_pair(body, after) == want
 
     def test_duplicate_punct_inner_wrappers(self) -> None:
         cases = [
             (
-                "\\begin{equation}\n\\begin{aligned}\nx&=1.\n\\end{aligned}\n\\end{equation}。显式界如下。",
-                "\\begin{equation}\n\\begin{aligned}\nx&=1.\n\\end{aligned}\n\\end{equation}显式界如下。",
+                "\\begin{equation}\n\\begin{aligned}\nx&=1.\n\\end{aligned}\n\\end{equation}",
+                "。显式界如下。",
             ),
             (
-                "\\begin{equation}\n\\begin{split}\nx&=1,\n\\end{split}\n\\end{equation}，其中 $x>0$。",
-                "\\begin{equation}\n\\begin{split}\nx&=1,\n\\end{split}\n\\end{equation}其中 $x>0$。",
+                "\\begin{equation}\n\\begin{split}\nx&=1,\n\\end{split}\n\\end{equation}",
+                "，其中 $x>0$。",
             ),
             (
-                "\\begin{equation}\n\\begin{gathered}\nx=1.\n\\end{gathered}\n\\end{equation}。结论成立。",
-                "\\begin{equation}\n\\begin{gathered}\nx=1.\n\\end{gathered}\n\\end{equation}结论成立。",
+                "\\begin{equation}\n\\begin{gathered}\nx=1.\n\\end{gathered}\n\\end{equation}",
+                "。结论成立。",
             ),
             (
-                "\\begin{equation}\n\\begin{cases}1&x>0\\\\0&x\\le0.\\end{cases}\n\\end{equation}。注。",
-                "\\begin{equation}\n\\begin{cases}1&x>0\\\\0&x\\le0.\\end{cases}\n\\end{equation}注。",
+                "\\begin{equation}\n\\begin{cases}1&x>0\\\\0&x\\le0.\\end{cases}\n\\end{equation}",
+                "。注。",
             ),
             (
-                "\\begin{equation}\n\\begin{dcases}1&x>0,\\end{dcases}\n\\end{equation}，于是。",
-                "\\begin{equation}\n\\begin{dcases}1&x>0,\\end{dcases}\n\\end{equation}于是。",
+                "\\begin{equation}\n\\begin{dcases}1&x>0,\\end{dcases}\n\\end{equation}",
+                "，于是。",
             ),
             (
-                "\\begin{equation}\n\\begin{rcases}a=1.\\end{rcases}\n\\end{equation}。完毕。",
-                "\\begin{equation}\n\\begin{rcases}a=1.\\end{rcases}\n\\end{equation}完毕。",
+                "\\begin{equation}\n\\begin{rcases}a=1.\\end{rcases}\n\\end{equation}",
+                "。完毕。",
             ),
         ]
-        for src, want in cases:
-            assert post_display_math_punct_fix(src) == want
+        for body, after in cases:
+            assert _dmath_fix_pair(body, after) == body + after[1:]
 
     def test_duplicate_punct_trailing_metadata_and_comment(self) -> None:
-        src = (
+        body = (
             "\\begin{equation}\n"
             "x = 1. % trailing comment.\n"
             "\\label{eq:one}\\tag*{($\\star$)}\\nonumber\\notag\\\\[4pt]\\quad\\qquad\\,\\;\\:\\!~\\hspace{1em}\\hfill\\phantom{a}\n"
-            "\\end{equation}。\n"
-            "后续。"
+            "\\end{equation}"
         )
-        want = src.replace("\\end{equation}。\n", "\\end{equation}\n")
-        assert post_display_math_punct_fix(src) == want
+        assert _dmath_fix_pair(body, "。\n后续。") == body + "\n后续。"
 
     def test_duplicate_punct_text_wrapper(self) -> None:
-        src = "\\begin{equation}x = 1\\text{, }\\label{eq:t}\\end{equation}，其中 $x$。"
-        want = "\\begin{equation}x = 1\\text{, }\\label{eq:t}\\end{equation}其中 $x$。"
-        assert post_display_math_punct_fix(src) == want
-
-        src2 = "\\begin{equation}x = 1\\mbox{.}\\end{equation}。结束。"
-        want2 = "\\begin{equation}x = 1\\mbox{.}\\end{equation}结束。"
-        assert post_display_math_punct_fix(src2) == want2
+        b1 = "\\begin{equation}x = 1\\text{, }\\label{eq:t}\\end{equation}"
+        assert _dmath_fix_pair(b1, "，其中 $x$。") == b1 + "其中 $x$。"
+        b2 = "\\begin{equation}x = 1\\mbox{.}\\end{equation}"
+        assert _dmath_fix_pair(b2, "。结束。") == b2 + "结束。"
 
     def test_branch_b_fold_punct_into_math(self) -> None:
         assert (
-            post_display_math_punct_fix("\\[ R_t \\to R_t^* \\]，则结论成立。")
+            _dmath_fix_pair("\\[ R_t \\to R_t^* \\]", "，则结论成立。")
             == "\\[ R_t \\to R_t^*, \\]则结论成立。"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}\nx = 1 % note\n\\label{eq:b}\n\\end{equation}。后续。"
+            _dmath_fix_pair(
+                "\\begin{equation}\nx = 1 % note\n\\label{eq:b}\n\\end{equation}",
+                "。后续。",
             )
             == "\\begin{equation}\nx = 1. % note\n\\label{eq:b}\n\\end{equation}后续。"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}\n\\begin{aligned}\nx &= 1\n\\end{aligned}\n\\end{equation}；因此。"
+            _dmath_fix_pair(
+                "\\begin{equation}\n\\begin{aligned}\nx &= 1\n\\end{aligned}\n\\end{equation}",
+                "；因此。",
             )
             == "\\begin{equation}\n\\begin{aligned}\nx &= 1;\n\\end{aligned}\n\\end{equation}因此。"
         )
-        # cases 外层包装：分支 B 插在 \end{cases} 之后而非条件单元内
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}\n\\begin{cases}1&x>0\\end{cases}\n\\end{equation}。结论。"
+            _dmath_fix_pair(
+                "\\begin{equation}\n\\begin{cases}1&x>0\\end{cases}\n\\end{equation}",
+                "。结论。",
             )
             == "\\begin{equation}\n\\begin{cases}1&x>0\\end{cases}.\n\\end{equation}结论。"
         )
-        # ：与 、 不盲目折入数学体
-        keep_colon = "\\[ x = 1 \\]：定义如下。"
-        assert post_display_math_punct_fix(keep_colon) == keep_colon
+        keep_colon = "\\[ x = 1 \\]"
+        assert (
+            _dmath_fix_pair(keep_colon, "：定义如下。") == keep_colon + "：定义如下。"
+        )
 
     def test_safety_boundaries(self) -> None:
-        # 开 $$ 绝不当作闭 $$ 处理
-        dd_open = "$$x = 1$$。$$y = 2$$"
-        assert post_display_math_punct_fix(dd_open) == "$$x = 1.$$ $$y = 2$$".replace(
-            ".$$ $$", ".$$$$"
-        )
+        # 端到端：双 $$ 相邻
+        src = _DOC % "Alpha paragraph words $$x = 1$$ $$y = 2$$ beta words here."
+        res = parse_tex(src)
+        c0 = res.chunks[0]
+        p1, p2 = [p for p in c0.placeholders if p.startswith("[[DMATH_")]
+        assert reconstruct(res, {c0.id: f"甲 {p1}。{p2} 乙"}).count("$$x = 1.$$") == 1
         # 不跨空行 \n\n
-        blank = "\\begin{equation}x = 1.\\end{equation}\n\n。新段。"
-        assert post_display_math_punct_fix(blank) == blank
-        # 省略号不动
-        ell = "\\begin{equation}x = 1.\\end{equation}... 省略。"
-        assert post_display_math_punct_fix(ell) == ell
-        # 注释与 verbatim 体内不动
-        cmt = "% \\begin{equation}x=1.\\end{equation}。comment\n正文。"
-        assert post_display_math_punct_fix(cmt) == cmt
-        verb = "\\begin{verbatim}\\begin{equation}x=1.\\end{equation}。\\end{verbatim}"
-        assert post_display_math_punct_fix(verb) == verb
-        # \TLXCE{} 紧跟标点
-        tlx = "\\begin{equation}x = 1.\\end{equation}。\\TLXCE{}"
         assert (
-            post_display_math_punct_fix(tlx)
-            == "\\begin{equation}x = 1.\\end{equation}\\TLXCE{}"
+            _dmath_fix_pair("\\begin{equation}x = 1.\\end{equation}", "\n\n。新段。")
+            == "\\begin{equation}x = 1.\\end{equation}\n\n。新段。"
         )
-        # 换行保留
-        nl = "\\begin{equation}x = 1.\\end{equation}\n  。后续。"
+        # 省略号不动
         assert (
-            post_display_math_punct_fix(nl)
+            _dmath_fix_pair("\\begin{equation}x = 1.\\end{equation}", "... 省略。")
+            == "\\begin{equation}x = 1.\\end{equation}... 省略。"
+        )
+        # subequations 容器跳过
+        sub_eq = "\\begin{subequations}\\begin{align}x=1\\end{align}\\end{subequations}"
+        assert _dmath_fix_pair(sub_eq, "。后续。") == sub_eq + "。后续。"
+        # 换行保留
+        assert (
+            _dmath_fix_pair("\\begin{equation}x = 1.\\end{equation}", "\n  。后续。")
             == "\\begin{equation}x = 1.\\end{equation}\n后续。"
         )
-        # \\[4pt] 换行可选参数不误开显示数学
-        lb = "a \\\\[4pt] b \\] 。文本。"
-        assert post_display_math_punct_fix(lb) == lb
+        # 跨 \TlxSE{} 的 3 段后继流：跳过 \TlxSE{} 后继续剥除重复句号
+        dbody = "\\begin{equation}x = 1.\\end{equation}"
+        dmeta = build_dmath_meta(dbody)
+        segs: list[str] = []
+        sps: list[dict[int, tuple[int, int]]] = []
+        pend, pidx = _push_with_dmath(
+            segs, sps, None, -1, dbody, {}, (dmeta, len(dbody) - dmeta.punct_insert_pos)
+        )
+        pend, pidx = _push_with_dmath(segs, sps, pend, pidx, r"\TlxSE{}", {}, None)
+        _push_with_dmath(segs, sps, pend, pidx, "。后续。", {}, None)
+        assert "".join(segs) == dbody + r"\TlxSE{}后续。"
+        # 注释与 verbatim 体内不动（端到端）
+        cmt = (
+            _DOC
+            % "% \\begin{equation}x=1.\\end{equation}。comment\nBody text long enough."
+        )
+        assert reconstruct(parse_tex(cmt)) == cmt
+        verb = (
+            _DOC
+            % "\\begin{verbatim}\\begin{equation}x=1.\\end{equation}。\\end{verbatim}\nBody text long enough."
+        )
+        assert reconstruct(parse_tex(verb)) == verb
 
     def test_control_space_before_end_not_fused(self) -> None:
-        # Blocker #1：\ / \<tab> / \<nl> 控制空格前插入标点，绝不把 \ 与 . 融合成 \.
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1\\ \\end{equation}。后续"
-            )
+            _dmath_fix_pair("\\begin{equation}x = 1\\ \\end{equation}", "。后续")
             == "\\begin{equation}x = 1.\\ \\end{equation}后续"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1\\ \\end{equation}, where"
-            )
+            _dmath_fix_pair("\\begin{equation}x = 1\\ \\end{equation}", ", where")
             == "\\begin{equation}x = 1,\\ \\end{equation} where"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1\\\t\\end{equation}。后续"
-            )
+            _dmath_fix_pair("\\begin{equation}x = 1\\\t\\end{equation}", "。后续")
             == "\\begin{equation}x = 1.\\\t\\end{equation}后续"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1\\\n\\end{equation}。后续"
-            )
+            _dmath_fix_pair("\\begin{equation}x = 1\\\n\\end{equation}", "。后续")
             == "\\begin{equation}x = 1.\\\n\\end{equation}后续"
         )
-        # \\ 换行符前折入标点；孤立尾随反斜杠（防守分支）直接放弃，绝不融合 \.
-        bare = "\\begin{equation}x = 1\\\\\\end{equation}。后续"
         assert (
-            post_display_math_punct_fix(bare)
+            _dmath_fix_pair("\\begin{equation}x = 1\\\\\\end{equation}", "。后续")
             == "\\begin{equation}x = 1.\\\\\\end{equation}后续"
         )
-        lone_body = "x = 1\\"
-        assert _scan_dmath_tail(lone_body, lone_body, 0, len(lone_body)) == (None, 0)
+        lone_meta = build_dmath_meta("\\begin{equation}x = 1\\\\end{equation}")
+        assert lone_meta.punct_insert_pos == -1
+        assert build_dmath_meta(r"\[x = 1\\]").punct_insert_pos == -1
 
     def test_right_null_delimiter_folds_punct(self) -> None:
-        # Major #1：\right. 是不可见空定界符而非句号，分支 B 应折入标点
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}f(x)=\\left\\{\\begin{array}{l}a\\\\b\\end{array}\\right.\\end{equation}。后续"
+            _dmath_fix_pair(
+                "\\begin{equation}f(x)=\\left\\{\\begin{array}{l}a\\\\b\\end{array}\\right.\\end{equation}",
+                "。后续",
             )
             == "\\begin{equation}f(x)=\\left\\{\\begin{array}{l}a\\\\b\\end{array}\\right..\\end{equation}后续"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}\\left. x \\right.\\end{equation}，其中"
+            _dmath_fix_pair(
+                "\\begin{equation}\\left. x \\right.\\end{equation}", "，其中"
             )
             == "\\begin{equation}\\left. x \\right.,\\end{equation}其中"
         )
 
     def test_escaped_spacing_inside_text_wrapper(self) -> None:
-        # Major #2：\text{\,} / \text{\:} / \text{\;} 是间距命令而非标点
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1\\text{\\,}\\end{equation}。后续"
+            _dmath_fix_pair(
+                "\\begin{equation}x = 1\\text{\\,}\\end{equation}", "。后续"
             )
             == "\\begin{equation}x = 1.\\text{\\,}\\end{equation}后续"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1\\text{\\:}\\end{equation}。后续"
+            _dmath_fix_pair(
+                "\\begin{equation}x = 1\\text{\\:}\\end{equation}", "。后续"
             )
             == "\\begin{equation}x = 1.\\text{\\:}\\end{equation}后续"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1\\text{\\;}\\end{equation}。后续"
+            _dmath_fix_pair(
+                "\\begin{equation}x = 1\\text{\\;}\\end{equation}", "。后续"
             )
             == "\\begin{equation}x = 1.\\text{\\;}\\end{equation}后续"
         )
-        # 转义句号 \text{\.} 不是标点，不应误判为重复
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1\\text{\\.}\\end{equation}。后续"
+            _dmath_fix_pair(
+                "\\begin{equation}x = 1\\text{\\.}\\end{equation}", "。后续"
             )
             == "\\begin{equation}x = 1\\text{\\.}.\\end{equation}后续"
         )
-        # \mathrm{.} 也识别为文本包裹标点
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1\\mathrm{.}\\end{equation}。后续"
+            _dmath_fix_pair(
+                "\\begin{equation}x = 1\\mathrm{.}\\end{equation}", "。后续"
             )
             == "\\begin{equation}x = 1\\mathrm{.}\\end{equation}后续"
         )
 
     def test_single_source_display_math_envs(self) -> None:
-        # Major #3：覆盖 DISPLAY_MATH_ENVS 扩展环境
         assert (
-            post_display_math_punct_fix(
-                "\\begin{displaymath}x = 1.\\end{displaymath}。后续"
-            )
+            _dmath_fix_pair("\\begin{displaymath}x = 1.\\end{displaymath}", "。后续")
             == "\\begin{displaymath}x = 1.\\end{displaymath}后续"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{IEEEeqnarray}{rCl}x &=& 1.\\end{IEEEeqnarray}。后续"
+            _dmath_fix_pair(
+                "\\begin{IEEEeqnarray}{rCl}x &=& 1.\\end{IEEEeqnarray}", "。后续"
             )
             == "\\begin{IEEEeqnarray}{rCl}x &=& 1.\\end{IEEEeqnarray}后续"
         )
         assert (
-            post_display_math_punct_fix("\\begin{dmath}x = 1.\\end{dmath}。后续")
+            _dmath_fix_pair("\\begin{dmath}x = 1.\\end{dmath}", "。后续")
             == "\\begin{dmath}x = 1.\\end{dmath}后续"
         )
 
     def test_idempotency_consecutive_punct_and_minor_guards(self) -> None:
-        # Minor #1：连续标点单次消费，严格幂等
-        dup = "\\begin{equation}x = 1.\\end{equation}。。后续"
-        once_dup = post_display_math_punct_fix(dup)
-        assert once_dup == "\\begin{equation}x = 1.\\end{equation}后续"
-        assert post_display_math_punct_fix(once_dup) == once_dup
-
-        fold = "\\begin{equation}x = 1\\end{equation}.,后续"
-        once_fold = post_display_math_punct_fix(fold)
-        assert once_fold == "\\begin{equation}x = 1.\\end{equation}后续"
-        assert post_display_math_punct_fix(once_fold) == once_fold
-
-        # 省略号（含前导标点）不被吞掉
-        for ell in (
-            "\\begin{equation}x = 1.\\end{equation}.. 省略",
-            "\\begin{equation}x = 1.\\end{equation}... 省略",
-            "\\begin{equation}x = 1.\\end{equation}，... 省略",
-        ):
-            assert post_display_math_punct_fix(ell) == ell
-
-        # Minor #3：$$...$$ 内部的 \[4pt] 不破坏配对栈
-        assert post_display_math_punct_fix("$$a \\\\[4pt] b.$$。后续") == (
-            "$$a \\\\[4pt] b.$$后续"
-        )
-
-        # Minor #4：\\ 与 [opt] 间允许空白间距
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1. \\\\ [4pt]\\end{equation}。后续"
+            _dmath_fix_pair("\\begin{equation}x = 1.\\end{equation}", "。。后续")
+            == "\\begin{equation}x = 1.\\end{equation}后续"
+        )
+        assert (
+            _dmath_fix_pair("\\begin{equation}x = 1\\end{equation}", ".,后续")
+            == "\\begin{equation}x = 1.\\end{equation}后续"
+        )
+        for ell in (".. 省略", "... 省略", "，... 省略"):
+            assert (
+                _dmath_fix_pair("\\begin{equation}x = 1.\\end{equation}", ell)
+                == "\\begin{equation}x = 1.\\end{equation}" + ell
+            )
+        assert (
+            _dmath_fix_pair("$$a \\\\[4pt] b.$$", "。后续") == "$$a \\\\[4pt] b.$$后续"
+        )
+        assert (
+            _dmath_fix_pair(
+                "\\begin{equation}x = 1. \\\\ [4pt]\\end{equation}", "。后续"
             )
             == "\\begin{equation}x = 1. \\\\ [4pt]\\end{equation}后续"
         )
         assert (
-            post_display_math_punct_fix(
-                "\\begin{equation}x = 1. \\\\* [4pt]\\end{equation}。后续"
+            _dmath_fix_pair(
+                "\\begin{equation}x = 1. \\\\* [4pt]\\end{equation}", "。后续"
             )
             == "\\begin{equation}x = 1. \\\\* [4pt]\\end{equation}后续"
         )
+
+    def test_cross_chunk_dmath_punct_lookahead(self) -> None:
+        """真实跨 ``Chunk`` 邻接前瞻：chunk 0 末尾 DMATH 与 chunk 1 开头标点 + span 同步左移。"""
+        from texlate.latex.gullet import ScopeMacroTable  # noqa: PLC0415
+        from texlate.latex.model import Chunk, Piece, PieceKind, ScanResult, Span  # noqa: PLC0415
+
+        dbody = "\\begin{equation}x = 1.\\end{equation}"
+        res = ScanResult(
+            protected_tex="[[CHUNK_0]][[CHUNK_1]]",
+            vtex=f"Intro {dbody}Next words here.",
+            pieces=[
+                Piece(PieceKind.CHUNK_REF, Span(0, 10), "[[CHUNK_0]]"),
+                Piece(PieceKind.CHUNK_REF, Span(10, 20), "[[CHUNK_1]]"),
+            ],
+            chunks=[
+                Chunk(
+                    0,
+                    "Intro [[DMATH_1]]",
+                    "para",
+                    Span(0, 10),
+                    placeholders=["[[DMATH_1]]"],
+                ),
+                Chunk(1, "Next words here.", "para", Span(10, 20)),
+            ],
+            ph_map={"[[DMATH_1]]": dbody},
+            macros=ScopeMacroTable(),
+            ph_meta={"[[DMATH_1]]": build_dmath_meta(dbody)},
+        )
+        zh, spans = reconstruct_with_spans(
+            res, {0: "考虑 [[DMATH_1]]", 1: "。接着推导。"}
+        )
+        assert zh == f"考虑 {dbody}接着推导。"
+        assert zh[spans[1][0] : spans[1][1]] == "接着推导。"
 
 
 # ---------------------------------------------------------------- cjk_mixed_paren_fix

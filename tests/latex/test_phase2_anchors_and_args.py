@@ -19,12 +19,11 @@ from conftest import ART, check_invariants, chunk_text
 from texlate.latex import parse_tex, reconstruct
 from texlate.latex.model import PieceKind, ScanResult
 from texlate.latex.reconstruct import (
-    _mark_arg_spec,
-    _pending_arg,
     reconstruct_with_spans,
     seq_mark_issues,
     strip_seq_marks,
 )
+from texlate.latex.reconstruct.mark import _mark_arg_spec, _pending_arg
 
 
 def _scan(

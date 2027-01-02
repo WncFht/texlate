@@ -152,7 +152,7 @@ def save_revision(  # noqa: PLR0913 -- 显式传入修订快照元数据
 ) -> str:
     """只落盘用于离线重放的字段。构建引擎、发布号与父版本不参与内容摘要。"""
     content = {
-        "version": 1,
+        "version": 2,
         "main": main_rel,
         "target_lang": target_lang,
         "plan": _plan(scans),
@@ -190,14 +190,6 @@ def _read(build_dir: Path) -> dict[str, Any]:
     raise RevisionMismatchError(msg)
 
 
-def matches_scan(build_dir: Path, scans: Mapping[str, ScanResult]) -> bool:
-    """旧稿可能使用未保护程序片段的扫描计划。只有完整摘要匹配才沿用。"""
-    try:
-        return _read(build_dir)["content"].get("plan") == _plan(scans)
-    except RevisionMismatchError:
-        return False
-
-
 def load_revision(
     build_dir: Path,
     scans: Mapping[str, ScanResult],
@@ -209,7 +201,7 @@ def load_revision(
     """读取并校验修订清单（入口、目标语言、扫描计划与支持文件须全一致）。"""
     content = _read(build_dir)["content"]
     if (
-        content.get("version") != 1
+        content.get("version") != 2  # noqa: PLR2004
         or content.get("main") != main_rel
         or content.get("target_lang") != target_lang
         or content.get("plan") != _plan(scans)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum, auto
+from enum import Enum, IntFlag, auto
 from typing import TYPE_CHECKING
 
 from texlate.latex.chars import (  # noqa: F401 -- re-export
@@ -41,6 +41,31 @@ class PieceKind(Enum):
     CHUNK_REF = auto()  # [[CHUNK_n]] → chunks[i]
 
 
+class SiteFlags(IntFlag):
+    """物理源码位点确定的 7 位上下文掩码（由 Segmenter O(1) 写入）。"""
+
+    NONE = 0
+    IN_PREAMBLE = 1 << 0
+    IN_ENV_ARGS = 1 << 1
+    IN_ALIGN_PRE = 1 << 2
+    IN_SOUL_CS = 1 << 3
+    IN_NONTEXT_CS = 1 << 4
+    IN_MOVING_CTX = 1 << 5
+    IN_MATH = 1 << 6
+
+
+@dataclass(frozen=True, slots=True)
+class PhMeta:
+    """``[[DMATH_n]]`` 扫描期预计算的标点与内锚偏移（相对原始占位符体）。"""
+
+    inner_start: int
+    body_start: int
+    close_start: int
+    tail_punct: str
+    punct_insert_pos: int
+    is_subequations: bool = False
+
+
 @dataclass(slots=True)
 class Piece:
     """无缝平铺 ``[0, n)`` 的输出片段。"""
@@ -49,6 +74,7 @@ class Piece:
     span: Span
     text: str
     env: str | None = None
+    flags: SiteFlags = SiteFlags.NONE
 
 
 class PhType(Enum):
@@ -84,6 +110,7 @@ class Chunk:
     span: Span = field(default_factory=lambda: Span(0, 0))
     env: str | None = None
     placeholders: list[str] = field(default_factory=list)
+    flags: SiteFlags = SiteFlags.NONE
 
 
 class MacroKind(Enum):
@@ -120,6 +147,8 @@ class ScanResult:
     vtex: str = ""
     ph_reserved: set[str] = field(default_factory=set)  # 源文自带 [[X_n]] 字面
     input_dyn: int = 0
+    doc_begin: int = -1
+    ph_meta: dict[str, PhMeta] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
@@ -135,6 +164,7 @@ class ScanState:
     ph_reserved: set[str] = field(default_factory=set)
     front_matter: frozenset[str] = frozenset()
     input_dyn: int = 0
+    ph_meta: dict[str, PhMeta] = field(default_factory=dict)
 
 
 OPT_FMT_CHARS = frozenset("=*\\#|!~,()<>:;")

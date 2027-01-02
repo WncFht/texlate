@@ -1,4 +1,4 @@
-r"""``\TlxSB`` / ``\TlxSE{}`` 与 ``\TlxMB`` / ``\TlxME`` 锚点安全判定与完整性校验。"""
+r"""``\TlxSB`` / ``\TlxSE{}`` 与 ``\TlxMB`` / ``\TlxME`` 译文内局部位点守卫与完整性校验。"""
 
 from __future__ import annotations
 
@@ -10,23 +10,18 @@ from typing import TYPE_CHECKING
 from texlate.core.texscan import mask_tex
 from texlate.latex.argspec import ArgRole, ParamKind
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
+from texlate.latex.model import SiteFlags
 from texlate.latex.reconstruct.math_mark import (
     TLXM_CLOSE_RX,
     TLXM_INNER_RX,
     TLXM_OPEN_RX,
 )
-from texlate.latex.tables import (
-    ACCENT_CHARS,
-    REGISTRY,
-    CmdFlags,
-    EnvFlags,
-)
+from texlate.latex.tables import ACCENT_CHARS, REGISTRY, CmdFlags, EnvFlags
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from texlate.latex.argspec import ArgSpecIR
-    from texlate.latex.model import ScanResult
 
 TLXS_OPEN_RX = re.compile(r"\\TlxSB\{(\d+)\}")
 _TLXS_CLOSE_RX = re.compile(r"\\TlxSE\{\}")
@@ -51,10 +46,7 @@ _MARK_ROW_HEAD_RX = re.compile(
     r"|specialrule|morecmidrules|rowcolor|cellcolor|rowfont|rowstyle"
     r"|hdashline|cdashline|Xhline|addlinespace)\b)"
 )
-
 _MARK_ROW_TAIL_RX = re.compile(r"\\\\(?:\[[^\]]*\])?\s*$")
-
-_MARK_BEGIN_RX = re.compile(r"\\begin\s*\{[^{}]*\}")
 
 
 def _scan_balanced_group(s: str, i: int) -> int | None:
@@ -86,23 +78,6 @@ def _scan_arg_prefix(s: str, pos: int = 0) -> tuple[list[str], int]:
     return kinds, i
 
 
-def _in_align_preamble(tail: str) -> bool:
-    hits = list(_MARK_BEGIN_RX.finditer(tail))
-    if not hits:
-        return False
-    seg = tail[hits[-1].end() :]
-    return not any(t in seg for t in ("}", "&", "\\\\"))
-
-
-def in_env_args(tail: str) -> bool:
-    r"""判断引用点是否仍在 ``\begin{env}`` 的头参扫描区内。"""
-    hits = list(_MARK_BEGIN_RX.finditer(tail))
-    if not hits:
-        return False
-    _kinds, end = _scan_arg_prefix(tail, hits[-1].end())
-    return end == len(tail)
-
-
 def _spec_roles_from_ir(
     spec: ArgSpecIR, *, force_nontext: bool = False
 ) -> tuple[str, ...] | None:
@@ -120,7 +95,7 @@ def _spec_roles_from_ir(
 
 
 @cache
-def _mark_arg_spec(name: str) -> tuple[str, ...] | None:  # noqa: PLR0911 -- 规格派生分派
+def _mark_arg_spec(name: str) -> tuple[str, ...] | None:
     key = name.rstrip("*")
     if key in ACCENT_CHARS:
         return ("nontext",)
@@ -137,7 +112,6 @@ def _mark_arg_spec(name: str) -> tuple[str, ...] | None:  # noqa: PLR0911 -- 规
             return _spec_roles_from_ir(entry.spec)
         if CmdFlags.TRANSPARENT in flags:
             return ("text",)
-        return None
     return None
 
 
@@ -147,22 +121,9 @@ _MARK_SPECIAL_TAIL_RX = re.compile(
 )
 
 
-def _first_missing_arg(spec: tuple[str, ...], toks: list[str]) -> str | None:
-    i = 0
-    for kind in spec:
-        tok = toks[i] if i < len(toks) else None
-        if kind == "opt":
-            if tok == "[":
-                i += 1
-            continue
-        if tok == "{":
-            i += 1
-            continue
-        return kind
-    return None
-
-
-def _first_next_slot(spec: tuple[str, ...], toks: list[str]) -> str | None:
+def _first_slot(
+    spec: tuple[str, ...], toks: list[str], *, include_opt: bool
+) -> str | None:
     i = 0
     for kind in spec:
         tok = toks[i] if i < len(toks) else None
@@ -170,7 +131,7 @@ def _first_next_slot(spec: tuple[str, ...], toks: list[str]) -> str | None:
             if tok == "[":
                 i += 1
                 continue
-            if i == len(toks):
+            if include_opt and i == len(toks):
                 return "opt"
             continue
         if tok == "{":
@@ -195,11 +156,7 @@ def _pending_slot(text: str, *, include_opt: bool = False) -> tuple[str, int] | 
         spec = _mark_arg_spec(m.group(0)[1:])
         if spec is None:
             return None
-        slot = (
-            _first_next_slot(spec, toks)
-            if include_opt
-            else _first_missing_arg(spec, toks)
-        )
+        slot = _first_slot(spec, toks, include_opt=include_opt)
         return (slot, base + m.start()) if slot is not None else None
     return None
 
@@ -280,10 +237,10 @@ _BRACE_TOK_RX = re.compile(r"\\([a-zA-Z@]+\*?)[ \t]*\{|[{}]")
 
 def _brace_events(text: str) -> Iterator[tuple[str, str | None]]:
     for m in _BRACE_TOK_RX.finditer(text):
+        if is_escaped_bs(text, m.end() - 1):
+            continue
         if m.group(0) == "}":
             yield ("close", None)
-            continue
-        if is_escaped_bs(text, m.end() - 1):
             continue
         yield ("open", m.group(1))
 
@@ -298,30 +255,14 @@ def _open_cs(text: str) -> frozenset[str]:
     return frozenset(n.rstrip("*").lower() for n in stack if n is not None)
 
 
-def _piece_site_map(res: ScanResult) -> dict[int, frozenset[str]]:
-    masked = mask_tex(res.vtex)
-    out: dict[int, frozenset[str]] = {}
-    stack: list[str | None] = []
-    starts = iter(sorted(p.span.start for p in res.pieces))
-    start = next(starts, None)
-
-    def snap() -> frozenset[str]:
-        return frozenset(n.rstrip("*").lower() for n in stack if n is not None)
-
-    for m in _BRACE_TOK_RX.finditer(masked):
-        while start is not None and start <= m.start():
-            out[start] = snap()
-            start = next(starts, None)
-        if m.group(0) == "}":
-            if stack:
-                stack.pop()
-            continue
-        if is_escaped_bs(masked, m.end() - 1):
-            continue
-        stack.append(m.group(1))
-    while start is not None:
-        out[start] = snap()
-        start = next(starts, None)
+def _cs_flags(names: frozenset[str]) -> SiteFlags:
+    out = SiteFlags.NONE
+    if names & _MARK_SOUL_CS:
+        out |= SiteFlags.IN_SOUL_CS
+    if names & _MARK_NONTEXT_CS:
+        out |= SiteFlags.IN_NONTEXT_CS
+    if names & _MARK_MOVING_CTX:
+        out |= SiteFlags.IN_MOVING_CTX
     return out
 
 

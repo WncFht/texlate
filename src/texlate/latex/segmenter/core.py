@@ -9,16 +9,25 @@ from texlate.core.texscan import needs_seam_space
 from texlate.latex.cursor import BridgeCursor, SliceCursor, StreamCursor
 from texlate.latex.model import (
     Chunk,
+    PhMeta,
     PhType,
     Piece,
     PieceKind,
     ScanState,
     ScanWarning,
+    SiteFlags,
     Span,
 )
-from texlate.latex.placeholder import PH_RX
+from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.tables import CHUNK_MAX, CHUNK_MIN, CS_RX, NONALPHA_RX
 
+from .surface import (
+    build_dmath_meta,
+    fence_broken,
+    is_fence_close,
+    is_fence_open,
+    project_chunk_surface,
+)
 from .util import (
     _COMMENT_GAP_RX,
     _LEAD_WS_RX,
@@ -64,13 +73,32 @@ class _Core:
         self._open_toks: list[Tok] = []
         self._open_side_effect = False
         self._run_pending: dict[str, str] = {}
+        self._run_pending_meta: dict[str, PhMeta] = {}
         self._stop = False
         self._env_dead: dict[str, _EnvDeadTok] = {}
         self._doc_begin = -1
+        self._doc_vpos = -1
         self._doc_opened = False
         self._preamble = False
+        self._cs_flags_stack: list[SiteFlags] = []
+        self._cs_flags_cur = SiteFlags.NONE
+        self._pending_cs_flag = SiteFlags.NONE
+        self._in_env_args = False
+        self._env_arg_depth = 0
+        self._align_pre = False
+        self._pending_opt_depth = 0
+        self._run_flags = SiteFlags.NONE
+        self._fence_chunks: list[tuple[Chunk, str, str]] = []
         self._ph_scan_n = 0
         self._run_brace = 0
+
+    def _inherit_site(
+        self, cs_flags: SiteFlags, *, preamble: bool, in_env_args: bool, align_pre: bool
+    ) -> None:
+        self._cs_flags_cur = cs_flags
+        self._preamble = preamble
+        self._in_env_args = in_env_args
+        self._align_pre = align_pre
 
     def spawn(
         self: Segmenter, *, in_arg: bool | None = None, mined: bool | None = None
@@ -86,7 +114,23 @@ class _Core:
         sub.cons = self.cons
         sub.file_texts = self.file_texts
         sub.env_stack = list(self.env_stack)
+        sub._inherit_site(  # noqa: SLF001
+            self._cs_flags_cur,
+            preamble=self._preamble,
+            in_env_args=self._in_env_args,
+            align_pre=self._align_pre,
+        )
         return sub
+
+    def _site_flags(self) -> SiteFlags:
+        f = self._cs_flags_cur
+        if self._preamble:
+            f |= SiteFlags.IN_PREAMBLE
+        if self._in_env_args:
+            f |= SiteFlags.IN_ENV_ARGS
+        if self._align_pre:
+            f |= SiteFlags.IN_ALIGN_PRE
+        return f
 
     def _cons(self, fid: int) -> int:
         return self.cons.get(fid, 0)
@@ -120,15 +164,42 @@ class _Core:
     def _ph(self, typ: PhType, body: str) -> str:
         if body == "":
             return ""
-        return self.state.issuer.new(
+        tok = self.state.issuer.new(
             typ, body, self.state.ph_map, self.state.ph_reserved
         )
+        if typ is PhType.DMATH:
+            self.state.ph_meta[tok] = build_dmath_meta(body)
+        return tok
 
     def _grp_ph(self, typ: PhType, body: str) -> str:
         # 暂存 _run_pending，run 转 chunk 才晋升入 ph_map（防 literal 路径留死项）
-        return self.state.issuer.new(
+        tok = self.state.issuer.new(
             typ, body, self._run_pending, self.state.ph_reserved
         )
+        if typ is PhType.DMATH:
+            self._run_pending_meta[tok] = build_dmath_meta(body)
+        return tok
+
+    def _expand_ph_body(self, body: str, active: frozenset[str] = frozenset()) -> str:
+        if "[[" not in body:
+            return body
+
+        def _repl(m: object) -> str:
+            tok = m.group(0)  # type: ignore[attr-defined]
+            if tok in active:
+                return tok
+            if tok in self.state.ph_map:
+                return self._expand_ph_body(self.state.ph_map[tok], active | {tok})
+            cm = CHUNK_RX.fullmatch(tok)
+            if cm is not None:
+                idx = int(cm.group(1))
+                if 0 <= idx < len(self.state.chunks):
+                    return self._expand_ph_body(
+                        self.state.chunks[idx].content, active | {tok}
+                    )
+            return tok
+
+        return PH_RX.sub(_repl, body)
 
     def _rappend_ph(self, ph: str, vspan: Span) -> None:
         if not ph:
@@ -144,6 +215,7 @@ class _Core:
                 ident = " " + ident
         if self._run_start is None:
             self._run_start = vspan.start
+            self._run_flags = self._site_flags()
         self._run.append(_RunItem(surface, ident, vspan.start, vspan.end))
 
     def _rappend_tok(self: Segmenter, t: Tok) -> None:
@@ -210,6 +282,7 @@ class _Core:
                     Span(vstart, vend),
                     self.vt.slice(vstart, vend),
                     self.env_stack[-1] if self.env_stack else None,
+                    self._site_flags(),
                 )
             )
 
@@ -226,6 +299,7 @@ class _Core:
                     Span(vstart, vend),
                     text,
                     self.env_stack[-1] if self.env_stack else None,
+                    self._site_flags(),
                 )
             )
 
@@ -239,33 +313,96 @@ class _Core:
                 Span(vstart, vend),
                 ph,
                 self.env_stack[-1] if self.env_stack else None,
+                self._site_flags(),
             )
         )
 
-    def _new_chunk(self, content: str, context: str, gspan: Span, ident: str) -> str:
+    def _issue_surface_ph(self, body: str, role: PhType = PhType.VERB) -> str:
+        if PH_RX.search(body):
+            body = self._expand_ph_body(body)
+        return self._ph(role, body)
+
+    def _check_literal_fence(self, s: str) -> None:
+        if not self._fence_chunks or self.in_arg or self.mined:
+            return
+        if fence_broken(s):
+            self._fence_chunks.clear()
+        elif is_fence_close(s):
+            for fc, fraw, forig in self._fence_chunks:
+                ph = self._issue_surface_ph(fraw, PhType.VERB)
+                self.state.ph_map.setdefault(f"[[CHUNK_{fc.id}]]", forig)
+                fc.content = ph
+                fc.placeholders = [ph]
+            self._fence_chunks.clear()
+
+    def _track_fence_chunk(self, chunk: Chunk, raw: str, orig_content: str) -> None:
+        if self._fence_chunks:
+            if fence_broken(raw):
+                self._fence_chunks.clear()
+                return
+            self._fence_chunks.append((chunk, raw, orig_content))
+            if is_fence_close(raw):
+                for fc, fraw, forig in self._fence_chunks:
+                    ph = self._issue_surface_ph(fraw, PhType.VERB)
+                    self.state.ph_map.setdefault(f"[[CHUNK_{fc.id}]]", forig)
+                    fc.content = ph
+                    fc.placeholders = [ph]
+                self._fence_chunks.clear()
+            return
+        if is_fence_open(raw) and not fence_broken(raw):
+            self._fence_chunks = [(chunk, raw, orig_content)]
+
+    def _new_chunk(
+        self,
+        content: str,
+        context: str,
+        gspan: Span,
+        ident: str,
+        *,
+        flags: SiteFlags | None = None,
+    ) -> str:
         cid = len(self.state.chunks)
+        eff_flags = self._site_flags() if flags is None else flags
         while f"[[CHUNK_{cid}]]" in self.state.ph_reserved:
             self.state.chunks.append(
                 Chunk(
                     id=cid,
                     content=f"[[CHUNK_{cid}]]",
                     span=Span(gspan.start, gspan.start),
+                    flags=eff_flags,
                 )
             )
             cid += 1
-        self.state.chunks.append(
-            Chunk(
-                id=cid,
-                content=content,
-                context=context,
-                span=gspan,
-                env=self.env_stack[-1] if self.env_stack else None,
-                placeholders=PH_RX.findall(content),
-            )
-        )
         token = f"[[CHUNK_{cid}]]"
-        if ident != content:
+        orig_content = content
+        raw = self.vt.slice(gspan.start, gspan.end)
+        prev_prefix = self.vt.slice(max(0, gspan.start - 256), gspan.start)
+        projected = project_chunk_surface(
+            raw,
+            content,
+            context,
+            issue=self._issue_surface_ph,
+            prev_prefix=prev_prefix,
+        )
+        if projected != orig_content:
+            content = projected
+            self.state.ph_map.setdefault(token, ident)
+        elif ident != orig_content:
             self.state.ph_map[token] = ident
+        chunk = Chunk(
+            id=cid,
+            content=content,
+            context=context,
+            span=gspan,
+            env=self.env_stack[-1] if self.env_stack else None,
+            placeholders=PH_RX.findall(content),
+            flags=eff_flags,
+        )
+        self.state.chunks.append(chunk)
+        if context == "para":
+            self._track_fence_chunk(
+                chunk, raw, ident if ident != orig_content else orig_content
+            )
         return token
 
     def _warn_expand_tail_drop(self, items: list[_RunItem]) -> None:
@@ -278,25 +415,41 @@ class _Core:
                 )
                 return
 
-    def _flush_run(self, end_pos: int) -> None:
-        items = self._run
+    def _pop_run_state(
+        self,
+    ) -> tuple[
+        list[_RunItem], int | None, SiteFlags, bool, dict[str, str], dict[str, PhMeta]
+    ]:
+        out = (
+            self._run,
+            self._run_start,
+            self._run_flags,
+            self._run_has_expand,
+            self._run_pending,
+            self._run_pending_meta,
+        )
         self._run = []
-        rs = self._run_start
         self._run_start = None
-        has_expand = self._run_has_expand
+        self._run_flags = self._site_flags()
         self._run_has_expand = False
         self._run_brace = 0
-        pending = self._run_pending
         self._run_pending = {}
+        self._run_pending_meta = {}
+        return out
+
+    def _flush_run(self, end_pos: int) -> None:
+        items, rs, run_flags, has_expand, pending, pending_meta = self._pop_run_state()
         if rs is None or not items:
             self._run_pending.update(pending)
+            self._run_pending_meta.update(pending_meta)
             return
         s = "".join(it.surface for it in items)
         ident = "".join(it.ident for it in items)
         re_ = end_pos
         if not s.strip() or self.in_arg or self.mined:
             self._emit_text(rs, re_, self._lit_text(items, ident, re_))
-            self._pending_settle(pending, s, register=False)
+            self._pending_settle(pending, pending_meta, s, register=False)
+            self._check_literal_fence(s)
             return
         lead = len(m.group(0)) if (m := _LEAD_WS_RX.match(s)) else 0
         trail_m = _TRAIL_WS_RX.search(s)
@@ -310,7 +463,8 @@ class _Core:
         if len(clean) < CHUNK_MIN and not (force and clean):
             self._warn_expand_tail_drop(items)
             self._emit_text(rs, re_, self._lit_text(items, ident, re_))
-            self._pending_settle(pending, s, register=False)
+            self._pending_settle(pending, pending_meta, s, register=False)
+            self._check_literal_fence(s)
             return
         if has_expand:
             lead, hi = 0, len(s)
@@ -322,7 +476,8 @@ class _Core:
         core_vs, core_ve = slices[0][2], slices[-1][3]
         if core_vs < 0 or core_ve < 0:
             self._emit_text(rs, re_, self._lit_text(items, ident, re_))
-            self._pending_settle(pending, s, register=False)
+            self._pending_settle(pending, pending_meta, s, register=False)
+            self._check_literal_fence(s)
             return
         if core_vs > rs:
             self._emit(rs, core_vs)
@@ -334,9 +489,9 @@ class _Core:
             if self.env_stack and self.env_stack[-1] == "abstract"
             else "para"
         )
-        self._pending_settle(pending, s, register=True)
+        self._pending_settle(pending, pending_meta, s, register=True)
         refs = [
-            self._new_chunk(part_s, context, Span(pvs, pve), part_i)
+            self._new_chunk(part_s, context, Span(pvs, pve), part_i, flags=run_flags)
             for part_s, part_i, pvs, pve in slices
         ]
         self.pieces.append(
@@ -345,20 +500,30 @@ class _Core:
                 gspan,
                 "".join(refs),
                 self.env_stack[-1] if self.env_stack else None,
+                run_flags,
             )
         )
         if core_ve < re_:
             self._emit(core_ve, re_)
 
     def _pending_settle(
-        self, pending: dict[str, str], s: str, *, register: bool
+        self,
+        pending: dict[str, str],
+        pending_meta: dict[str, PhMeta],
+        s: str,
+        *,
+        register: bool,
     ) -> None:
         for tok, body in pending.items():
             if tok in s:
                 if register:
                     self.state.ph_map[tok] = body
+                    if (meta := pending_meta.get(tok)) is not None:
+                        self.state.ph_meta[tok] = meta
             else:
                 self._run_pending[tok] = body
+                if (meta := pending_meta.get(tok)) is not None:
+                    self._run_pending_meta[tok] = meta
 
     def _lit_text(self, items: list[_RunItem], ident: str, re_: int) -> str:
         extent = max(it.vend for it in items)

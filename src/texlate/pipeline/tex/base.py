@@ -15,7 +15,6 @@ from texlate.compile.project.probe import deps_diff, target_probe
 from texlate.core.fs import copytree_asset_links, safe_resolve
 from texlate.core.models import ChunkIn
 from texlate.latex.api import scan_tex_tree
-from texlate.latex.literals import protect_literals
 from texlate.latex.reconstruct import collect_math_marks
 from texlate.llm.gateway.client import usage_stage
 from texlate.llm.mock import MockTranslator
@@ -28,8 +27,7 @@ from texlate.pipeline.config import (
     chunk_db_id,
     default_front_matter,
 )
-from texlate.pipeline.tex.revision import matches_scan, plan_rows
-from texlate.pipeline.tex.supplement import supplement_tables
+from texlate.pipeline.tex.revision import plan_rows
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -109,17 +107,21 @@ def ph_frag_map_for_scans(scans: Mapping[str, ScanResult]) -> dict[str, dict[str
 
 def build_math_cache(
     scans: Mapping[str, ScanResult],
+    *,
+    math_maps_out: dict[str, dict[tuple[int, str], int]] | None = None,
 ) -> tuple[dict[str, tuple[int, int]], list[tuple[int, int, str, int, str]]]:
-    """单遍计算各文件 ``(seq0, math_id_start)`` 起点与全局数学锚点五元组表。"""
+    """单遍计算各文件 ``(seq0, math_id_start)`` 起点、``math_map`` 与全局数学锚点表。"""
     file_math_starts: dict[str, tuple[int, int]] = {}
     math_entries: list[tuple[int, int, str, int, str]] = []
     seq0 = 0
     next_mid = 1
     for rel, res in scans.items():
         file_math_starts[rel] = (seq0, next_mid)
-        entries, _m_map, next_mid = collect_math_marks(
+        entries, m_map, next_mid = collect_math_marks(
             res, mark_seq0=seq0, start_id=next_mid
         )
+        if math_maps_out is not None:
+            math_maps_out[rel] = m_map
         math_entries.extend(m.as_row() for m in entries)
         seq0 += len(res.chunks)
     return file_math_starts, math_entries
@@ -159,6 +161,7 @@ class ParseOutcome:
     fault_files: list[str]
     unreachable: list[str]
     file_math_starts: dict[str, tuple[int, int]] = field(default_factory=dict)
+    file_math_maps: dict[str, dict[tuple[int, str], int]] = field(default_factory=dict)
     math_entries: list[tuple[int, int, str, int, str]] = field(default_factory=list)
     ph_frag_map: dict[str, dict[str, str]] = field(default_factory=dict)
 
@@ -178,7 +181,6 @@ def parse_base(
         base_dir,
         main=(base_dir / main_rel) if main_rel else None,
         on_file=lambda _p: cb.check_cancelled(),
-        supplement=supplement_tables,
         front_matter=fm,
     )
     for rel in tree.unreachable:
@@ -187,11 +189,12 @@ def parse_base(
     for rel, exc in tree.fault:
         fault_files.append(rel)
         cb.log(f"parse skip {rel}: {exc}")
+    del prior_build_dir
     scans = {rel: scan for _, rel, scan in tree.parsed}
-    if not prior_build_dir or not matches_scan(prior_build_dir, scans):
-        for scan in scans.values():
-            protect_literals(scan)
-    file_math_starts, math_entries = build_math_cache(scans)
+    file_math_maps: dict[str, dict[tuple[int, str], int]] = {}
+    file_math_starts, math_entries = build_math_cache(
+        scans, math_maps_out=file_math_maps
+    )
     ph_frag_map = ph_frag_map_for_scans(scans)
     return ParseOutcome(
         scans=scans,
@@ -200,6 +203,7 @@ def parse_base(
         fault_files=fault_files,
         unreachable=list(tree.unreachable),
         file_math_starts=file_math_starts,
+        file_math_maps=file_math_maps,
         math_entries=math_entries,
         ph_frag_map=ph_frag_map,
     )

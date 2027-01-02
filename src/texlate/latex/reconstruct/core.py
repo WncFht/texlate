@@ -1,17 +1,21 @@
-r"""``latex.reconstruct.core``: pieces 拼接、占位符 DAG 展开与可选锚点注入。"""
+r"""``latex.reconstruct.core``: pieces 拼接、DAG 展开、原地 DMATH 标点与单遍 ``SpanLedger``。"""
 
 from __future__ import annotations
 
 import logging
 import re
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from texlate.core.models import normalize_kind
-from texlate.core.texscan import BEGIN_DOC_RX, mask_tex, needs_seam_space
+from texlate.core.texscan import needs_seam_space
+from texlate.latex.model import PhMeta, ScanResult, SiteFlags
 from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.reconstruct.fix import (
+    DMATH_PUNCT_MAP,
     PAR_RUN_RX,
-    apply_post_fixes,
+    POST_DMATH_LEAD_RX,
+    apply_post_fixes_mapped,
     seg_join,
     transform_zh_chunk,
     translation_tokens,
@@ -19,22 +23,18 @@ from texlate.latex.reconstruct.fix import (
 from texlate.latex.reconstruct.mark import (
     _MARK_ALIGN_ENVS,
     _MARK_MOVING_CTX,
-    _MARK_NONTEXT_CS,
     _MARK_ROW_HEAD_RX,
     _MARK_ROW_TAIL_RX,
     _MARK_SKIP_CTX,
-    _MARK_SOUL_CS,
-    _in_align_preamble,
+    TLXS_OPEN_RX,
+    _cs_flags,
     _open_cs,
     _pending_arg,
     _pending_opt_arg,
-    _piece_site_map,
-    in_env_args,
 )
 from texlate.latex.reconstruct.math_mark import (
     MATH_PH_RX,
     collect_math_marks,
-    has_begin_document,
     inject_display_inner_mark,
 )
 from texlate.latex.reconstruct.sent_mark import (
@@ -45,9 +45,7 @@ from texlate.latex.reconstruct.sent_mark import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
-
-    from texlate.latex.model import ScanResult
+    from collections.abc import Callable, Mapping, Sequence
 
 log = logging.getLogger(__name__)
 
@@ -73,10 +71,24 @@ _DMATH_BLOCK_AFTER_RX = re.compile(
     r")"
     r")"
 )
+_BLOCK_SITE_MASK = (
+    SiteFlags.IN_SOUL_CS
+    | SiteFlags.IN_NONTEXT_CS
+    | SiteFlags.IN_ENV_ARGS
+    | SiteFlags.IN_MATH
+)
+
+
+@dataclass(slots=True)
+class ReconstructResult:
+    """``reconstruct_doc`` 结构化输出（不含跨层可变 ``tlxs_groups`` 状态）。"""
+
+    text: str
+    chunk_spans: dict[int, tuple[int, int]]
+    dangling_ph: set[str] = field(default_factory=set)
 
 
 def _is_dmath_block_end(after: str) -> bool:
-    """静态判断展示公式后方（跳过注释、折入标点与闭合锚点）是否紧邻段界或块界。"""
     pos = 0
     n = len(after)
     skipped_punct = False
@@ -96,27 +108,134 @@ def _is_dmath_block_end(after: str) -> bool:
     return pos >= n or _DMATH_BLOCK_AFTER_RX.match(after, pos) is not None
 
 
+def _shift_spans_after_strip(
+    spans: dict[int, tuple[int, int]],
+    cut_lo: int,
+    cut_hi: int,
+    new_len: int,
+) -> dict[int, tuple[int, int]]:
+    if not spans or cut_hi <= cut_lo:
+        return spans
+    removed = cut_hi - cut_lo
+
+    def _adj(pos: int) -> int:
+        if pos >= cut_hi:
+            return min(new_len, max(0, pos - removed))
+        if pos > cut_lo:
+            return min(new_len, cut_lo)
+        return min(new_len, max(0, pos))
+
+    out: dict[int, tuple[int, int]] = {}
+    for cid, (s, e) in spans.items():
+        ns = _adj(s)
+        ne = max(ns, _adj(e))
+        out[cid] = (ns, ne)
+    return out
+
+
+def _apply_pending_dmath(
+    prev_seg: str,
+    prev_spans: dict[int, tuple[int, int]],
+    pending: tuple[PhMeta, int],
+    nxt: str,
+    nxt_spans: dict[int, tuple[int, int]] | None = None,
+) -> tuple[str, dict[int, tuple[int, int]], str, dict[int, tuple[int, int]], bool]:
+    """原地处理 ``[[DMATH_n]]`` 紧邻后继段（块内/跨 Chunk/跨 Piece）的前导标点并同步投影区间。"""
+    meta, tail_off = pending
+    out_nxt_spans = nxt_spans if nxt_spans is not None else {}
+    if nxt == r"\TlxSE{}":
+        return prev_seg, prev_spans, nxt, out_nxt_spans, False
+    lead_skip = m0.end() if (m0 := TLXS_OPEN_RX.match(nxt)) is not None else 0
+    m = POST_DMATH_LEAD_RX.match(nxt, lead_skip)
+    if m is not None and ".." not in m.group(2):
+        ws, post_run = m.group(1), m.group(2)
+        keep_ws = ws[: ws.rfind("\n") + 1] if "\n" in ws else ""
+        cut_lo = lead_skip + len(keep_ws)
+        cut_hi = m.end()
+        new_nxt = nxt[:cut_lo] + nxt[cut_hi:]
+        if meta.tail_punct:
+            return (
+                prev_seg,
+                prev_spans,
+                new_nxt,
+                _shift_spans_after_strip(out_nxt_spans, cut_lo, cut_hi, len(new_nxt)),
+                True,
+            )
+        mapped = DMATH_PUNCT_MAP.get(post_run[0]) if tail_off >= 0 else None
+        ins = len(prev_seg) - tail_off
+        if mapped is not None and 0 <= ins <= len(prev_seg):
+            new_prev = prev_seg[:ins] + mapped + prev_seg[ins:]
+            new_spans = (
+                {
+                    cid: (
+                        s + (len(mapped) if s > ins else 0),
+                        e + (len(mapped) if e > ins else 0),
+                    )
+                    for cid, (s, e) in prev_spans.items()
+                }
+                if prev_spans
+                else prev_spans
+            )
+            return (
+                new_prev,
+                new_spans,
+                new_nxt,
+                _shift_spans_after_strip(out_nxt_spans, cut_lo, cut_hi, len(new_nxt)),
+                True,
+            )
+    return prev_seg, prev_spans, nxt, out_nxt_spans, True
+
+
+def _push_with_dmath(  # noqa: PLR0913, PLR0917 -- 邻接段拼接状态直传
+    segs: list[str],
+    seg_spans: list[dict[int, tuple[int, int]]],
+    pending: tuple[PhMeta, int] | None,
+    pending_idx: int,
+    nxt: str,
+    nxt_spans: dict[int, tuple[int, int]],
+    nxt_dmath: tuple[PhMeta, int] | None,
+) -> tuple[tuple[PhMeta, int] | None, int]:
+    if pending is not None and nxt:
+        new_prev, new_sp, nxt, nxt_spans, consumed = _apply_pending_dmath(
+            segs[pending_idx], seg_spans[pending_idx], pending, nxt, nxt_spans
+        )
+        segs[pending_idx] = new_prev
+        seg_spans[pending_idx] = new_sp
+        if consumed:
+            pending = None
+            pending_idx = -1
+    segs.append(nxt)
+    seg_spans.append(nxt_spans)
+    if nxt_dmath is not None:
+        return nxt_dmath, len(segs) - 1
+    if nxt and nxt != r"\TlxSE{}":
+        return None, -1
+    return pending, pending_idx
+
+
 class _Expander:
     r"""``[[X_n]]`` 占位符 DAG 展开器；解析序为 ``trans_map → ph_map → chunks → 字面``。"""
 
     def __init__(  # noqa: PLR0913 -- 展开器配置旋钮集中声明
         self,
         res: ScanResult,
-        trans_map: dict[str, str],
+        trans_map: Mapping[str, str],
         *,
         glue_latin: bool,
+        post_fix: bool = True,
         mark_seq0: int | None = None,
+        math_map: Mapping[tuple[int, str], int] | None = None,
         mark_moving: bool = False,
         record_spans: bool = False,
         raw_zh_map: Mapping[int, str] | None = None,
         tlxs_is_zh: bool = False,
         sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
         en_atomic_tlxs: bool = False,
-        math_id_start: int | None = None,
     ) -> None:
         self.res = res
         self.trans = trans_map
         self.glue_latin = glue_latin
+        self.post_fix = post_fix and glue_latin
         self.memo: dict[str, str] = {}
         self.active: set[str] = set()
         self.mark = (
@@ -135,26 +254,20 @@ class _Expander:
             and raw_zh_map is None
         )
         self._tlxs_sg: Mapping[int, Sequence[Sequence[int]] | None] = sent_groups or {}
-        if mark_seq0 is not None and math_id_start is not None:
-            _entries, math_map, _next_id = collect_math_marks(
-                res, mark_seq0=mark_seq0, start_id=math_id_start
-            )
-            self._math_ids: dict[tuple[int, str], int] | None = math_map
-            self._in_document = not has_begin_document(res.vtex)
-        else:
-            self._math_ids = None
-            self._in_document = True
+        self._math_ids: Mapping[tuple[int, str], int] | None = (
+            math_map if mark_seq0 is not None else None
+        )
+        self._in_document = res.doc_begin < 0
         self._cur_chunk_seq = -1
         self._in_math_depth = 0
         self._emitted_mids: set[int] = set()
         self._plain_en: _Expander | None = None
         self._plain_zh: _Expander | None = None
-        self._chunk_spans: dict[int, tuple[int, int]] = {}
-        self._site_cs: frozenset[str] = frozenset()
+        self._site_flags = SiteFlags.NONE
         self._site_prev = ""
         self._site_next = ""
-        # 嵌套体空缘回落外层邻居文本判闸
-        self._ctx_chain: list[tuple[frozenset[str], str, str]] = []
+        self._ctx_chain: list[tuple[SiteFlags, str, str]] = []
+        self._last_dmath: tuple[PhMeta, int] | None = None
         self.dangling: set[str] = set()
         self.short_arg: set[str] = {
             f"[[CHUNK_{c.id}]]"
@@ -164,7 +277,7 @@ class _Expander:
 
     def _get_plain_en(self) -> _Expander:
         if self._plain_en is None:
-            self._plain_en = _Expander(self.res, {}, glue_latin=False)
+            self._plain_en = _Expander(self.res, {}, glue_latin=False, post_fix=False)
         return self._plain_en
 
     def _get_plain_zh(self) -> _Expander:
@@ -172,11 +285,11 @@ class _Expander:
             zh_trans = (
                 self.trans
                 if self._tlxs_is_zh
-                else translation_tokens(
-                    self.res, dict(self._tlxs_zh) if self._tlxs_zh is not None else None
-                )
+                else translation_tokens(self.res, self._tlxs_zh)
             )
-            self._plain_zh = _Expander(self.res, zh_trans, glue_latin=False)
+            self._plain_zh = _Expander(
+                self.res, zh_trans, glue_latin=False, post_fix=False
+            )
         return self._plain_zh
 
     def _is_tlxs_safe(self, chunk_idx: int | None, prev_out: str) -> bool:
@@ -265,11 +378,12 @@ class _Expander:
         chunk_idx: int | None = None,
         tlxs_seq: int | None = None,
     ) -> tuple[str, dict[int, tuple[int, int]]]:
-        memoize = self.mark is None and not self.record_spans
-        memo = self.memo
-        if memoize and token in memo:
-            return memo[token], {}
+        memoize = self.mark is None and not self.record_spans and not self.post_fix
+        if memoize and token in self.memo:
+            self._last_dmath = None
+            return self.memo[token], {}
         if token in self.active:
+            self._last_dmath = None
             return token, {}
         self.active.add(token)
         body = self.trans.get(token)
@@ -290,17 +404,18 @@ class _Expander:
             body, fold_par=token in self.short_arg
         )
         if memoize:
-            memo[token] = expanded
+            self.memo[token] = expanded
         self.active.discard(token)
         return expanded, spans
 
-    def set_site(self, cs: frozenset[str], prev: str, nxt: str) -> None:
-        """写入顶层 piece 的注锚上下文。"""
-        self._site_cs = cs
+    def set_site(self, flags: SiteFlags, prev: str, nxt: str, *, in_doc: bool) -> None:
+        """写入顶层 piece 的注锚上下文（直读 ``SiteFlags``）。"""
+        self._site_flags = flags
         self._site_prev = prev
         self._site_next = nxt
+        self._in_document = in_doc
 
-    def _math_chunk_unsafe(self, tail: str) -> bool:
+    def _math_chunk_unsafe(self, flags: SiteFlags) -> bool:
         if self._cur_chunk_seq < 0 or self.mark is None:
             return False
         chunk = next(
@@ -313,16 +428,17 @@ class _Expander:
         if ctx in _MARK_SKIP_CTX or (not self.mark_moving and ctx in _MARK_MOVING_CTX):
             return True
         env = (chunk.env or "").lower().rstrip("*")
+        eff_flags = flags | chunk.flags
         return (
             env.endswith("matrix")
             or env.startswith("nice")
-            or (env in _MARK_ALIGN_ENVS and _in_align_preamble(tail))
+            or (env in _MARK_ALIGN_ENVS and bool(eff_flags & SiteFlags.IN_ALIGN_PRE))
         )
 
     def _math_mark_id(
         self,
         tok: str,
-        site_cs: frozenset[str],
+        site_flags: SiteFlags,
         tail: str,
         head: str,
         prev_out: str,
@@ -338,10 +454,9 @@ class _Expander:
         if (
             mid is None
             or mid in self._emitted_mids
-            or site_cs & (_MARK_SOUL_CS | _MARK_NONTEXT_CS)
-            or (not self.mark_moving and site_cs & _MARK_MOVING_CTX)
-            or self._math_chunk_unsafe(tail)
-            or in_env_args(tail)
+            or site_flags & _BLOCK_SITE_MASK
+            or (not self.mark_moving and site_flags & SiteFlags.IN_MOVING_CTX)
+            or self._math_chunk_unsafe(site_flags)
             or _pending_arg(prev_out) is not None
             or _MARK_ROW_TAIL_RX.search(tail)
             or _MARK_ROW_HEAD_RX.match(head)
@@ -356,7 +471,7 @@ class _Expander:
         tlxs_seq: int | None,
         *,
         is_math_tok: bool,
-        ctx_entry: tuple[frozenset[str], str, str],
+        ctx_entry: tuple[SiteFlags, str, str],
     ) -> tuple[str, dict[int, tuple[int, int]]]:
         prev_chunk_seq = self._cur_chunk_seq
         if chunk_idx is not None and self.mark is not None and chunk_idx in self.mark:
@@ -373,7 +488,7 @@ class _Expander:
             self._cur_chunk_seq = prev_chunk_seq
 
     def _mark_seq(  # noqa: PLR0911 -- anchor safety guard ladder
-        self, tok: str, site_cs: frozenset[str], tail: str, head: str
+        self, tok: str, site_flags: SiteFlags, tail: str, head: str
     ) -> int | None:
         if self.mark is None:
             return None
@@ -390,82 +505,123 @@ class _Expander:
         env = (chunk.env or "").lower().rstrip("*")
         if env.endswith("matrix") or env.startswith("nice") or env in _MARK_ALIGN_ENVS:
             return None
-        if site_cs & (_MARK_SOUL_CS | _MARK_NONTEXT_CS):
+        eff_flags = site_flags | chunk.flags
+        if eff_flags & _BLOCK_SITE_MASK:
             return None
         if not self.mark_moving and (
-            ctx in _MARK_MOVING_CTX or site_cs & _MARK_MOVING_CTX
+            ctx in _MARK_MOVING_CTX or eff_flags & SiteFlags.IN_MOVING_CTX
         ):
             return None
-        if (
-            _MARK_ROW_TAIL_RX.search(tail)
-            or _MARK_ROW_HEAD_RX.match(head)
-            or in_env_args(tail)
-        ):
+        if _MARK_ROW_TAIL_RX.search(tail) or _MARK_ROW_HEAD_RX.match(head):
             return None
         return self.mark.get(idx)
+
+    def _wrap_dmath_and_pending(
+        self,
+        tok: str,
+        exp: str,
+        math_mid: int | None,
+        post_tail: str,
+        child_dmath: tuple[PhMeta, int] | None,
+    ) -> tuple[str, tuple[PhMeta, int] | None]:
+        dmath_meta = self.res.ph_meta.get(tok) if tok.startswith("[[DMATH_") else None
+        wrap_prefix_len = 0
+        inner_mark_len = 0
+        inner_pos = -1
+        if math_mid is not None and exp != tok:
+            if tok.startswith("[[DMATH_"):
+                inner_pos = dmath_meta.inner_start if dmath_meta is not None else -1
+                new_exp = inject_display_inner_mark(exp, math_mid, meta=dmath_meta)
+                inner_mark_len = len(new_exp) - len(exp)
+                exp = new_exp
+                close_cmd = "TlxDE" if _is_dmath_block_end(post_tail) else "TlxME"
+            else:
+                close_cmd = "TlxME"
+            prefix = f"\\TlxMB{{{math_mid}}}"
+            wrap_prefix_len = len(prefix)
+            exp = f"{prefix}{exp}\\{close_cmd}{{{math_mid}}}"
+            self._emitted_mids.add(math_mid)
+        if not self.post_fix:
+            return exp, None
+        if dmath_meta is None or dmath_meta.is_subequations or exp == tok:
+            return exp, child_dmath
+        if dmath_meta.punct_insert_pos >= 0:
+            shift = (
+                inner_mark_len
+                if inner_pos >= 0 and dmath_meta.punct_insert_pos >= inner_pos
+                else 0
+            )
+            return exp, (
+                dmath_meta,
+                len(exp) - (wrap_prefix_len + dmath_meta.punct_insert_pos + shift),
+            )
+        return exp, ((dmath_meta, -1) if dmath_meta.tail_punct else None)
 
     def expand_body(self, body: str, *, fold_par: bool = False) -> str:
         r"""展开字面与占位符交错的正文体。"""
         text, _spans = self.expand_body_tracked(body, fold_par=fold_par)
         return text
 
-    def expand_body_tracked(  # noqa: C901, PLR0915 -- fused expand/mark/span pass
+    def expand_body_tracked(
         self, body: str, *, fold_par: bool = False
     ) -> tuple[str, dict[int, tuple[int, int]]]:
-        """展开正文体并追踪各 ``chunk_id`` 的字符区间。"""
+        """展开正文体、原地处理邻接 ``DMATH`` 标点并追踪各 ``chunk_id`` 区间。"""
         segs: list[str] = []
         seg_spans: list[dict[int, tuple[int, int]]] = []
+        pending_dmath: tuple[PhMeta, int] | None = None
+        pending_idx = -1
         prev_ph = False
 
         def push_literal(seg: str) -> None:
-            nonlocal prev_ph
-            if (
-                self._math_ids is not None
-                and not self._in_document
-                and BEGIN_DOC_RX.search(mask_tex(seg)) is not None
-            ):
-                self._in_document = True
+            nonlocal pending_dmath, pending_idx, prev_ph
             if fold_par:
                 seg = PAR_RUN_RX.sub("\n", seg)
                 if seg.startswith("\n") and segs and segs[-1].endswith("\n"):
                     seg = seg[1:]
-            segs.append(seg)
-            seg_spans.append({})
+            pending_dmath, pending_idx = _push_with_dmath(
+                segs, seg_spans, pending_dmath, pending_idx, seg, {}, None
+            )
             prev_ph = False
 
         def push_ph(tok: str, mstart: int, mend: int) -> None:
-            nonlocal prev_ph
+            nonlocal pending_dmath, pending_idx, prev_ph
             pre, post = body[:mstart], body[mend:]
             outer = (
                 self._ctx_chain[-1]
                 if self._ctx_chain
-                else (self._site_cs, self._site_prev, self._site_next)
+                else (self._site_flags, self._site_prev, self._site_next)
             )
-            site_cs = outer[0] | _open_cs(pre)
+            # 仅对译文内短前缀运行极简局部 _open_cs，叠加于上游 O(1) SiteFlags
+            site_flags = outer[0] | _cs_flags(_open_cs(pre))
             tail = pre if pre.strip() else outer[1]
             head = post if post.strip() else outer[2]
-            mark_hit = self._mark_seq(tok, site_cs, tail, head)
+            mark_hit = self._mark_seq(tok, site_flags, tail, head)
             cm = CHUNK_RX.fullmatch(tok)
             chunk_idx = int(cm.group(1)) if cm is not None else None
             is_math_tok = MATH_PH_RX.fullmatch(tok) is not None
-            need_prev = mark_hit is not None or (
-                self._math_ids is not None and is_math_tok
-            )
             prev_out = (
                 next((s for s in reversed(segs) if s.strip()), tail)
-                if need_prev
+                if mark_hit is not None or (self._math_ids is not None and is_math_tok)
                 else ""
             )
-            math_mid = self._math_mark_id(tok, site_cs, tail, head, prev_out)
-            tlxs_seq: int | None = None
-            if mark_hit is not None and self._is_tlxs_safe(chunk_idx, prev_out):
-                tlxs_seq = mark_hit
+            math_mid = self._math_mark_id(tok, site_flags, tail, head, prev_out)
+            tlxs_seq = (
+                mark_hit
+                if mark_hit is not None and self._is_tlxs_safe(chunk_idx, prev_out)
+                else None
+            )
+            self._last_dmath = None
+            ctx_flags = site_flags | (
+                self.res.chunks[chunk_idx].flags
+                if chunk_idx is not None and 0 <= chunk_idx < len(self.res.chunks)
+                else SiteFlags.NONE
+            )
             exp, child_spans = self._expand_child_ph(
                 tok,
                 chunk_idx,
                 tlxs_seq,
                 is_math_tok=is_math_tok,
-                ctx_entry=(site_cs, tail, head),
+                ctx_entry=(ctx_flags, tail, head),
             )
             if (
                 fold_par
@@ -475,16 +631,9 @@ class _Expander:
                 and segs[-1].endswith("\n")
             ):
                 segs[-1] = segs[-1][:-1]
-            if math_mid is not None and exp != tok:
-                if tok.startswith("[[DMATH_"):
-                    exp = inject_display_inner_mark(exp, math_mid)
-                    close_cmd = (
-                        "TlxDE" if _is_dmath_block_end(post + outer[2]) else "TlxME"
-                    )
-                else:
-                    close_cmd = "TlxME"
-                exp = f"\\TlxMB{{{math_mid}}}{exp}\\{close_cmd}{{{math_mid}}}"
-                self._emitted_mids.add(math_mid)
+            exp, cur_dmath = self._wrap_dmath_and_pending(
+                tok, exp, math_mid, post + outer[2], self._last_dmath
+            )
             if (
                 self.record_spans
                 and chunk_idx is not None
@@ -492,8 +641,15 @@ class _Expander:
                 and exp
             ):
                 child_spans = {**child_spans, chunk_idx: (0, len(exp))}
-            segs.append(exp)
-            seg_spans.append(child_spans if self.record_spans else {})
+            pending_dmath, pending_idx = _push_with_dmath(
+                segs,
+                seg_spans,
+                pending_dmath,
+                pending_idx,
+                exp,
+                child_spans if self.record_spans else {},
+                cur_dmath,
+            )
             prev_ph = True
 
         pos = 0
@@ -502,9 +658,35 @@ class _Expander:
             push_ph(mm.group(0), mm.start(), mm.end())
             pos = mm.end()
         push_literal(body[pos:])
+        self._last_dmath = _trailing_dmath_offset(
+            segs, pending_idx, pending_dmath, glue_latin=self.glue_latin
+        )
         if not self.record_spans:
             return (seg_join(segs) if self.glue_latin else "".join(segs)), {}
         return _join_with_spans(segs, seg_spans, glue_latin=self.glue_latin)
+
+
+def _trailing_dmath_offset(
+    segs: list[str],
+    pending_idx: int,
+    pending_dmath: tuple[PhMeta, int] | None,
+    *,
+    glue_latin: bool,
+) -> tuple[PhMeta, int] | None:
+    if pending_dmath is None or pending_dmath[1] < 0 or pending_idx < 0:
+        return pending_dmath
+    trailing = 0
+    prev_s = segs[pending_idx]
+    for seg in segs[pending_idx + 1 :]:
+        if not seg:
+            continue
+        if glue_latin and prev_s and needs_seam_space(prev_s, seg):
+            trailing += 1
+        trailing += len(seg)
+        prev_s = seg
+    return (
+        (pending_dmath[0], pending_dmath[1] + trailing) if trailing else pending_dmath
+    )
 
 
 def _join_with_spans(
@@ -530,97 +712,82 @@ def _join_with_spans(
     return "".join(out_parts), merged
 
 
-def _find_nearest(text: str, needle: str, expected: int) -> int:
-    """重复译文取离预计起点最近的一处，等距时沿用靠前的匹配。"""
-    radius = 64
-    right = text.find(needle, expected, expected + radius + len(needle))
-    if right == expected:
-        return right
-    left = text.rfind(needle, max(0, expected - radius), expected + len(needle))
-    if right < 0 or (left >= 0 and expected - left <= right - expected):
-        return left
-    return right
-
-
-def _realign_spans(
-    raw: str,
-    final: str,
-    spans: dict[int, tuple[int, int]],
-) -> dict[int, tuple[int, int]]:
-    """后处理微改（``cjk_glue_fix`` 等）后按原 span 邻域微调对齐到 ``final``。"""
-    if raw == final or not spans:
-        return spans
-    aligned: dict[int, tuple[int, int]] = {}
-    delta = 0
-    for cid, (s, e) in sorted(spans.items(), key=lambda kv: kv[1][0]):
-        orig = raw[s:e]
-        if not orig:
-            continue
-        post = apply_post_fixes(orig)
-        expected = max(0, s + delta)
-        hit = _find_nearest(final, post, expected)
-        matched_len = len(post)
-        if hit < 0 and post != orig:
-            hit = _find_nearest(final, orig, expected)
-            matched_len = len(orig)
-        if hit >= 0:
-            aligned[cid] = (hit, hit + matched_len)
-            delta = (hit + matched_len) - e
-        else:
-            ns = min(max(0, s + delta), len(final))
-            ne = min(max(ns, e + delta), len(final))
-            aligned[cid] = (ns, ne)
-    return aligned
-
-
-def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
+def make_snippet_expander(
     res: ScanResult,
-    translations: dict[int, str] | None = None,
+    translations: Mapping[int, str] | None = None,
+) -> Callable[[str], str]:
+    """构建可复用的单文件片段展开器（``O(N)`` 缓存复用，切断对 ``_Expander`` 的私有导入）。"""
+    trans_map = translation_tokens(res, translations) if translations else {}
+    return _Expander(res, trans_map, glue_latin=False, post_fix=False).expand_body
+
+
+def reconstruct_doc(  # noqa: PLR0913 -- 重建参数面集中声明
+    res: ScanResult,
+    translations: Mapping[int, str] | None = None,
     *,
     mark_seq0: int | None = None,
+    math_map: Mapping[tuple[int, str], int] | None = None,
     mark_moving: bool = False,
-    record_spans: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
-    tlxs_translations: Mapping[int, str] | None = None,
+    raw_zh_map: Mapping[int, str] | None = None,
+    tlxs_is_zh: bool | None = None,
     en_atomic_tlxs: bool = False,
-    math_id_start: int | None = None,
-) -> tuple[str, dict[int, tuple[int, int]]]:
-    r"""``reconstruct`` 与 ``reconstruct_with_spans`` 共享的单源重建实现。"""
+    post_fix: bool = True,
+    record_spans: bool = True,
+) -> ReconstructResult:
+    """单遍重建文档：透传 ``math_map``、原地处理 ``DMATH`` 标点并经 ``SpanLedger`` 投影区间。"""
     glue_latin = translations is not None
     marking = mark_seq0 is not None
-    tlxs_is_zh = bool(translations)
-    raw_zh_map: Mapping[int, str] | None = (
-        translations if tlxs_is_zh else tlxs_translations
+    eff_tlxs_is_zh = bool(translations) if tlxs_is_zh is None else tlxs_is_zh
+    eff_raw_zh: Mapping[int, str] | None = (
+        translations if eff_tlxs_is_zh else raw_zh_map
     )
+    eff_post_fix = bool(translations) and post_fix
     ex = _Expander(
         res,
         translation_tokens(res, translations),
         glue_latin=glue_latin,
+        post_fix=eff_post_fix,
         mark_seq0=mark_seq0 if marking else None,
+        math_map=math_map,
         mark_moving=mark_moving,
         record_spans=record_spans,
-        raw_zh_map=raw_zh_map,
-        tlxs_is_zh=tlxs_is_zh,
+        raw_zh_map=eff_raw_zh,
+        tlxs_is_zh=eff_tlxs_is_zh,
         sent_groups=sent_groups,
         en_atomic_tlxs=en_atomic_tlxs,
-        math_id_start=math_id_start,
     )
     out: list[str] = []
     out_spans: list[dict[int, tuple[int, int]]] = []
-    sites = _piece_site_map(res) if marking else None
+    pending_dmath: tuple[PhMeta, int] | None = None
+    pending_idx = -1
+    doc_begin = res.doc_begin
     for i, p in enumerate(res.pieces):
-        if sites is not None:
+        in_doc = (
+            True
+            if doc_begin < 0
+            else (not (p.flags & SiteFlags.IN_PREAMBLE) and p.span.start >= doc_begin)
+        )
+        if marking:
             ex.set_site(
-                sites.get(p.span.start, frozenset()),
+                p.flags,
                 res.pieces[i - 1].text[-64:] if i else "",
                 res.pieces[i + 1].text[:64] if i + 1 < len(res.pieces) else "",
+                in_doc=in_doc,
             )
         if record_spans:
             txt, sp = ex.expand_body_tracked(p.text)
-            out.append(txt)
-            out_spans.append(sp)
         else:
-            out.append(ex.expand_body(p.text))
+            txt, sp = ex.expand_body(p.text), {}
+        pending_dmath, pending_idx = _push_with_dmath(
+            out,
+            out_spans,
+            pending_dmath,
+            pending_idx,
+            txt,
+            sp,
+            ex._last_dmath,  # noqa: SLF001
+        )
     if record_spans:
         raw, spans = _join_with_spans(out, out_spans, glue_latin=glue_latin)
     else:
@@ -631,19 +798,34 @@ def _reconstruct_impl(  # noqa: PLR0913 -- 重建参数面集中声明
             len(ex.dangling),
             ", ".join(sorted(ex.dangling)[:8]),
         )
-    result = raw
-    if translations:
-        result = apply_post_fixes(result)
-        if record_spans:
-            spans = _realign_spans(raw, result, spans)
-    return result, spans
+    if eff_post_fix:
+        result, spans = apply_post_fixes_mapped(raw, spans)
+    else:
+        result = raw
+    return ReconstructResult(text=result, chunk_spans=spans, dangling_ph=ex.dangling)
 
 
-def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors _reconstruct_impl options
+def _resolve_math_map(
     res: ScanResult,
-    translations: dict[int, str] | None = None,
+    mark_seq0: int | None,
+    math_map: Mapping[tuple[int, str], int] | None,
+    math_id_start: int | None,
+) -> Mapping[tuple[int, str], int] | None:
+    if mark_seq0 is None:
+        return None
+    if math_map is not None:
+        return math_map
+    if math_id_start is not None:
+        return collect_math_marks(res, mark_seq0=mark_seq0, start_id=math_id_start)[1]
+    return None
+
+
+def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors reconstruct_doc options
+    res: ScanResult,
+    translations: Mapping[int, str] | None = None,
     *,
     mark_seq0: int | None = None,
+    math_map: Mapping[tuple[int, str], int] | None = None,
     mark_moving: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
@@ -651,24 +833,26 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors _reconstruct_impl option
     math_id_start: int | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
     """重建文本并返回 ``{chunk_id: (char_start, char_end)}``。"""
-    return _reconstruct_impl(
+    out = reconstruct_doc(
         res,
         translations,
         mark_seq0=mark_seq0,
+        math_map=_resolve_math_map(res, mark_seq0, math_map, math_id_start),
         mark_moving=mark_moving,
-        record_spans=True,
         sent_groups=sent_groups,
-        tlxs_translations=tlxs_translations,
+        raw_zh_map=tlxs_translations,
         en_atomic_tlxs=en_atomic_tlxs,
-        math_id_start=math_id_start,
+        record_spans=True,
     )
+    return out.text, out.chunk_spans
 
 
-def reconstruct(  # noqa: PLR0913 -- mirrors _reconstruct_impl options
+def reconstruct(  # noqa: PLR0913 -- mirrors reconstruct_doc options
     res: ScanResult,
-    translations: dict[int, str] | None = None,
+    translations: Mapping[int, str] | None = None,
     *,
     mark_seq0: int | None = None,
+    math_map: Mapping[tuple[int, str], int] | None = None,
     mark_moving: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     tlxs_translations: Mapping[int, str] | None = None,
@@ -676,15 +860,14 @@ def reconstruct(  # noqa: PLR0913 -- mirrors _reconstruct_impl options
     math_id_start: int | None = None,
 ) -> str:
     """按 pieces 拼接并展开占位符 DAG。"""
-    result, _spans = _reconstruct_impl(
+    return reconstruct_doc(
         res,
         translations,
         mark_seq0=mark_seq0,
+        math_map=_resolve_math_map(res, mark_seq0, math_map, math_id_start),
         mark_moving=mark_moving,
-        record_spans=False,
         sent_groups=sent_groups,
-        tlxs_translations=tlxs_translations,
+        raw_zh_map=tlxs_translations,
         en_atomic_tlxs=en_atomic_tlxs,
-        math_id_start=math_id_start,
-    )
-    return result
+        record_spans=False,
+    ).text

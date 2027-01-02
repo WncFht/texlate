@@ -13,7 +13,7 @@ from texlate.core.sent_split import (
     split_en_source,
     trim_span,
 )
-from texlate.core.texscan import is_escaped_bs, mask_tex
+from texlate.core.texscan import TexMask, is_escaped_bs
 from texlate.latex.reconstruct.mark import (
     _MARK_MOVING_CTX,
     _MARK_SKIP_CTX,
@@ -45,7 +45,7 @@ def tlxs_id(seq: int, group_idx: int) -> int:
 
 
 def _brace_delta_and_min(s: str) -> tuple[int, int]:
-    masked = mask_tex(s)
+    masked = TexMask.build(s).masked
     depth = min_depth = 0
     for m in _BRACE_CHAR_RX.finditer(masked):
         if is_escaped_bs(masked, m.start()):
@@ -101,9 +101,9 @@ def _safe_span(
     if _pending_arg(sub) is not None:
         return None
     expanded = expand_fn(sub)
-    if _INTERNAL_VMODE_RX.search(mask_tex(expanded)) or not _is_safe_tlxs_head(
-        expanded.lstrip()
-    ):
+    if _INTERNAL_VMODE_RX.search(
+        TexMask.build(expanded).masked
+    ) or not _is_safe_tlxs_head(expanded.lstrip()):
         return None
     return (lo, hi)
 

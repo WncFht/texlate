@@ -23,15 +23,16 @@ from texlate.compile.align.geomap import SP_PER_BP
 from texlate.compile.project.layout import ANCHOR_PREAMBLE, GEOMAP_POS_FILE
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import (
-    TLXM_CLOSE_RX,
-    TLXM_INNER_RX,
-    TLXM_OPEN_RX,
     collect_math_marks,
-    inject_display_inner_mark,
-    post_display_math_punct_fix,
     reconstruct,
     seq_mark_issues,
     strip_seq_marks,
+)
+from texlate.latex.reconstruct.math_mark import (
+    TLXM_CLOSE_RX,
+    TLXM_INNER_RX,
+    TLXM_OPEN_RX,
+    inject_display_inner_mark,
 )
 from texlate.pipeline.tex.artifacts import zip_zh_sources
 
@@ -340,14 +341,6 @@ class TestMathMarkInjection:
         assert f"\\TlxDM{{{cont_mark.mid}}}x=1" in en_out
         assert f"\\]\\TlxME{{{cont_mark.mid}}}" in en_out
 
-        # post_display_math_punct_fix crosses \TlxDE{mid}
-        assert (
-            post_display_math_punct_fix(
-                r"\TlxMB{3}\[\TlxDM{3}x=1\]\TlxDE{3}，\n\n下一段"
-            )
-            == r"\TlxMB{3}\[\TlxDM{3}x=1,\]\TlxDE{3}\n\n下一段"
-        )
-
         # Moving contexts skipped; regexes & strip cover DE/DM
         assert len(TLXM_OPEN_RX.findall(en_out)) == len(TLXM_CLOSE_RX.findall(en_out))
         assert len(TLXM_INNER_RX.findall(en_out)) >= 2  # noqa: PLR2004
@@ -362,6 +355,33 @@ class TestMathMarkInjection:
         assert any(
             x.startswith("dup_tlxdm=") for x in seq_mark_issues(r"\TlxDM{1}\TlxDM{1}")
         )
+
+    def test_inplace_dmath_punct_across_tlxde(self) -> None:
+        # 原地 DMATH 标点前瞻可跨越 \TlxDE{mid} 与 \TlxME{mid}
+        dmath_src = (
+            "\\documentclass{article}\n\\begin{document}\n"
+            "Intro prose \\[\nx=1\n\\]\nNext paragraph continues.\n"
+            "\\end{document}\n"
+        )
+        dres = parse_tex(dmath_src)
+        dc = dres.chunks[0]
+        dph = next(p for p in dc.placeholders if p.startswith("[[DMATH_"))
+        d_out = reconstruct(
+            dres, {dc.id: f"导语 {dph}，\n\n下一段"}, mark_seq0=0, math_id_start=1
+        )
+        assert "导语 \\TlxMB{1}\\[\n\\TlxDM{1}x=1,\n\\]\\TlxDE{1}\n\n下一段" in d_out
+        dmath_cont = (
+            "\\documentclass{article}\n\\begin{document}\n"
+            "Intro prose \\[\nx=1\n\\]\nNext sentence continues here.\n"
+            "\\end{document}\n"
+        )
+        dc_res = parse_tex(dmath_cont)
+        dc0 = dc_res.chunks[0]
+        dc_ph = next(p for p in dc0.placeholders if p.startswith("[[DMATH_"))
+        dc_out = reconstruct(
+            dc_res, {dc0.id: f"导语 {dc_ph}，下一句"}, mark_seq0=0, math_id_start=1
+        )
+        assert "导语 \\TlxMB{1}\\[\n\\TlxDM{1}x=1,\n\\]\\TlxME{1}下一句" in dc_out
 
     def test_anchor_preamble_contracts_and_zip_excludes_pos(
         self, tmp_path: Path
@@ -543,7 +563,7 @@ class TestPhase3DecoupledEnPosAndPriorityGate:
     ) -> None:
         import inspect  # noqa: PLC0415
 
-        from texlate.latex.reconstruct import (  # noqa: PLC0415
+        from texlate.latex.reconstruct.sent_mark import (  # noqa: PLC0415
             MAX_TLXS_GROUPS,
             compute_en_atomic_groups,
         )

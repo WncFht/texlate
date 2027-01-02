@@ -13,15 +13,17 @@ from texlate.latex.cursor import (
     read_args,
     read_group,
 )
-from texlate.latex.model import PhType, Piece, PieceKind, ScanWarning, Span
+from texlate.latex.model import PhType, Piece, PieceKind, ScanWarning, SiteFlags, Span
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.tables import (
     CHUNK_ARG_SPEC,
     CHUNK_MAX,
     CS_RX,
     MAX_GEN,
+    REGISTRY,
     WORD_RX,
     CmdEntry,
+    CmdFlags,
 )
 
 from .tok import TokenSource, _ListSource
@@ -42,6 +44,21 @@ if TYPE_CHECKING:
 _DEFAULT_CHUNK_SPEC = compile_xparse("om")
 _HYPERREF_BRACE_SPEC = ArgSpecIR((ArgParam(ParamKind.MAND),) * _HYPERREF_BRACE_MAX)
 _STAR_SPEC = compile_xparse("s")
+
+
+def _cmd_site_flag(name: str) -> SiteFlags:
+    entry = REGISTRY.lookup_cmd_ci(name.rstrip("*"))
+    if entry is None:
+        return SiteFlags.NONE
+    out = SiteFlags.NONE
+    if CmdFlags.SOUL in entry.flags:
+        out |= SiteFlags.IN_SOUL_CS
+    if CmdFlags.NONTEXT_MARK in entry.flags:
+        out |= SiteFlags.IN_NONTEXT_CS
+    if CmdFlags.MOVING_CTX in entry.flags:
+        out |= SiteFlags.IN_MOVING_CTX
+    return out
+
 
 _KEYVAL_ITEM_RX = re.compile(r"[\w@*.\-/!]+[ \t]*=")
 _KEY_TOKEN_RX = re.compile(r"[\w@*.\-/!]+", re.ASCII)
@@ -219,8 +236,15 @@ class _ProseMine:
         def _flush_run(self, end_pos: int) -> None: ...
         def _emit(self, vstart: int, vend: int) -> None: ...
         def _emit_text(self, vstart: int, vend: int, text: str) -> None: ...
+        def _site_flags(self) -> SiteFlags: ...
         def _new_chunk(
-            self, content: str, context: str, gspan: Span, ident: str
+            self,
+            content: str,
+            context: str,
+            gspan: Span,
+            ident: str,
+            *,
+            flags: SiteFlags | None = None,
         ) -> str: ...
         def _stream_protect_cs(  # noqa: PLR0913 -- protocol stub matching _Scanners
             self,
@@ -315,9 +339,12 @@ class _ProseMine:
         self._rappend(rendered, rendered, Span(vmark, len(self.vt)))
         return len(self.vt)
 
-    def _subscan_render(self, a: BoundArg) -> str:
+    def _subscan_render(
+        self, a: BoundArg, *, extra_flags: SiteFlags = SiteFlags.NONE
+    ) -> str:
         fid = a.fid
         sub = self.spawn(in_arg=True)
+        sub._cs_flags_cur |= extra_flags  # noqa: SLF001
         sub.scan(cast("TokenSource", _ListSource(list(a.toks))), self.file_texts)
         sub_end = len(self.vt)
         self._cover_to(fid, a.ce)
@@ -385,8 +412,9 @@ class _ProseMine:
             s = self.vt.slice(vspan.start, vspan.end)
             self._rappend(s, s, vspan)
             return
+        extra_flags = _cmd_site_flag(name)
         vpre = self._cover_to(fid, target.cs)
-        rendered = self._subscan_render(target)
+        rendered = self._subscan_render(target, extra_flags=extra_flags)
         vce = len(self.vt)
         vclose = self._cover_to(fid, target.fe)
         if self.in_arg:
@@ -404,8 +432,9 @@ class _ProseMine:
             self._emit_text(gspan.start, gspan.end, rendered)
         else:
             ctx = "abstract" if name in ("abstract", "abst") else name
+            chunk_flags = self._site_flags() | extra_flags
             refs = "".join(
-                self._new_chunk(part, ctx, gspan, part)
+                self._new_chunk(part, ctx, gspan, part, flags=chunk_flags)
                 for part in _split_rendered(rendered)
             )
             self.pieces.append(
@@ -414,6 +443,7 @@ class _ProseMine:
                     gspan,
                     refs,
                     self.env_stack[-1] if self.env_stack else None,
+                    chunk_flags,
                 )
             )
         self._emit(vclose.start, vclose.end)
@@ -431,9 +461,10 @@ class _ProseMine:
             cur.rewind(m_all)
             self._cover_to(fid, b)
             return True
+        extra_flags = _cmd_site_flag(name)
         vpre = self._cover_to(fid, target.cs)
         self._emit(self.pieces[-1].span.end if self.pieces else 0, vpre.end)
-        rendered = self._subscan_render(target)
+        rendered = self._subscan_render(target, extra_flags=extra_flags)
         vce = len(self.vt)
         vclose = self._cover_to(fid, target.fe)
         gspan = Span(vpre.end, vce)
@@ -441,11 +472,14 @@ class _ProseMine:
             self._emit_text(gspan.start, gspan.end, rendered)
         else:
             ctx = "abstract" if name in ("abstract", "abst") else name
+            chunk_flags = self._site_flags() | extra_flags
             refs = "".join(
-                self._new_chunk(part, ctx, gspan, part)
+                self._new_chunk(part, ctx, gspan, part, flags=chunk_flags)
                 for part in _split_rendered(rendered)
             )
-            self.pieces.append(Piece(PieceKind.CHUNK_REF, gspan, refs, None))
+            self.pieces.append(
+                Piece(PieceKind.CHUNK_REF, gspan, refs, None, chunk_flags)
+            )
         self._emit(vce, vclose.end)
         return True
 
@@ -630,19 +664,23 @@ class _ProseMine:
         self._flush_run(v0.start)
         self._emit(v0.start, v0.end)
         cur_v = v0.end
+        extra_flags = _cmd_site_flag(e.name)
+        chunk_flags = self._site_flags() | extra_flags
         for op, x in ops[1:]:
             if op == "lit":
                 v = self._cover_to(fid, cast("int", x))
                 self._emit(v.start, v.end)
                 cur_v = v.end
                 continue
-            rendered = self._subscan_render(cast("BoundArg", x))
+            rendered = self._subscan_render(
+                cast("BoundArg", x), extra_flags=extra_flags
+            )
             gspan = Span(cur_v, len(self.vt))
             if not _is_translatable_chunk(rendered):
                 self._emit_text(gspan.start, gspan.end, rendered)
             else:
                 refs = "".join(
-                    self._new_chunk(part, e.name, gspan, part)
+                    self._new_chunk(part, e.name, gspan, part, flags=chunk_flags)
                     for part in _split_rendered(rendered)
                 )
                 self.pieces.append(
@@ -651,6 +689,7 @@ class _ProseMine:
                         gspan,
                         refs,
                         self.env_stack[-1] if self.env_stack else None,
+                        chunk_flags,
                     )
                 )
             cur_v = gspan.end

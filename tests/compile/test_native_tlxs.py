@@ -12,13 +12,15 @@ from texlate.compile.project.layout import ANCHOR_PREAMBLE, inject_anchor_preamb
 from texlate.core.models import ChunkIn
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import (
-    MAX_TLXS_GROUPS,
-    TLXS_OPEN_RX,
-    apply_tlxs_marks,
-    compute_tlxs_groups,
     reconstruct,
     seq_mark_issues,
     strip_seq_marks,
+)
+from texlate.latex.reconstruct.mark import TLXS_OPEN_RX
+from texlate.latex.reconstruct.sent_mark import (
+    MAX_TLXS_GROUPS,
+    apply_tlxs_marks,
+    compute_tlxs_groups,
     tlxs_id,
 )
 from texlate.llm.engine.runner import XlatPipeline
@@ -1088,8 +1090,10 @@ class TestResolveChunkTlxsGroups:
 
     def test_fallback_orig_emits_dense_en_atomic_ids(self) -> None:
         from texlate.latex.reconstruct import (  # noqa: PLC0415
-            compute_en_atomic_groups,
             resolve_chunk_tlxs_groups,
+        )
+        from texlate.latex.reconstruct.sent_mark import (  # noqa: PLC0415
+            compute_en_atomic_groups,
         )
 
         # 花括号平衡，但第 2 句含展示数学 \[...\] 触发 _safe_span -> None

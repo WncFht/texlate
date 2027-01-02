@@ -9,8 +9,18 @@ from typing import TYPE_CHECKING, cast
 import texlate.latex.tables as _tables
 from texlate.core.texscan import DEAD_ENVS, dead_end_anchored, dead_env_end
 from texlate.latex.argspec import ArgSpecIR, ParamKind
+from texlate.latex.chars import match_brace
 from texlate.latex.cursor import StreamCursor, read_args, read_group
-from texlate.latex.model import PhType, ScanWarning, Span, env_opt_is_format
+from texlate.latex.model import (
+    PhType,
+    PieceKind,
+    ScanWarning,
+    SiteFlags,
+    Span,
+    env_opt_is_format,
+)
+from texlate.latex.placeholder import CHUNK_RX
+from texlate.latex.prose import is_translatable_cell
 from texlate.latex.tables import (
     ARG_TRANSPARENT_ENVS,
     ENV_MANDATORY_ARG,
@@ -20,6 +30,7 @@ from texlate.latex.tables import (
     OPAQUE_BODY_ENVS,
     PAIR_BLOCK_CMDS,
     PROTECTED_ENVS,
+    EnvFlags,
     looks_like_colspec,
 )
 
@@ -33,6 +44,29 @@ if TYPE_CHECKING:
     from texlate.latex.mouth import Tok
     from texlate.latex.segmenter import Segmenter
     from texlate.latex.tables import EnvEntry
+
+
+_TABULAR_CELL_ENVS = frozenset({"tabular", "tabular*", "longtable"})
+_TAB_OPT_OPEN_RX = re.compile(r"\s*(?:\[[^]]*\]\s*)?\{")
+_TAB_CELL_RX = re.compile(r"\s*[A-Za-z][A-Za-z0-9.,:;!?()' \t\n-]+")
+_TAB_BOUNDARY_RX = re.compile(
+    r"\\end\{|\\(?:hline|toprule|midrule|bottomrule|cline|cmidrule|addlinespace)(?![a-zA-Z@])"
+    r"|\\.|[&{%]|\[\[CMD_\d+\]\]"
+)
+_TAB_RULE_ARG_CMDS = frozenset({r"\cline", r"\cmidrule", r"\addlinespace"})
+_TAB_ROW_CMD_PREFIXES = (
+    r"\\",
+    r"\hline",
+    r"\toprule",
+    r"\midrule",
+    r"\bottomrule",
+    r"\cline",
+    r"\cmidrule",
+    r"\addlinespace",
+)
+_ALIGN_ENV_BASE = frozenset(
+    n.rstrip("*").lower() for n in _tables.REGISTRY.envs_with(EnvFlags.ALIGN)
+)
 
 
 class _Env:
@@ -62,10 +96,13 @@ class _Env:
             env, close_t = m.target_env, t
         if env == "document":
             self._doc_opened = True
+        self._fence_chunks.clear()
         reg = self.state.macros.lookup_env(env)
         ae = self._argspec_env(env, reg)
         self._cover_gap(fid, t.pos[1])
         v_begin = self._cover_to(fid, close_t.pos[2])
+        if env == "document" and self._doc_vpos < 0:
+            self._doc_vpos = v_begin.end
         pht = _env_ph_type(env, ae, reg)
         if pht is PhType.VERB:
             self._flush_run(v_begin.start)
@@ -145,6 +182,9 @@ class _Env:
                     Span(v_begin.start, vspan.end),
                 )
                 self.env_stack.append(env)
+                if env.rstrip("*").lower() in _ALIGN_ENV_BASE:
+                    self._align_pre = True
+                self._arm_pending_env_args(cur, env)
                 cur.scope_push()
                 return
             hit = self._find_env_end(cur, env, t.pos)
@@ -162,7 +202,22 @@ class _Env:
         vrow = self._cover_to(fid, end)
         self._emit(v_begin.start, vrow.end)
         self.env_stack.append(env)
+        if env.rstrip("*").lower() in _ALIGN_ENV_BASE:
+            self._align_pre = True
+        self._arm_pending_env_args(cur, env)
         cur.scope_push()
+
+    def _arm_pending_env_args(self: Segmenter, cur: StreamCursor, env: str) -> None:
+        if env == "document":
+            return
+        k = 0
+        while (x := cur.peek(k)) is not None and x.kind == "space":
+            k += 1
+        if x is not None and (
+            x.kind == "lbrace" or (x.kind == "other" and x.text in ("[", "*"))
+        ):
+            self._in_env_args = True
+            self._env_arg_depth = 0
 
     def _unclosed_env(  # noqa: PLR0913, PLR0917
         self: Segmenter,
@@ -199,6 +254,8 @@ class _Env:
             env, close_t = hit
         else:
             env, close_t = m.target_env, t
+        self._fence_chunks.clear()
+        self._align_pre = False
         self._cover_gap(fid, t.pos[1])
         vspan = self._cover_to(fid, close_t.pos[2])
         if self.in_arg:
@@ -435,6 +492,7 @@ class _Env:
             )
             vend = self._cover_to(last.pos[0], last.pos[2])
             return self.vt.slice(vbegin.start, vend.end), vend.end
+        c0 = len(self.state.chunks)
         sub = self.spawn(in_arg=False, mined=True)
         sub.env_stack.append(env)
         sub.scan(cast("TokenSource", _ListSource(body_toks)), self.file_texts)
@@ -442,6 +500,9 @@ class _Env:
         self._cover_to(tag.pos[0], tag.pos[1])
         vend = self._cover_to(last.pos[0], last.pos[2])
         rendered = "".join(p.text for p in sub.pieces)
+        if env in _TABULAR_CELL_ENVS and not self.in_arg:
+            rendered = self._split_tabular_cells(sub, env, rendered)
+            rendered = self._reindex_chunks_from(c0, sub, rendered)
         if sub_end < vend.start:
             rendered += self.vt.slice(sub_end, vend.start)
         return (
@@ -449,6 +510,157 @@ class _Env:
             + rendered
             + self.vt.slice(vend.start, vend.end)
         ), vend.end
+
+    def _reindex_chunks_from(
+        self: Segmenter, c0: int, sub: Segmenter, rendered: str
+    ) -> str:
+        tail = self.state.chunks[c0:]
+        if len(tail) < 2 or all(  # noqa: PLR2004
+            tail[i].span.start <= tail[i + 1].span.start for i in range(len(tail) - 1)
+        ):
+            return rendered
+        new_ids = sorted(c.id for c in tail)
+        tail.sort(key=lambda c: c.span.start)
+        refs = {
+            f"[[CHUNK_{c.id}]]": f"[[CHUNK_{nid}]]"
+            for c, nid in zip(tail, new_ids, strict=True)
+        }
+        if all(k == v for k, v in refs.items()):
+            return rendered
+
+        def rebind(text: str) -> str:
+            return CHUNK_RX.sub(lambda m: refs.get(m.group(0), m.group(0)), text)
+
+        old_ph = {
+            refs[k]: rebind(self.state.ph_map.pop(k))
+            for k in refs
+            if k in self.state.ph_map
+        }
+        self.state.ph_map.update(old_ph)
+        for c, nid in zip(tail, new_ids, strict=True):
+            c.id = nid
+            c.content = rebind(c.content)
+            c.placeholders = [rebind(t) for t in c.placeholders]
+        self.state.chunks[c0:] = tail
+        for p in sub.pieces:
+            p.text = rebind(p.text)
+        return rebind(rendered)
+
+    def _skip_rule_tail(self: Segmenter, rendered: str, pos: int, tok: str) -> int:
+        n = len(rendered)
+        if tok not in _TAB_RULE_ARG_CMDS:
+            return pos
+        while pos < n and rendered[pos] in " \t":
+            pos += 1
+        while pos < n and rendered[pos] in "([":
+            close_ch = ")" if rendered[pos] == "(" else "]"
+            end = rendered.find(close_ch, pos + 1)
+            if end < 0:
+                return n
+            pos = end + 1
+            while pos < n and rendered[pos] in " \t":
+                pos += 1
+        if pos < n and rendered[pos] == "{":
+            pos = match_brace(rendered, pos) or n
+        return pos
+
+    def _tab_row_advance(
+        self: Segmenter, rendered: str, pos: int, tok: str
+    ) -> tuple[int, bool]:
+        if tok.startswith("[[CMD_"):
+            return pos, self.state.ph_map.get(tok, "").startswith(_TAB_ROW_CMD_PREFIXES)
+        if tok.startswith(_TAB_ROW_CMD_PREFIXES[1:]):
+            return self._skip_rule_tail(rendered, pos, tok), True
+        return pos, False
+
+    @staticmethod
+    def _skip_tabular_header(env: str, rendered: str) -> int:
+        start = 0
+        for _ in range(2 if env == "tabular*" else 1):
+            arg = _TAB_OPT_OPEN_RX.match(rendered, start)
+            if arg is None or (end := match_brace(rendered, arg.end() - 1)) is None:
+                return -1
+            start = end
+        return start
+
+    def _raw_tabular_cells(
+        self: Segmenter, env: str, rendered: str
+    ) -> list[tuple[int, int]]:
+        start = self._skip_tabular_header(env, rendered)
+        if start < 0:
+            return []
+        cells: list[tuple[int, int]] = []
+        pos = start
+        while (m := _TAB_BOUNDARY_RX.search(rendered, pos)) is not None:
+            pos = m.end()
+            tok = m.group(0)
+            if tok == "{":
+                pos = match_brace(rendered, m.start()) or len(rendered)
+            elif tok == "%":
+                nl = rendered.find("\n", pos)
+                if nl < 0:
+                    return cells
+                pos = start = nl + 1
+            elif tok in {"&", r"\\", r"\end{"}:
+                if _TAB_CELL_RX.fullmatch(rendered, start, m.start()):
+                    cells.append((start, m.start()))
+                start = pos
+            else:
+                pos, adv = self._tab_row_advance(rendered, pos, tok)
+                if adv:
+                    start = pos
+        if start < len(rendered) and _TAB_CELL_RX.fullmatch(rendered, start):
+            cells.append((start, len(rendered)))
+        return cells
+
+    def _split_tabular_cells(
+        self: Segmenter, sub: Segmenter, env: str, rendered: str
+    ) -> str:
+        """深度 0 原生切分 ``tabular``/``tabular*``/``longtable`` 可译散文单元格。"""
+        cells = self._raw_tabular_cells(env, rendered)
+        if not cells:
+            return rendered
+        piece_ranges: list[tuple[int, int, int, PieceKind, SiteFlags]] = []
+        cur_off = 0
+        for p in sub.pieces:
+            plen = len(p.text)
+            piece_ranges.append(
+                (cur_off, cur_off + plen, p.span.start, p.kind, p.flags)
+            )
+            cur_off += plen
+        edits: list[tuple[int, int, str]] = []
+        for ca, cb in cells:
+            raw_cell = rendered[ca:cb]
+            a = ca + len(raw_cell) - len(raw_cell.lstrip())
+            b = ca + len(raw_cell.rstrip())
+            cell = rendered[a:b]
+            if not is_translatable_cell(cell):
+                continue
+            hit = next(
+                (
+                    (rs, vstart, kind, pflags)
+                    for rs, re_, vstart, kind, pflags in piece_ranges
+                    if rs <= a and b <= re_
+                ),
+                None,
+            )
+            if hit is None or hit[2] is not PieceKind.LITERAL:
+                continue
+            vspan = Span(hit[1] + (a - hit[0]), hit[1] + (b - hit[0]))
+            if self.vt.slice(vspan.start, vspan.end) != cell:
+                continue
+            edits.append(
+                (a, b, sub._new_chunk(cell, "table_text", vspan, cell, flags=hit[3]))  # noqa: SLF001
+            )
+        if not edits:
+            return rendered
+        out: list[str] = []
+        cursor = 0
+        for a, b, ref in edits:
+            out.extend((rendered[cursor:a], ref))
+            cursor = b
+        out.append(rendered[cursor:])
+        return "".join(out)
 
     def _resolve_macro(self: Segmenter, src: TokenSource, name: str) -> object | None:
         tab = src.macros or self.state.macros

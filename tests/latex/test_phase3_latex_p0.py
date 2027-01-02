@@ -21,12 +21,14 @@ from texlate.latex.cursor import (
 )
 from texlate.latex.mouth import Mouth, Tok
 from texlate.latex.reconstruct import (
-    cjk_glue_fix,
-    cjk_macro_space_fix,
-    cjk_punct_macro_break_fix,
     reconstruct,
     reconstruct_with_spans,
     splice_emit_issues,
+)
+from texlate.latex.reconstruct.fix import (
+    cjk_glue_fix,
+    cjk_macro_space_fix,
+    cjk_punct_macro_break_fix,
 )
 from texlate.latex.reconstruct.mark import _pending_arg, _pending_opt_arg
 from texlate.latex.segmenter.tok import _ListSource

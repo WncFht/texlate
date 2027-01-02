@@ -47,6 +47,8 @@ def scan_tex(g: Gullet, *, front_matter: frozenset[str] = frozenset()) -> ScanRe
         vtex=seg.vt.text(),
         ph_reserved=state.ph_reserved,
         input_dyn=state.input_dyn,
+        doc_begin=seg._doc_vpos,  # noqa: SLF001
+        ph_meta=state.ph_meta,
     )
 
 

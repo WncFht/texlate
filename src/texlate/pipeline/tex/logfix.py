@@ -23,11 +23,11 @@ from texlate.core.config import (
     env_flag,
 )
 from texlate.latex.reconstruct import (
-    SEQ_MARK_RX,
     reconstruct_with_spans,
     seq_mark_issues,
     strip_seq_marks,
 )
+from texlate.latex.reconstruct.mark import SEQ_MARK_RX
 from texlate.llm.gateway.client import usage_stage
 from texlate.pipeline.config import chunk_db_id
 from texlate.pipeline.tex.base import build_math_cache, collect_chunk_trans_and_sg

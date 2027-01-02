@@ -22,16 +22,17 @@ from texlate.core.fs import atomic_json, copytree_asset_links, sha256_file
 from texlate.core.models import normalize_kind
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import (
-    _Expander,
-    compute_en_atomic_groups,
-    expand_ph_map,
-    reconstruct,
-    reconstruct_with_spans,
+    collect_math_marks,
+    make_snippet_expander,
+    reconstruct_doc,
     resolve_chunk_tlxs_groups,
     seq_mark_issues,
     splice_emit_issues,
     strip_seq_marks,
-    translation_tokens,
+)
+from texlate.latex.reconstruct.sent_mark import (
+    compute_en_atomic_groups,
+    expand_ph_map,
 )
 from texlate.pipeline.config import (
     SENTINELS,
@@ -83,6 +84,22 @@ def _scrub_imbalanced_marks(rel: str, suffix: str, blob: bytes) -> bytes:
     return strip_seq_marks(text).encode("utf-8")
 
 
+def _resolve_math_map(
+    rel: str,
+    res: ScanResult,
+    start: tuple[int, int] | None,
+    file_math_maps: Mapping[str, Mapping[tuple[int, str], int]] | None,
+    fallback_maps: Mapping[str, Mapping[tuple[int, str], int]],
+) -> Mapping[tuple[int, str], int] | None:
+    if start is None:
+        return None
+    if file_math_maps and rel in file_math_maps:
+        return file_math_maps[rel]
+    if rel in fallback_maps:
+        return fallback_maps[rel]
+    return collect_math_marks(res, mark_seq0=start[0], start_id=start[1])[1]
+
+
 def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
     base_dir: Path,
     zh_dir: Path,
@@ -92,6 +109,7 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
     seq_marks: bool = True,
     sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
     file_math_starts: Mapping[str, tuple[int, int]] | None = None,
+    file_math_maps: Mapping[str, Mapping[tuple[int, str], int]] | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> tuple[int, int, dict[str, dict[str, tuple[int, int]]]]:
     """复制不可变 ``base/`` 至 ``zh_dir``，按引擎无关安全锚点将译文拼接回源码。"""
@@ -101,26 +119,40 @@ def splice_zh_tree(  # noqa: PLR0913 -- 显式传入拼接路径与开关
         shutil.rmtree(zh_dir)
     copytree_asset_links(base_dir, zh_dir)
 
-    starts = file_math_starts or (build_math_cache(scans)[0] if seq_marks else {})
+    math_maps: dict[str, dict[tuple[int, str], int]] = {}
+    starts = (
+        (file_math_starts or build_math_cache(scans, math_maps_out=math_maps)[0])
+        if seq_marks
+        else {}
+    )
     n_files = 0
     leftover_ph = 0
     spans_by_file: dict[str, dict[str, tuple[int, int]]] = {}
     for rel, res in scans.items():
         cb.check_cancelled()
-        cur0, cur_mid = starts[rel] if seq_marks else (None, None)
+        cur0, _cur_mid = starts[rel] if seq_marks else (None, None)
         by_int, sg_by_int = collect_chunk_trans_and_sg(
             rel, res, translations, sent_groups
         )
         if not by_int:
             continue
-        out, spans = reconstruct_with_spans(
+        rec = reconstruct_doc(
             res,
             by_int,
             mark_seq0=cur0,
+            math_map=_resolve_math_map(
+                rel,
+                res,
+                starts[rel] if seq_marks else None,
+                file_math_maps,
+                math_maps,
+            )
+            if seq_marks
+            else None,
             mark_moving=False,
             sent_groups=(sg_by_int or None) if seq_marks else None,
-            math_id_start=cur_mid,
         )
+        out, spans = rec.text, rec.chunk_spans
         if seq_marks and (issues := seq_mark_issues(out)):
             cb.log(f"seqmarks {rel} 失衡({'; '.join(issues)})——剥锚降级")
             out = strip_seq_marks(out)
@@ -170,6 +202,7 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
     probe_fn: Callable[..., Any],
     deps_index: Any = None,  # noqa: ANN401 -- deps_index 透传底层探针，无静态协议依赖
     file_math_starts: Mapping[str, tuple[int, int]] | None = None,
+    file_math_maps: Mapping[str, Mapping[tuple[int, str], int]] | None = None,
 ) -> tuple[Path | None, set[str]]:
     """基于不可变 ``base/`` 注入确定性按句单标与公式标并编译原文 ``en.pdf``（零译文依赖）。"""
     callbacks.check_cancelled()
@@ -178,21 +211,26 @@ def compile_en_pdf(  # noqa: C901, PLR0913, PLR0917 -- 显式传入各构建路�
     copytree_asset_links(base_dir, en_work)
 
     if seq_marks and scans:
-        starts = file_math_starts or build_math_cache(scans)[0]
+        math_maps: dict[str, dict[tuple[int, str], int]] = {}
+        starts = file_math_starts or build_math_cache(scans, math_maps_out=math_maps)[0]
         n_marked = 0
         for rel, res in scans.items():
             if not res.chunks:
                 continue
-            cur0, cur_mid = starts[rel]
+            cur0, _cur_mid = starts[rel]
+            cur_map = _resolve_math_map(
+                rel, res, starts[rel], file_math_maps, math_maps
+            )
             try:
-                out = reconstruct(
+                out = reconstruct_doc(
                     res,
                     None,
                     mark_seq0=cur0,
+                    math_map=cur_map,
                     mark_moving=False,
-                    math_id_start=cur_mid,
                     en_atomic_tlxs=True,
-                )
+                    record_spans=False,
+                ).text
             except Exception as e:  # noqa: BLE001 -- 单文件注锚失败降级原样编译，不阻断 en.pdf
                 callbacks.log(f"seqmarks-en {rel} 注锚异常({e})——原样编译")
                 continue
@@ -280,19 +318,19 @@ def _file_tlxs_expanders(
     rel: str,
     sres: ScanResult,
     zh_by_cid: Mapping[str, str],
-    cache: dict[str, tuple[_Expander, _Expander | None]],
+    cache: dict[str, tuple[Callable[[str], str], Callable[[str], str] | None]],
     *,
     need_zh: bool,
 ) -> tuple[Callable[[str], str], Callable[[str], str] | None]:
-    """按文件惰性缓存 EN/ZH ``_Expander``，确保与 ``reconstruct/core.py`` 同源展开。"""
-    en_exp, zh_exp = cache.get(rel, (None, None))
-    if en_exp is None:
-        en_exp = _Expander(sres, {}, glue_latin=False)
-    if need_zh and zh_exp is None:
+    """按文件惰性缓存 ``make_snippet_expander``（``O(N)``，零私有导入）。"""
+    en_fn, zh_fn = cache.get(rel, (None, None))
+    if en_fn is None:
+        en_fn = make_snippet_expander(sres)
+    if need_zh and zh_fn is None:
         by_int, _ = collect_chunk_trans_and_sg(rel, sres, zh_by_cid, None)
-        zh_exp = _Expander(sres, translation_tokens(sres, by_int), glue_latin=False)
-    cache[rel] = (en_exp, zh_exp)
-    return en_exp.expand_body, (zh_exp.expand_body if need_zh and zh_exp else None)
+        zh_fn = make_snippet_expander(sres, by_int)
+    cache[rel] = (en_fn, zh_fn)
+    return en_fn, (zh_fn if need_zh else None)
 
 
 def _build_tlxs_sent_groups(
@@ -316,7 +354,9 @@ def _build_tlxs_sent_groups(
         for rel, sres in scan_map.items()
         for c in sres.chunks
     }
-    expander_cache: dict[str, tuple[_Expander, _Expander | None]] = {}
+    expander_cache: dict[
+        str, tuple[Callable[[str], str], Callable[[str], str] | None]
+    ] = {}
     out: dict[int, list[list[int]]] = {}
     for r in chunk_rows:
         rel = str(r.get("src_file") or "")
@@ -362,7 +402,7 @@ def _build_en_atoms_override(
         for rel, sres in scans.items()
         for c in sres.chunks
     }
-    expanders: dict[str, _Expander] = {}
+    expanders: dict[str, Callable[[str], str]] = {}
     out: dict[int, list[tuple[int, int, int]]] = {}
     for r in chunk_rows:
         seq_val = r.get("seq")
@@ -373,12 +413,12 @@ def _build_en_atoms_override(
         if hit is None:
             continue
         rel, sres, chunk = hit
-        exp = expanders.get(rel)
-        if exp is None:
-            exp = _Expander(sres, {}, glue_latin=False)
-            expanders[rel] = exp
+        exp_fn = expanders.get(rel)
+        if exp_fn is None:
+            exp_fn = make_snippet_expander(sres)
+            expanders[rel] = exp_fn
         atoms = compute_en_atomic_groups(
-            en_s, normalize_kind(chunk.context), seq_val, exp.expand_body
+            en_s, normalize_kind(chunk.context), seq_val, exp_fn
         )
         if atoms:
             out[seq_val] = atoms

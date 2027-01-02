@@ -193,8 +193,12 @@ def test_row16_display_math_delims() -> None:
 
 def test_row17_inline_literals() -> None:
     res = scan_doc(r"Word \LaTeX\ and 50\% off, caf\'e {\bf bold} end.")
-    # 无 ph 泄漏：inline 字面命令整行进 run
-    assert all("\\LaTeX" not in v for v in res.ph_map.values())
+    # 无 ph 泄漏：inline 字面命令整行进 run（仅 [[CHUNK_k]] 备份原始 ident，\  投影为 [[CMD_n]]）
+    assert all(
+        "\\LaTeX" not in v
+        for k, v in res.ph_map.items()
+        if not k.startswith("[[CHUNK_")
+    )
     assert (
         reconstruct(res) == DOC % r"Word \LaTeX\ and 50\% off, caf\'e {\bf bold} end."
     )

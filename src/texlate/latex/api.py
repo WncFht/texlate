@@ -74,7 +74,6 @@ def scan_tex_tree(
     *,
     main: Path | None = None,
     on_file: Callable[[Path], None] | None = None,
-    supplement: Callable[[ScanResult], ScanResult] | None = None,
     front_matter: frozenset[str] = frozenset(),
 ) -> TexTreeScan:
     r"""枚举树内 ``.tex`` 并按 dotfile/后缀/散文门/解析故障分流。"""
@@ -100,8 +99,6 @@ def scan_tex_tree(
                 continue
             out.fault.append((rel, exc))
             continue
-        if supplement is not None:
-            res = supplement(res)
         if not file_has_prose(res.chunks):
             out.support.append(rel)
             continue
