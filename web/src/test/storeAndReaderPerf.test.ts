@@ -33,7 +33,20 @@ const localHealth: Health = {
     started_at: "2026-01-01T00:00:00Z",
     data_dir: "/tmp",
     mode: "local",
-    compilers: { babeldoc: true, "hjfy-pdflatex": true, xelatex: true },
+    platform: "linux",
+    compilers: {
+        babeldoc: true,
+        "hjfy-pdflatex": true,
+        xelatex: true,
+        tex_packages: true,
+    },
+    env_override: {
+        active: false,
+        base_url: false,
+        model: false,
+        effective_model: "",
+    },
+    ready: { compiler: true, credential: true },
 };
 
 function deferred<T>() {

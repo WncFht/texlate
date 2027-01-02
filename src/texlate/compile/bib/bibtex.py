@@ -267,9 +267,9 @@ def _format_author(raw: str) -> str:
     if "," not in clean:
         return clean
     segs = [x.strip() for x in clean.split(",") if x.strip()]
-    if len(segs) == 2:  # noqa: PLR2004
+    if len(segs) == 2:  # noqa: PLR2004 -- Last, First 两段姓名前置
         return f"{segs[1]} {segs[0]}"
-    if len(segs) == 3:  # noqa: PLR2004
+    if len(segs) == 3:  # noqa: PLR2004 -- Last, Suffix, First 三段格式
         return f"{segs[2]} {segs[0]}, {segs[1]}"
     return clean
 
@@ -335,7 +335,7 @@ def synthesize_entry_text(meta: Mapping[str, Any]) -> str:
     bits: list[str] = []
     authors = meta.get("authors")
     if isinstance(authors, list) and authors:
-        if len(authors) > 6:  # noqa: PLR2004
+        if len(authors) > 6:  # noqa: PLR2004 -- 超 6 位作者时截断为前 5 位 + et al.
             bits.append(f"{', '.join(authors[:5])}, et al.")
         else:
             bits.append(", ".join(authors))

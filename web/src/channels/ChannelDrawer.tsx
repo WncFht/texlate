@@ -47,6 +47,7 @@ export default function ChannelDrawer(props: {
     onReport?(channelId: string, report: ProbeReport): void;
     onUpdate(patch: Partial<Draft>): void;
     onSave(): void;
+    onSaveAndTest?(): void;
     onClose(): void;
     onMessage(text: string, isErr?: boolean): void;
 }) {
@@ -197,8 +198,65 @@ export default function ChannelDrawer(props: {
             (!d.key_env.trim() || d.key_env === prev?.key_env)
         )
             patch.key_env = next.key_env;
+        const prevDefault = prev?.models[0] ?? "";
+        // 编辑已有渠道切换预设时不抹除已有自定义模型列表
+        const canFillModel =
+            d.models.length === 0 ||
+            (!d.id &&
+                d.models.length === 1 &&
+                !d.models[0].redirect_model &&
+                (!d.models[0].model.trim() ||
+                    d.models[0].model === prevDefault));
+        if (canFillModel) {
+            patch.models = next.models.length
+                ? [{ ...blankModel(), model: next.models[0] }]
+                : [];
+        }
         props.onUpdate(patch);
     };
+
+    const renderAdvancedFields = (d: () => Draft) => (
+        <>
+            <div class="settings-field">
+                <span>{t.settings.dialect}</span>
+                <Segmented
+                    options={segOptsWithCurrent(
+                        API_DIALECTS,
+                        d().protocol,
+                        (x) => (x === "auto" ? t.settings.dialectAuto : x),
+                    )}
+                    value={d().protocol}
+                    onChange={(v) => props.onUpdate({ protocol: v })}
+                    ariaLabel={t.settings.dialect}
+                />
+            </div>
+            <label>
+                <span>{ep().maxConc}</span>
+                <input
+                    type="number"
+                    min={1}
+                    max={MAX_CONC}
+                    placeholder={ep().maxConcPh}
+                    value={d().max_concurrency ?? ""}
+                    onInput={(e) =>
+                        props.onUpdate({
+                            max_concurrency: concOf(e.currentTarget.value),
+                        })
+                    }
+                />
+            </label>
+            <label class="ch-toggle">
+                <input
+                    type="checkbox"
+                    checked={d().enabled}
+                    onChange={(e) =>
+                        props.onUpdate({ enabled: e.currentTarget.checked })
+                    }
+                />
+                {ep().enabledTip}
+            </label>
+        </>
+    );
 
     const duplicateNames = createMemo(() => {
         const seen = new Set<string>();
@@ -572,19 +630,26 @@ export default function ChannelDrawer(props: {
                                                 </For>
                                             </select>
                                         </label>
-                                        <label>
-                                            <span>{ep().name}</span>
-                                            <input
-                                                value={d().name}
-                                                placeholder={ep().namePh}
-                                                onInput={(e) =>
-                                                    props.onUpdate({
-                                                        name: e.currentTarget
-                                                            .value,
-                                                    })
-                                                }
-                                            />
-                                        </label>
+                                        {/* 新建模式首屏聚焦核心项，低频项收纳至高级选项 */}
+                                        <Show when={!d().id}>
+                                            {renderCredFields(d)}
+                                        </Show>
+                                        <Show when={!!d().id}>
+                                            <label>
+                                                <span>{ep().name}</span>
+                                                <input
+                                                    value={d().name}
+                                                    placeholder={ep().namePh}
+                                                    onInput={(e) =>
+                                                        props.onUpdate({
+                                                            name: e
+                                                                .currentTarget
+                                                                .value,
+                                                        })
+                                                    }
+                                                />
+                                            </label>
+                                        </Show>
                                         <label>
                                             <span>{t.settings.baseUrl}</span>
                                             <input
@@ -600,10 +665,6 @@ export default function ChannelDrawer(props: {
                                                 }
                                             />
                                         </label>
-                                        {/* 新建渠道首屏直显凭据输入，避免初次配置误存无 Key 渠道 */}
-                                        <Show when={!d().id}>
-                                            {renderCredFields(d)}
-                                        </Show>
                                         <div class="ch-first">
                                             <label>
                                                 <span>{ep().firstModel}</span>
@@ -660,61 +721,43 @@ export default function ChannelDrawer(props: {
                                                 {ep().envFetchHint}
                                             </span>
                                         </Show>
-                                        <div class="settings-field">
-                                            <span>{t.settings.dialect}</span>
-                                            <Segmented
-                                                options={segOptsWithCurrent(
-                                                    API_DIALECTS,
-                                                    d().protocol,
-                                                    (x) =>
-                                                        x === "auto"
-                                                            ? t.settings
-                                                                  .dialectAuto
-                                                            : x,
-                                                )}
-                                                value={d().protocol}
-                                                onChange={(v) =>
-                                                    props.onUpdate({
-                                                        protocol: v,
-                                                    })
-                                                }
-                                                ariaLabel={t.settings.dialect}
-                                            />
-                                        </div>
-                                        <label>
-                                            <span>{ep().maxConc}</span>
-                                            <input
-                                                type="number"
-                                                min={1}
-                                                max={MAX_CONC}
-                                                placeholder={ep().maxConcPh}
-                                                value={
-                                                    d().max_concurrency ?? ""
-                                                }
-                                                onInput={(e) =>
-                                                    props.onUpdate({
-                                                        max_concurrency: concOf(
-                                                            e.currentTarget
-                                                                .value,
-                                                        ),
-                                                    })
-                                                }
-                                            />
-                                        </label>
-                                        <label class="ch-toggle">
-                                            <input
-                                                type="checkbox"
-                                                checked={d().enabled}
-                                                onChange={(e) =>
-                                                    props.onUpdate({
-                                                        enabled:
-                                                            e.currentTarget
-                                                                .checked,
-                                                    })
-                                                }
-                                            />
-                                            {ep().enabledTip}
-                                        </label>
+                                        <Show
+                                            when={!!d().id}
+                                            fallback={
+                                                <details class="ch-advanced">
+                                                    <summary>
+                                                        {ep().advancedOpts}
+                                                    </summary>
+                                                    <div class="ch-advanced-body">
+                                                        <label>
+                                                            <span>
+                                                                {ep().name}
+                                                            </span>
+                                                            <input
+                                                                value={d().name}
+                                                                placeholder={
+                                                                    ep().namePh
+                                                                }
+                                                                onInput={(e) =>
+                                                                    props.onUpdate(
+                                                                        {
+                                                                            name: e
+                                                                                .currentTarget
+                                                                                .value,
+                                                                        },
+                                                                    )
+                                                                }
+                                                            />
+                                                        </label>
+                                                        {renderAdvancedFields(
+                                                            d,
+                                                        )}
+                                                    </div>
+                                                </details>
+                                            }
+                                        >
+                                            {renderAdvancedFields(d)}
+                                        </Show>
                                     </Show>
 
                                     <Show when={sec() === "cred"}>
@@ -782,6 +825,21 @@ export default function ChannelDrawer(props: {
                                           ? ep().testRunning
                                           : ep().save}
                                 </button>
+                                <Show when={props.onSaveAndTest}>
+                                    <button
+                                        type="button"
+                                        class="btn-ghost"
+                                        disabled={
+                                            props.busy ||
+                                            !!testingModel() ||
+                                            !!validation() ||
+                                            !d().base_url.trim()
+                                        }
+                                        onClick={() => props.onSaveAndTest?.()}
+                                    >
+                                        {ep().saveAndTest}
+                                    </button>
+                                </Show>
                                 <button
                                     type="button"
                                     class="btn-ghost"

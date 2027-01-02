@@ -14,16 +14,33 @@ const [healthPending, setHealthPending] = createSignal(true);
 const healthListeners = new Set<() => void>();
 
 let inFlightHealth: Promise<Health | null> | null = null;
+let reqSeq = 0;
+
+export { health };
 
 /**
  * 并发去重拉取 /api/health：多个调用方（Home 健康探测、settingsStore.refresh）
- * 共享同一在途请求；结案即清空（finally），绝不永久缓存失败结果，确保重试与自愈照常工作。
+ * 共享同一在途请求；单调 reqSeq 防止较早响应覆盖较新快照。
  */
 export function fetchHealthShared(): Promise<Health | null> {
     if (inFlightHealth) return inFlightHealth;
+    const seq = ++reqSeq;
     const p = api
         .health()
-        .catch(() => null)
+        .then((res) => {
+            if (seq === reqSeq) {
+                setHealth(res);
+                setHealthPending(false);
+            }
+            return res;
+        })
+        .catch(() => {
+            if (seq === reqSeq) {
+                setHealth(null);
+                setHealthPending(false);
+            }
+            return null;
+        })
         .finally(() => {
             if (inFlightHealth === p) inFlightHealth = null;
         });
@@ -31,13 +48,19 @@ export function fetchHealthShared(): Promise<Health | null> {
     return p;
 }
 
+/** 强制刷新共享健康快照（安装工具或保存渠道后即时同步就绪态）。 */
+export function refreshHealthNow(): Promise<Health | null> {
+    lastHealthAt = Date.now();
+    inFlightHealth = null;
+    return fetchHealthShared();
+}
+
 function runHealthCheck(): Promise<void> {
     if (activeCheck) return activeCheck;
     activeCheck = (async () => {
         try {
-            setHealth(await fetchHealthShared());
+            await fetchHealthShared();
         } finally {
-            setHealthPending(false);
             activeCheck = null;
             for (const fn of healthListeners) fn();
         }

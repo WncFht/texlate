@@ -1,4 +1,4 @@
-"""alphaXiv 公共只读代理路由（feed / 搜索 / 导读 / OG 卡，规避浏览器 CORS）。"""
+"""alphaXiv 公共只读代理路由（feed / 搜索 / 导读，规避浏览器 CORS）。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import re
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
-from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
 from texlate.arxiv.id import try_canon
@@ -32,7 +31,6 @@ _FEED_SORTS = frozenset(FEED_SORTS)
 _FEED_INTERVALS = frozenset(FEED_INTERVALS)
 _SEARCH_Q_MAX = 200
 _PVID_RE = re.compile(r"[A-Za-z0-9._-]+")
-_OG_MAX_BYTES = 4 * 1024 * 1024
 
 
 async def _ax_get(
@@ -158,28 +156,6 @@ def _card(paper: dict[str, Any]) -> dict[str, Any]:
     return card
 
 
-_OG_MEDIA_RE = re.compile(r"image/[a-z0-9.+-]+")
-
-
-def _og_payload(resp: httpx.Response) -> tuple[bytes, str]:
-    """校验 OG 上游响应媒体类型（``image/*``）与 4MB 体积上限。"""
-    media_type = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if not _OG_MEDIA_RE.fullmatch(media_type):
-        raise ApiError(
-            502,
-            f"alphaxiv open-graph: bad content-type {media_type!r}",
-            "discover_upstream",
-        )
-    content = resp.content
-    if len(content) > _OG_MAX_BYTES:
-        raise ApiError(
-            502,
-            "alphaxiv open-graph: response too large",
-            "discover_upstream",
-        )
-    return content, media_type
-
-
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点分支计入
     """挂载 discover 端点（全是只读 GET，不占配额/租户面）。"""
 
@@ -282,22 +258,3 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
         # 缓存负结果，防止未收录论文每次打穿三步上游链
         deps.discover_overview_cache.put(aid, body)
         return JSONResponse(content=body)
-
-    @app.get("/api/discover/og/{arxiv_id:path}")
-    async def discover_og(request: Request, arxiv_id: str) -> Response:
-        """OG 分享卡 PNG 代理（``open-graph/v1/paper/{id}``，任意 id 实时渲染）。"""
-        aid = _checked_arxiv_id(arxiv_id)
-        cached = deps.discover_og_cache.get(aid)
-        if cached is None:
-            resp = await _ax_get(
-                deps.discover_clients.get(), f"/open-graph/v1/paper/{aid}"
-            )
-            if resp.status_code == HTTPStatus.NOT_FOUND:
-                raise ApiError(404, "og not available", "not_found")
-            _check_2xx(resp, "open-graph")
-            cached = _og_payload(resp)
-            deps.discover_og_cache.put(aid, cached)
-        body, media_type = cached
-        # 渲染图按 id 稳定，允许私有缓存 1 天
-        request.state.cache_control = "private, max-age=86400"
-        return Response(content=body, media_type=media_type)

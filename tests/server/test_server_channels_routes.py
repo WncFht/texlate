@@ -58,14 +58,14 @@ def _put_channels(client: TestClient, channels: list[dict[str, Any]]) -> dict[st
 
 
 class TestGetPut:
-    def test_get_projection_when_absent(self, client: TestClient) -> None:
-        """零旧料：bootstrap 一次性物化缺省网关渠道，GET 回播种表。"""
+    def test_get_empty_when_absent(self, client: TestClient) -> None:
+        """全新安装：bootstrap 初始化空渠道表，不播种本机网关。"""
         r = client.get("/api/channels")
         assert r.status_code == HTTPStatus.OK
         body = r.json()
-        assert [c["id"] for c in body["channels"]] == ["default"]
+        assert body["channels"] == []
         assert body["route"] == {"channel_id": "auto", "model": ""}
-        assert body["active_id"] == "default"
+        assert body["active_id"] == ""
 
     def test_put_roundtrip_public_view(self, client: TestClient) -> None:
         """PUT 整表 → GET 回 public 面：api_key 绝不出参，has_api_key 报位。"""

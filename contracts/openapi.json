@@ -218,7 +218,9 @@
               "share_pack_failed",
               "share_pack_rejected",
               "share_verify",
-              "share_miss"
+              "share_miss",
+              "download_disabled",
+              "install_failed"
             ],
             "title": "Code",
             "type": "string"
@@ -843,7 +845,7 @@
         "type": "object"
       },
       "CompilerAvailability": {
-        "description": "本地编译引擎与辅助工具可用状态。",
+        "description": "本地编译引擎、基础宏包与辅助工具可用状态。",
         "properties": {
           "babeldoc": {
             "title": "Babeldoc",
@@ -851,6 +853,10 @@
           },
           "hjfy-pdflatex": {
             "title": "Hjfy-Pdflatex",
+            "type": "boolean"
+          },
+          "tex_packages": {
+            "title": "Tex Packages",
             "type": "boolean"
           },
           "xelatex": {
@@ -861,7 +867,8 @@
         "required": [
           "hjfy-pdflatex",
           "xelatex",
-          "babeldoc"
+          "babeldoc",
+          "tex_packages"
         ],
         "title": "CompilerAvailability",
         "type": "object"
@@ -1249,6 +1256,35 @@
           "documents"
         ],
         "title": "DualJson",
+        "type": "object"
+      },
+      "EnvOverrideStatus": {
+        "description": "启动环境变量对渠道路由的覆盖状态（与 ``AppDeps.auth`` 同源）。",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "boolean"
+          },
+          "effective_model": {
+            "title": "Effective Model",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "active",
+          "base_url",
+          "model",
+          "effective_model"
+        ],
+        "title": "EnvOverrideStatus",
         "type": "object"
       },
       "ErrorEventData": {
@@ -1728,6 +1764,30 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "InstallToolResponse": {
+        "description": "``POST /api/tools/install-hjfy`` 本地工具安装响应。",
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "path",
+          "version"
+        ],
+        "title": "InstallToolResponse",
+        "type": "object"
+      },
       "KeptRefPutRequest": {
         "description": "``PUT /api/task/{task_id}/refs/kept`` 请求体。",
         "properties": {
@@ -1879,6 +1939,9 @@
             "title": "Data Dir",
             "type": "string"
           },
+          "env_override": {
+            "$ref": "#/components/schemas/EnvOverrideStatus"
+          },
           "mode": {
             "const": "local",
             "title": "Mode",
@@ -1887,6 +1950,13 @@
           "ok": {
             "title": "Ok",
             "type": "boolean"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "ready": {
+            "$ref": "#/components/schemas/ReadinessStatus"
           },
           "started_at": {
             "title": "Started At",
@@ -1904,6 +1974,9 @@
           "commit",
           "started_at",
           "compilers",
+          "env_override",
+          "ready",
+          "platform",
           "data_dir"
         ],
         "title": "LocalHealthResponse",
@@ -2430,6 +2503,25 @@
           "view"
         ],
         "title": "ReaderInfoResponse",
+        "type": "object"
+      },
+      "ReadinessStatus": {
+        "description": "首页就绪汇总状态（``compiler`` 与 ``credential`` 与执行链严格同源）。",
+        "properties": {
+          "compiler": {
+            "title": "Compiler",
+            "type": "boolean"
+          },
+          "credential": {
+            "title": "Credential",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "compiler",
+          "credential"
+        ],
+        "title": "ReadinessStatus",
         "type": "object"
       },
       "ReadingPositions": {
@@ -3325,7 +3417,9 @@
               "share_pack_failed",
               "share_pack_rejected",
               "share_verify",
-              "share_miss"
+              "share_miss",
+              "download_disabled",
+              "install_failed"
             ],
             "title": "Code",
             "type": "string"
@@ -4468,44 +4562,6 @@
         "summary": "Discover Feed"
       }
     },
-    "/api/discover/og/{arxiv_id}": {
-      "get": {
-        "description": "OG 分享卡 PNG 代理（``open-graph/v1/paper/{id}``，任意 id 实时渲染）。",
-        "operationId": "discover_og_api_discover_og__arxiv_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "arxiv_id",
-            "required": true,
-            "schema": {
-              "title": "Arxiv Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Discover Og"
-      }
-    },
     "/api/discover/overview/{arxiv_id}": {
       "get": {
         "description": "机会型 AI 导读（zh 优先/en 兜底）。\n\n未收录或未生成 → ``{\"available\": false}``（非错误，前端静默隐藏）。\n回包裁掉 ``intermediateReport``（25KB 纯英文中间件，非用户内容）。",
@@ -4700,7 +4756,7 @@
     },
     "/api/health": {
       "get": {
-        "description": "``{mode, ok}`` 探活最小集；server 附加 ``db``/``queue_depth``；local 附加 ``version/commit/started_at/compilers/data_dir``。",
+        "description": "``{mode, ok}`` 探活最小集；server 附加 ``db``/``queue_depth``；local 附加完整就绪面。",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {
@@ -5743,6 +5799,25 @@
           }
         },
         "summary": "Tasks Slim"
+      }
+    },
+    "/api/tools/install-hjfy": {
+      "post": {
+        "description": "Local 模式专属：单飞按需下载/升级钉版 ``hjfy-pdflatex``（fail-closed）。",
+        "operationId": "install_hjfy_api_tools_install_hjfy_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstallToolResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Install Hjfy"
       }
     },
     "/api/upload": {

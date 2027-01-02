@@ -420,6 +420,117 @@ def test_install_tool_smoke_failure_never_publishes_target(tmp_path: Path) -> No
     assert list(dest.glob("*.download")) == []
 
 
+def test_installed_version_anchored_to_first_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``installed_version`` 仅在首行按工具名锚点提取，避免误抓 pdfTeX/kpathsea 版本。"""
+    import subprocess  # noqa: PLC0415
+
+    out = b"hjfy-pdflatex 0.1.4 (pdfTeX 1.40.25)\nkpathsea version 6.3.5\n"
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess([], returncode=0, stdout=out),
+    )
+    assert (
+        toolchain.installed_version("/bin/hjfy-pdflatex", toolchain.HJFY_PDFLATEX_SPEC)
+        == "0.1.4"
+    )
+    assert toolchain.is_outdated_version("0.1.3", "0.1.4") is True
+    assert toolchain.is_outdated_version("0.1.4", "0.1.4") is False
+
+    # 首行不含工具名时返回空串，绝不落到次行抓取 kpathsea/pdfTeX 版本
+    other = b"pdfTeX 3.141592653-2.6-1.40.25\nhjfy-pdflatex 0.1.4\n"
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess([], returncode=0, stdout=other),
+    )
+    assert (
+        toolchain.installed_version("/bin/hjfy-pdflatex", toolchain.HJFY_PDFLATEX_SPEC)
+        == ""
+    )
+
+
+def test_uv_lock_excludes_regional_mirror_and_onnxruntime() -> None:
+    """锁文件不得硬编码区域镜像源，且 align 约束不得拉入 onnxruntime。"""
+    lock_path = Path(__file__).resolve().parents[2] / "uv.lock"
+    text = lock_path.read_text(encoding="utf-8")
+    assert "mirrors.aliyun.com" not in text
+    assert 'name = "onnxruntime"' not in text
+    assert 'name = "numpy"' not in text
+
+
+def test_ensure_or_upgrade_tool_single_flight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """双线程并发调 ``ensure_or_upgrade_tool`` 时单飞锁保证仅下载安装一次。"""
+    import threading  # noqa: PLC0415
+
+    target = tmp_path / "tools" / "hjfy-pdflatex"
+    installed = False
+    install_calls = 0
+    entered = threading.Event()
+    release = threading.Event()
+    barrier = threading.Barrier(2)
+
+    monkeypatch.setattr(
+        toolchain, "resolve_tool", lambda _n: str(target) if installed else None
+    )
+    monkeypatch.setattr(
+        toolchain, "find_managed", lambda _n: str(target) if installed else None
+    )
+    monkeypatch.setattr(
+        toolchain,
+        "installed_version",
+        lambda _p, *_a: toolchain.HJFY_PDFLATEX_SPEC.version,
+    )
+    monkeypatch.setattr(toolchain, "download_allowed", lambda: True)
+
+    def _fake_install(*_a: object, **_kw: object) -> Path:
+        nonlocal installed, install_calls
+        install_calls += 1
+        entered.set()
+        release.wait(timeout=5)
+        installed = True
+        return target
+
+    monkeypatch.setattr(toolchain, "install_tool", _fake_install)
+    results: list[toolchain.InstallOutcome] = []
+
+    def _worker() -> None:
+        barrier.wait(timeout=5)
+        results.append(toolchain.ensure_or_upgrade_tool(toolchain.HJFY_PDFLATEX_SPEC))
+
+    t1 = threading.Thread(target=_worker)
+    t2 = threading.Thread(target=_worker)
+    t1.start()
+    t2.start()
+    assert entered.wait(timeout=5)
+    release.set()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+    assert install_calls == 1
+    assert {r.status for r in results} == {"installed", "up_to_date"}
+
+
+def test_ensure_tool_reuses_outdated_managed_when_download_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``ensure_tool`` 在离线/禁下载时仍直接复用旧版托管件，不误返 ``None``。"""
+    managed = "/data/tools/hjfy-pdflatex"
+    monkeypatch.setattr(toolchain, "resolve_tool", lambda _n: managed)
+    monkeypatch.setattr(toolchain, "find_managed", lambda _n: managed)
+    monkeypatch.setattr(toolchain, "installed_version", lambda _p, *_a: "0.1.0")
+    monkeypatch.setenv("TEXLATE_NO_DOWNLOAD", "1")
+    monkeypatch.setattr(
+        toolchain,
+        "install_tool",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not download")),
+    )
+    assert toolchain.ensure_tool(toolchain.HJFY_PDFLATEX_SPEC) == managed
+
+
 # ---------------------------------------------------------------- 真实 hjfy-pdflatex 冒烟
 def _find_real_hjfy() -> str | None:
     env_bin = os.environ.get("HJFY_PDFLATEX_BIN")

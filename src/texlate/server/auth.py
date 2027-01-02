@@ -14,14 +14,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from texlate.llm.channels.routing import RoutedChannel
+    from texlate.llm.channels.routing import Cooldowns, RoutedChannel
     from texlate.llm.channels.store import ChannelStore
 
-from texlate.core.config import (
-    ENV_BASE_URL,
-    ENV_DIALECT,
-    ENV_MODEL,
-    env_raw,
+from texlate.llm.channels.credentials import (
+    credential_is_ready,
+    env_base_url,
+    env_dialect,
+    env_model,
+    lookup_env_api_key,
+    resolve_local_credential,
+    routed_key_source,
 )
 from texlate.llm.channels.routing import select_exact_route
 from texlate.llm.channels.validate import (
@@ -42,23 +45,6 @@ SALT_FILE = "server_salt"
 def env_key_for(base_url: str) -> str:
     """按 provider 映射读 env key——委托 ``xlat.client.env_key_for_url`` 单源。"""
     return env_key_for_url(base_url)
-
-
-def env_base_url() -> str:
-    """``TEXLATE_BASE_URL`` env 兜底（未配置返回空）。"""
-    return env_raw(ENV_BASE_URL)
-
-
-def env_model() -> str:
-    """``TEXLATE_MODEL`` env 兜底；非空值过 ``validate_model`` 防日志注入。"""
-    v = env_raw(ENV_MODEL)
-    return validate_model(v) if v else ""
-
-
-def env_dialect() -> str:
-    """``TEXLATE_DIALECT`` env 兜底——非空值过 ``validate_dialect``（同 env_model 口径）。"""
-    v = env_raw(ENV_DIALECT)
-    return validate_dialect(v) if v else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,7 +195,6 @@ def resolve_auth(  # noqa: PLR0913 -- 凭据四级阶梯逐级一支 + header �
     model = _resolve_field(_BYOK_SPEC["model"], header_in["model"], base_url)
     dialect = _resolve_field(_BYOK_SPEC["dialect"], header_in["dialect"], base_url)
 
-    key_spec = _BYOK_SPEC["api_key"]
     if header_in["api_key"]:
         api_key, source = header_in["api_key"], "header"
     elif mode == "server":
@@ -222,18 +207,11 @@ def resolve_auth(  # noqa: PLR0913 -- 凭据四级阶梯逐级一支 + header �
             # 畸形 TEXLATE_BASE_URL 仅视为不匹配，不升格为 400
             env_norm = ""
         env_ok = not header_in["base_url"] or (bool(env_norm) and base_url == env_norm)
-        api_key, source = "", "none"
-        if key_env_lookup is not None:
-            # 渠道专属 key_env 已绑定注册端点，不受跨端点隔离限制
-            env_name = key_env_lookup(base_url)
-            if env_name:
-                api_key = env_raw(env_name)
-                if api_key:
-                    source = "env"
-        if not api_key and env_ok:
-            api_key = key_spec.env(base_url)
-            if api_key:
-                source = "env"
+        api_key, source = lookup_env_api_key(
+            base_url,
+            key_env_lookup=key_env_lookup,
+            allow_provider_env=env_ok,
+        )
 
     return AuthContext(
         api_key=api_key,
@@ -257,12 +235,7 @@ def routed_auth(
     """将渠道路由结果转换为 ``AuthContext``（``TEXLATE_DIALECT`` 优先于渠道 protocol）。"""
     ch = routed.channel
     key = routed.api_key
-    src = routed.key_source
-    source = {
-        "channel": "channel",
-        "provider_env": "env",
-        "none": "none",
-    }.get(src, "env" if src.startswith("env:") else src)
+    source = routed_key_source(routed.key_source)
     return AuthContext(
         api_key=key,
         base_url=ch.base_url,
@@ -303,3 +276,26 @@ def pinned_auth(
         msg = "请选择已启用的渠道和该渠道的线上模型"
         raise ValueError(msg)
     return routed_auth(route, settings=settings, pinned=True)
+
+
+def auth_is_ready(auth: AuthContext, *, allow_loopback_keyless: bool = False) -> bool:
+    """判定 ``AuthContext`` 是否具备发起翻译请求的凭据条件。"""
+    return credential_is_ready(
+        auth.source, auth.base_url, allow_loopback_keyless=allow_loopback_keyless
+    )
+
+
+def local_readiness_state(
+    channels_store: ChannelStore,
+    *,
+    active_cooldowns: Cooldowns | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """返回 ``(env_override 字典, credential_ready 布尔)`` 供 ``/api/health`` 序列化。"""
+    st = resolve_local_credential(channels_store, active_cooldowns=active_cooldowns)
+    env_override: dict[str, Any] = {
+        "active": st.env_active,
+        "base_url": st.env_base_url,
+        "model": st.env_model,
+        "effective_model": st.effective_model,
+    }
+    return env_override, st.credential_ready

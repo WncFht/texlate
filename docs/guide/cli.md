@@ -2,7 +2,7 @@
 
 `texlate` 是全部功能的统一入口。各子命令的用途、常用旗标与退出码如下；随时可以用 `texlate <命令> --help` 看权威清单——文档与 help 不符时以 help 为准（发现不符欢迎提 issue）。
 
-全局旗标写在哪一级都生效：`texlate -v run ...` 与 `texlate run -v ...` 等价，子命令位置的 `-v`/`-q` 覆盖全局位。注意一个例外：`fetch -v` 是 `--version`（钉版本号）而不是 verbose。
+全局旗标写在哪一级都生效：`texlate -v run ...` 与 `texlate run -v ...` 等价，子命令位置的 `-v`/`-q` 覆盖全局位。
 
 ## fetch —— 拉取 arXiv 源码
 
@@ -50,10 +50,10 @@ texlate run <arxiv_id> --server <URL> [--model M --api-key K --base-url U] [-o �
 ## web —— 启动服务
 
 ```bash
-texlate web [--host 地址] [-p 端口] [--data-dir 目录] [--trust-tailnet]
+texlate web [--host 地址] [-p 端口] [--data-dir 目录] [--trust-tailnet] [--open/--no-open]
 ```
 
-启动 web 服务，缺省绑定 `127.0.0.1:8765`。数据目录缺省为 `TEXLATE_DATA_DIR` 或主目录下 `.texlate/`。本地形态有单实例锁：已在跑时再执行 `texlate web` 会打开浏览器指到已运行实例并退出，不会端口冲突或静默双开。日志写 `<数据目录>/logs/texlate.log`（DEBUG 级、脱敏、4MB×3 轮转）。
+启动 web 服务，缺省绑定 `127.0.0.1:8765`，并在 stderr 输出 3 行就绪摘要（服务地址、引擎/宏包态、渠道/环境变量覆盖态）。在 `local` 模式、交互 TTY、无 `SSH_CONNECTION` 且绑定本机地址时，就绪后默认自动打开浏览器（可用 `--no-open` 关闭或 `--open` 强制开启）。数据目录缺省为 `TEXLATE_DATA_DIR` 或主目录下 `.texlate/`。本地形态有单实例锁：已在跑时再执行 `texlate web` 会打开浏览器指到已运行实例并退出，不会端口冲突或静默双开。日志写 `<数据目录>/logs/texlate.log`（DEBUG 级、脱敏、4MB×3 轮转）。
 
 绑定非回环地址时 CLI 会打警告：本地形态的 API 不带鉴权，可达网段内任何人都能建任务改配置。如仅需在个人 Tailscale 内网访问本地实例，可传 `--trust-tailnet`（或设 `TEXLATE_TRUST_TAILNET=1`），在 `local` 模式下额外放行 Tailscale 来源（`100.64.0.0/10`、`fd7a:115c:a1e0::/48` 及 `*.ts.net`）。要多用户部署用 `TEXLATE_MODE=server`（此时所有写操作要求 `X-Texlate-Key` 头），详见 `web.md` 的部署一节。
 
@@ -82,7 +82,15 @@ texlate export <书.epub|书.docx> [-o 输出路径] [--model 模型] [--glossar
 
 把 EPUB/DOCX 文档翻成双语插译版：每个原文段落后跟译文段落，输出同格式文件（缺省 `{原名}_bilingual{原后缀}`）。按文件内容嗅探格式，不看后缀；带 DRM、fixed-layout 或包损坏的文档在翻译前就拒绝。中断自动留 `{输出}.state/` 续跑现场，下次同命令接着翻。
 
-需要已配置的 BYOK（`TEXLATE_API_KEY` 等，见 `byok.md`）；没配 key 时自动回落 mock 干跑并在 stderr 提示。`--mock` 或 `TEXLATE_TRANSLATOR=mock` 显式干跑；`TEXLATE_TRANSLATOR=gateway` 强制走网关（没 key 会直接报错退出 2，不静默产占位译文）。
+需要已配置的 BYOK 凭据——未设环境变量时自动复用网页配置好的 `channels.json`（也可直接设 `TEXLATE_API_KEY` 等，见 `byok.md`）；都没配时自动回落 mock 干跑并在 stderr 提示。`--mock` 或 `TEXLATE_TRANSLATOR=mock` 显式干跑；`TEXLATE_TRANSLATOR=gateway` 强制走网关（没 key 会直接报错退出 2，不静默产占位译文）。
+
+## oxide —— 离线 HTML 导出
+
+```bash
+texlate oxide <源码目录> --main <主文件> --dual <dual.json> --out <新目录> [--binary 路径]
+```
+
+利用外部 `latexml_oxide` 将已构建的 `dual.json` 离线写回双语 HTML（Linux x86_64）；无法唯一对应的块保留原文。
 
 ## share —— 译文共享包
 
@@ -97,61 +105,64 @@ texlate share unpack <包.share.zip> [-o 解包目录]
 
 ```bash
 texlate channels list
+texlate channels add [--preset P] [--name N] [--base-url U] [--model M] [--api-key K | --key-env E] [--protocol auto|openai|anthropic|responses] [--priority N] [--route/--no-route]
 texlate channels test <渠道id>
 texlate channels route [<渠道id>|auto] [模型]
+texlate channels set-effort <渠道id> <模型> <强度|default>
 ```
 
-直读数据目录 `channels.json` 的本地管理面（web 设置页渠道卡面的命令行等价物）：`list` 按优先级降序列渠道——当前路由命中的行首标 `→`，附凭据形态、模型 chips 与上次探测摘要；`test` 对指定渠道跑两段行为探针（先取模型清单验通渠道，再逐模型发真实会话判 `usable`/`placeholder_lost` 等），报告钉回渠道 `last_probe`；`route` 不带参数显示当前路由，`route <id> [模型]` 把任务钉到某渠道（可指定本地模型名），`route auto` 回按优先级自动选择。机制与边界见 `byok.md` 的「多渠道管理与路由」。
+直读数据目录 `channels.json` 的本地管理面（web 设置页渠道卡面的命令行等价物）：`list` 按优先级降序列渠道——当前路由命中的行首标 `→`，附凭据形态、模型 chips 与上次探测摘要；`add` 新增渠道（支持 `deepseek`/`openai`/`anthropic`/`qwen`/`openrouter`/`gateway`/`custom` 预设自动预填，首条默认设为路由）；`test` 对指定渠道跑两段行为探针并写回 `last_probe`；`route` 不带参数显示当前路由，`route <id> [模型]` 把任务钉到某渠道（省略模型时清空为目标渠道首个启用模型，不再继承旧渠道模型），`route auto` 回按优先级自动选择；`set-effort` 设置或清空指定模型的 Responses `reasoning_effort`。机制与边界见 `byok.md` 的「多渠道管理与路由」。
 
 ## doctor —— 环境自检
 
 ```bash
-texlate doctor
+texlate doctor [--fix]
 ```
 
-逐项检查：Python ≥3.12、`hjfy-pdflatex`、`xelatex`、CJK 字体、pdftotext、模型端点连通、数据目录可写、babeldoc、本地服务实况（与 `service status` 同探测）、渠道配置状态，每项 `ok`/`warn`/`fail`/`n/a` 加一行说明。任一 `fail` 退出码 1，否则 0。装完跑一遍、出问题跑一遍，是最快的自检手段。
+逐项检查：Python ≥3.12、`hjfy-pdflatex`、`xelatex`、`tex-packages`（基础宏包 `article.cls` / `amsmath.sty`）、CJK 字体（含无 `fc-list` 的 macOS 六槽直探）、`ghostscript`、`pdftotext`、模型端点连通、数据目录可写、`babeldoc`、本地服务实况、渠道配置状态，每项 `ok`/`warn`/`fail`/`n/a` 加一行说明及按当前 OS 定制的安装命令。`--fix` 仅幂等修复 TeXlate 托管项（创建数据目录、安装或升级托管 `hjfy-pdflatex`），不会代跑系统包管理器。任一 `fail` 退出码 1，否则 0。
 
 ## version / tools
 
 ```bash
-texlate version                # 打印版本号
-texlate tools install-hjfy     # 探测或安装 hjfy-pdflatex 引擎
+texlate version                                       # 打印版本号
+texlate tools install-hjfy [--dest 目录] [--force]    # 探测、安装或升级 hjfy-pdflatex 引擎
 ```
 
-`install-hjfy` 探测环境变量 `HJFY_PDFLATEX_BIN` / 系统 PATH / 托管件 / 缺失四态；缺失时下载钉版构建到数据目录 `tools/` 下（sha256 校验、原子落位）。已可用就报落点退出。`TEXLATE_NO_DOWNLOAD=1` 或 CI 环境下默认不自动下载（CI 里可用 `TEXLATE_NO_DOWNLOAD=0` 强制开）。
+`install-hjfy` 探测环境变量 `HJFY_PDFLATEX_BIN` / 系统 PATH / 托管件 / 缺失四态；缺失或托管件版本低于内置规格时下载钉版构建（sha256 校验、自检、原子落位并输出进度）。`--dest` 可指定非托管目标目录（如容器内 `/usr/local/bin`），`--force` 强制重新安装。`TEXLATE_NO_DOWNLOAD=1` 或 CI 环境下默认不自动下载（可用 `TEXLATE_NO_DOWNLOAD=0` 强制开）。
 
 ## 环境变量
 
 按主题分组，全部 `TEXLATE_` 前缀：
 
-| 变量                                                                                                      | 作用                                                                                                                                                            |
-| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TEXLATE_BASE_URL` / `TEXLATE_API_KEY` / `TEXLATE_MODEL` / `TEXLATE_DIALECT`                              | BYOK 四件套：端点、key、模型、方言（`auto`\|`openai`\|`anthropic`\|`responses`）                                                                                |
-| `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` / `ANTHROPIC_API_KEY` / `TEXLATE_GATEWAY_KEY` | `TEXLATE_API_KEY` 为空时按端点域名自动认读对应的专名变量；`TEXLATE_GATEWAY_KEY` 对应回环端点（127.0.0.1/localhost/::1，含缺省本地网关 `http://127.0.0.1:3033`） |
-| `TEXLATE_OFFLINE`                                                                                         | `=1` 等效 `fetch`/`run` 的 `--offline` 总闸                                                                                                                     |
-| `TEXLATE_DATA_DIR`                                                                                        | 数据目录（任务库、设置、日志、共享包、托管引擎），缺省主目录下 `.texlate/`                                                                                      |
-| `TEXLATE_LOG`                                                                                             | 日志级别 `debug`\|`info`\|`warning`\|`error`\|`off`；未给 `-v`/`-q` 旗标时生效（旗标优先于 env）                                                                |
-| `TEXLATE_LOG_FILE`                                                                                        | 额外落盘的日志文件路径；`=off` 关闭（server 入口缺省落 `<数据目录>/logs/texlate.log`）                                                                          |
-| `TEXLATE_TRANSLATOR`                                                                                      | `mock`\|`gateway` 强制翻译实现（export 与 server runner 共用）                                                                                                  |
-| `TEXLATE_FRONT_MATTER`                                                                                    | 前置内容翻译集，逗号分隔 `abstract,title,author`                                                                                                                |
-| `TEXLATE_NO_FIXLOOP` / `TEXLATE_NO_LOGFIX`                                                                | 关掉编译修复循环 / 译文归因重译                                                                                                                                 |
-| `TEXLATE_ENV_JUDGE`                                                                                       | 开启环境可译性判定（缺省关；server 侧作逐任务 `env_judge` 选项的 env 兜底）                                                                                     |
-| `TEXLATE_AUTO_GLOSSARY`                                                                                   | 自动术语抽取——仅作用于本地 `run`/pipeline（mock 占位管线）与 bench，缺省关；server/web 任务走逐任务选项 `auto_glossary`（缺省已开），此 env 在真实翻译路径无效  |
-| `TEXLATE_COMPILE_TIMEOUT`                                                                                 | server 侧编译超时秒数上限调整                                                                                                                                   |
-| `TEXLATE_MODE`                                                                                            | `server` 切多租户部署形态（写操作要 `X-Texlate-Key`；缺省 `local`）                                                                                             |
-| `TEXLATE_TRUST_TAILNET`                                                                                   | `=1` 在 `local` 模式下信任 Tailscale 内网来源（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`），等效 `texlate web --trust-tailnet`                         |
-| `TEXLATE_CACHE_SCOPE`                                                                                     | `shared`（缺省，译文缓存跨 key 共享）\| `per_key`（按 key 分桶隔离）                                                                                            |
-| `TEXLATE_SHARE_DIR`                                                                                       | 共享包发布目录（缺省 `<数据目录>/share/`）                                                                                                                      |
-| `TEXLATE_NO_DOWNLOAD`                                                                                     | 禁止自动下载 `hjfy-pdflatex` 等外部工具链                                                                                                                       |
-| `TEXLATE_CACHE`                                                                                           | CTAN 宏包 filemap 缓存根覆盖（缺省 `<数据目录>/cache`）                                                                                                         |
-| `TEXLATE_TLNET`                                                                                           | tlmgr 仓库 URL（xelatex 宏包拉取共用；缺省用 tlmgr 既有配置）                                                                                                   |
-| `TEXLATE_TLMGR_CACHE`                                                                                     | tlmgr file→pkg 搜索的跨进程落盘缓存路径（缺省缓存根下 `tlmgr-search-cache.json`）                                                                               |
-| `TEXLATE_NO_BWRAP`                                                                                        | `=1` 显式关停 bwrap 编译沙盒（坏件逃生门）                                                                                                                      |
-| `TEXLATE_NO_SEQ_MARKS`                                                                                    | `=1` 关 zh.pdf seq marked-content 注锚（缺省开；server 侧逐任务 `seq_marks` 选项同键）                                                                          |
-| `TEXLATE_NO_RESID_SWEEP`                                                                                  | `=1` 关 splice 后 zh 树残英清扫补译（缺省开；server 侧逐任务 `resid_sweep` 选项同键）                                                                           |
-| `TEXLATE_STREAM_FALLBACK`                                                                                 | `chat` 非流式路由疑似死亡（传输族/5xx）时经流式兜底补发的开关（默认关，opt-in）                                                                                 |
-| `TEXLATE_BABELDOC_TIMEOUT`                                                                                | babeldoc 整单超时秒数                                                                                                                                           |
-| `TEXLATE_SPA_DIR`                                                                                         | SPA 产物目录覆盖（缺省包内 `static/`；开发期可指 `web/dist` 直挂 `vite build --watch` 产物）                                                                    |
+| 变量                                                                                                      | 作用                                                                                                                                                              |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TEXLATE_BASE_URL` / `TEXLATE_API_KEY` / `TEXLATE_MODEL` / `TEXLATE_DIALECT`                              | BYOK 四件套：端点、key、模型、方言（`auto`\|`openai`\|`anthropic`\|`responses`）                                                                                  |
+| `OPENAI_API_KEY` / `DEEPSEEK_API_KEY` / `DASHSCOPE_API_KEY` / `ANTHROPIC_API_KEY` / `TEXLATE_GATEWAY_KEY` | `TEXLATE_API_KEY` 为空时按端点域名自动认读对应的专名变量；`TEXLATE_GATEWAY_KEY` 对应回环端点（127.0.0.1/localhost/::1，含缺省本地网关 `http://127.0.0.1:3033`）   |
+| `TEXLATE_OFFLINE`                                                                                         | `=1` 等效 `fetch`/`run` 的 `--offline` 总闸                                                                                                                       |
+| `TEXLATE_DATA_DIR`                                                                                        | 数据目录（任务库、设置、日志、共享包、托管引擎），缺省主目录下 `.texlate/`                                                                                        |
+| `TEXLATE_LOG`                                                                                             | 日志级别 `debug`\|`info`\|`warning`\|`error`\|`off`；未给 `-v`/`-q` 旗标时生效（旗标优先于 env）                                                                  |
+| `TEXLATE_LOG_FILE`                                                                                        | 额外落盘的日志文件路径；`=off` 关闭（server 入口缺省落 `<数据目录>/logs/texlate.log`）                                                                            |
+| `TEXLATE_TRANSLATOR`                                                                                      | `mock`\|`gateway` 强制翻译实现（export 与 server runner 共用）                                                                                                    |
+| `TEXLATE_FRONT_MATTER`                                                                                    | 前置内容翻译集，逗号分隔 `abstract,title,author`                                                                                                                  |
+| `TEXLATE_NO_FIXLOOP` / `TEXLATE_NO_LOGFIX`                                                                | 关掉编译修复循环 / 译文归因重译                                                                                                                                   |
+| `TEXLATE_ENV_JUDGE`                                                                                       | 开启环境可译性判定（缺省关；server 侧作逐任务 `env_judge` 选项的 env 兜底）                                                                                       |
+| `TEXLATE_AUTO_GLOSSARY`                                                                                   | 自动术语抽取——仅作用于本地 `run`/pipeline（mock 占位管线）与 bench，缺省关；server/web 任务走逐任务选项 `auto_glossary`（缺省已开），此 env 在真实翻译路径无效    |
+| `TEXLATE_COMPILE_TIMEOUT`                                                                                 | server 侧编译超时秒数上限调整                                                                                                                                     |
+| `TEXLATE_MODE`                                                                                            | `server` 切多租户部署形态（写操作要 `X-Texlate-Key`；缺省 `local`）                                                                                               |
+| `TEXLATE_TRUST_PRIVATE_PEER`                                                                              | `local` 模式下信任容器默认网关对端（`=1` 自动解析 `/proc/net/route` 默认 IPv4 网关）或显式逗号分隔的私有/链路本地 IP/CIDR；仍严守回环 `Host` 与跨站 `Origin` 校验 |
+| `TEXLATE_TRUST_TAILNET`                                                                                   | `=1` 在 `local` 模式下信任 Tailscale 内网来源（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`），等效 `texlate web --trust-tailnet`                           |
+| `TEXLATE_CACHE_SCOPE`                                                                                     | `shared`（缺省，译文缓存跨 key 共享）\| `per_key`（按 key 分桶隔离）                                                                                              |
+| `TEXLATE_SHARE_DIR`                                                                                       | 共享包发布目录（缺省 `<数据目录>/share/`）                                                                                                                        |
+| `TEXLATE_NO_DOWNLOAD`                                                                                     | 禁止自动下载 `hjfy-pdflatex` 等外部工具链                                                                                                                         |
+| `TEXLATE_CACHE`                                                                                           | CTAN 宏包 filemap 缓存根覆盖（缺省 `<数据目录>/cache`）                                                                                                           |
+| `TEXLATE_TLNET`                                                                                           | tlmgr 仓库 URL（xelatex 宏包拉取共用；缺省用 tlmgr 既有配置）                                                                                                     |
+| `TEXLATE_TLMGR_CACHE`                                                                                     | tlmgr file→pkg 搜索的跨进程落盘缓存路径（缺省缓存根下 `tlmgr-search-cache.json`）                                                                                 |
+| `TEXLATE_NO_BWRAP`                                                                                        | `=1` 显式关停 bwrap 编译沙盒（坏件逃生门）                                                                                                                        |
+| `TEXLATE_NO_SEQ_MARKS`                                                                                    | `=1` 关 zh.pdf seq marked-content 注锚（缺省开；server 侧逐任务 `seq_marks` 选项同键）                                                                            |
+| `TEXLATE_NO_RESID_SWEEP`                                                                                  | `=1` 关 splice 后 zh 树残英清扫补译（缺省开；server 侧逐任务 `resid_sweep` 选项同键）                                                                             |
+| `TEXLATE_STREAM_FALLBACK`                                                                                 | `chat` 非流式路由疑似死亡（传输族/5xx）时经流式兜底补发的开关（默认关，opt-in）                                                                                   |
+| `TEXLATE_BABELDOC_TIMEOUT`                                                                                | babeldoc 整单超时秒数                                                                                                                                             |
+| `TEXLATE_SPA_DIR`                                                                                         | SPA 产物目录覆盖（缺省包内 `static/`；开发期可指 `web/dist` 直挂 `vite build --watch` 产物）                                                                      |
 
 ## 日志与实况
 

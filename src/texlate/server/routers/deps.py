@@ -11,12 +11,14 @@ from typing import TYPE_CHECKING, Any
 
 from texlate.arxiv.fetch import DEFAULT_UA
 from texlate.core.cache import LruTtlCache
-from texlate.core.config import ENV_TRANSLATOR, env_str
+from texlate.core.config import translator_mode
+from texlate.llm.channels.credentials import is_loopback_url
 from texlate.llm.channels.validate import validate_model
 from texlate.llm.gateway.client import AuthError
 from texlate.llm.types import DEFAULT_CONCURRENCY
 from texlate.server.auth import (
     AuthContext,
+    auth_is_ready,
     env_base_url,
     env_model,
     pinned_auth,
@@ -44,6 +46,12 @@ if TYPE_CHECKING:
 #: per-IP 配额兜底桶上限，防换 key 轮转洪泛
 _IP_QUOTA_MAX_PEERS = 4096
 _AX_API = "https://api.alphaxiv.org"
+
+
+def _quota_limits(auth: AuthContext) -> tuple[int, int]:
+    """读取租户任务数与字节数配额上限（0 表示不限）。"""
+    st = auth.settings
+    return int(st.get("quota_max_tasks") or 0), int(st.get("quota_max_bytes") or 0)
 
 
 def _new_discover_client() -> httpx.AsyncClient:
@@ -112,9 +120,6 @@ class AppDeps:
     discover_overview_cache: LruTtlCache[str, dict[str, Any]] = field(
         default_factory=lambda: LruTtlCache(ttl=1800, max_entries=256)
     )
-    discover_og_cache: LruTtlCache[str, tuple[bytes, str]] = field(
-        default_factory=lambda: LruTtlCache(ttl=86400, max_entries=64)
-    )
     refs_meta_cache: LruTtlCache[str, dict[str, Any]] = field(
         default_factory=lambda: LruTtlCache(ttl=86400, max_entries=4096)
     )
@@ -137,11 +142,12 @@ class AppDeps:
         if isinstance(cached, AuthContext):
             return cached
         settings = self.settings_store.load()
+        mode = server_mode()
         try:
             auth = resolve_auth(
                 settings,
                 headers=request.headers,
-                mode=server_mode(),
+                mode=mode,
                 salt=self.salt,
                 key_env_lookup=self.channels_store.key_env_for,
             )
@@ -149,7 +155,7 @@ class AppDeps:
             raise ApiError(400, str(e), "invalid_request") from e
         if (
             auth.source != "header"
-            and server_mode() == "local"
+            and mode == "local"
             and not (env_base_url() or env_model())
         ):
             routed = self.channels_store.resolve_route()
@@ -157,7 +163,7 @@ class AppDeps:
                 auth = routed_auth(
                     routed,
                     settings=auth.settings,
-                    mode=server_mode(),
+                    mode=mode,
                     salt=self.salt,
                 )
         request.state.auth_ctx = auth
@@ -244,9 +250,7 @@ class AppDeps:
         self, auth: AuthContext, incoming_bytes: int, peer: str = ""
     ) -> None:
         """校验租户配额（叠加进程内 per-IP 兜底桶防 key 轮转），超限抛 429。"""
-        st = auth.settings
-        q_tasks = int(st.get("quota_max_tasks") or 0)
-        q_bytes = int(st.get("quota_max_bytes") or 0)
+        q_tasks, q_bytes = _quota_limits(auth)
         if not (q_tasks or q_bytes):
             return
         usage = self.store.files.tenant_usage(auth.tenant)
@@ -302,7 +306,30 @@ class AppDeps:
         if not bucket:
             self.ip_quota.pop(peer, None)
 
-    def create_and_enqueue(  # noqa: C901, PLR0912, PLR0913 -- dedup/reuse/建行阶梯 + 参数面平铺
+    def _check_cache_key_reuse(
+        self, cache_key: str, tenant: str, *, include_reusable: bool
+    ) -> tuple[dict[str, Any], int, dict[str, Any]] | None:
+        """按 ``cache_key`` 检查活跃冲突（409）、可选终态复用及 ``needs_auth`` 收编。"""
+        active = self.store.tasks.find_active_by_cache_key(cache_key)
+        if active is not None:
+            raise ApiError(
+                409,
+                f"active task {active['id']} exists",
+                "duplicate_active",
+                task_id=active["id"],
+            ) from None
+        if include_reusable:
+            # 只可直返本租户完整的任务。其他租户另建行，仍可使用共享段缓存。
+            done = self.store.tasks.find_reusable(cache_key, tenant=tenant)
+            if done is not None:
+                return done, 200, {"reused": True}
+        # needs_auth 不占唯一索引槽，须显式收编以免堆积重复死行
+        needs = self.store.tasks.find_needs_auth_by_cache_key(cache_key, tenant=tenant)
+        if needs is not None:
+            return needs, 200, {"reused": True}
+        return None
+
+    def create_and_enqueue(  # noqa: C901, PLR0913 -- dedup/reuse/建行阶梯 + 参数面平铺
         self,
         request: Request,
         *,
@@ -321,7 +348,7 @@ class AppDeps:
         """幂等/去重/复用判别后建行入队，返回 ``(row, http_status, extra_body)``。"""
         auth = self.auth(request)
         store = self.store
-        mock_env = env_str(ENV_TRANSLATOR) == "mock"
+        mock_env = translator_mode() == "mock"
         explicit_mock = mock_env or self.runner.has_translator_factory
         idem = request.headers.get("idempotency-key") or options.get("idempotency_key")
         if idem:
@@ -331,24 +358,11 @@ class AppDeps:
             options = {**options, "idempotency_key": str(idem)}
         if cache_key and prefer == "reuse":
             # shared 模式跨租户 dedup 会暴露论文存在性；需要隔离时设 TEXLATE_CACHE_SCOPE=per_key
-            active = store.tasks.find_active_by_cache_key(cache_key)
-            if active is not None:
-                raise ApiError(
-                    409,
-                    f"active task {active['id']} exists",
-                    "duplicate_active",
-                    task_id=active["id"],
-                )
-            # 只可直返本租户完整的任务。其他租户另建行，仍可使用共享段缓存。
-            done = store.tasks.find_reusable(cache_key, tenant=auth.tenant)
-            if done is not None:
-                return done, 200, {"reused": True}
-            # needs_auth 不占唯一索引槽，须显式收编以免堆积重复死行
-            needs = store.tasks.find_needs_auth_by_cache_key(
-                cache_key, tenant=auth.tenant
+            reused = self._check_cache_key_reuse(
+                cache_key, auth.tenant, include_reusable=True
             )
-            if needs is not None:
-                return needs, 200, {"reused": True}
+            if reused is not None:
+                return reused
         peer = request.client.host if request.client is not None else ""
         self.check_quota(auth, incoming_bytes, peer)
         if mock_env and kind != "share":
@@ -373,7 +387,10 @@ class AppDeps:
         }
         if auth.pinned is not None:
             config.update(channel_id=auth.channel_id, dialect=auth.dialect)
-            options["reasoning_effort"] = auth.pinned.entry.reasoning_effort
+            options = {
+                **options,
+                "reasoning_effort": auth.pinned.entry.reasoning_effort,
+            }
         options_json_checked(options)
         kw: dict[str, Any] = {
             "task_id": tid,
@@ -393,34 +410,29 @@ class AppDeps:
             row = store.create_task(**kw)
         except sqlite3.IntegrityError:
             if prefer != "fresh" and cache_key is not None:
-                # 并发撞 ACTIVE 唯一索引归一为 duplicate_active
-                active = store.tasks.find_active_by_cache_key(cache_key)
-                if active is not None:
-                    raise ApiError(
-                        409,
-                        f"active task {active['id']} exists",
-                        "duplicate_active",
-                        task_id=active["id"],
-                    ) from None
-                # 查-写窗内持槽行已迁出 ACTIVE，优先收编 needs_auth 行
-                needs = store.tasks.find_needs_auth_by_cache_key(
-                    cache_key, tenant=auth.tenant
+                # 并发撞 ACTIVE 唯一索引归一为 duplicate_active；查-写窗内持槽行迁出时收编 needs_auth
+                reused = self._check_cache_key_reuse(
+                    cache_key, auth.tenant, include_reusable=False
                 )
-                if needs is not None:
-                    return needs, 200, {"reused": True}
-                # 其余撞键（如活跃 mock 行或刚删除）放弃 dedup 键新建
-                kw["cache_key"] = None
-                row = store.create_task(**kw)
-            else:
-                kw["cache_key"] = None
-                row = store.create_task(**kw)
-        if peer and (
-            int(auth.settings.get("quota_max_tasks") or 0)
-            or (int(auth.settings.get("quota_max_bytes") or 0) and incoming_bytes > 0)
-        ):
+                if reused is not None:
+                    return reused
+            # 其余撞键（如活跃 mock 行、刚删除或 prefer=fresh）放弃 dedup 键新建
+            kw["cache_key"] = None
+            row = store.create_task(**kw)
+        q_tasks, q_bytes = _quota_limits(auth)
+        if peer and (q_tasks or (q_bytes and incoming_bytes > 0)):
             self.record_ip_quota(peer, str(row["id"]), incoming_bytes)
-        if auth.source == "none" and not explicit_mock and kind != "share":
-            # 缺 key 且非 mock/share 时直接落 needs_auth，防静默回落 mock
+        if (
+            not auth_is_ready(
+                auth,
+                allow_loopback_keyless=bool(
+                    auth.channel_id or is_loopback_url(env_base_url())
+                ),
+            )
+            and not explicit_mock
+            and kind != "share"
+        ):
+            # 缺 key 且非回环显式端点/mock/share 时直接落 needs_auth，防静默回落 mock
             row = store.transition(
                 tid, "needs_auth", force=True, message="未配置 API Key"
             )

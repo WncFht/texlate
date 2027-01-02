@@ -26,10 +26,12 @@ from texlate.server.http import (
     SelectiveGZipMiddleware,
     _allowed_local_host,
     _loopback_peer,
+    _private_peer,
     _route_path,
     _same_origin,
     _tailnet_peer,
     json_error,
+    trust_private_peer,
     trust_tailnet,
 )
 from texlate.server.routers import AppDeps, register_routers
@@ -84,8 +86,13 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     settings_store = SettingsStore(root)
     channels_store = ChannelStore(root)
-    # 缺席时写入默认渠道
+    # 缺席时初始化空渠道表
     channels_store.bootstrap()
+    if server_mode() != "server" and trust_private_peer():
+        log.warning(
+            "TEXLATE_TRUST_PRIVATE_PEER 已启用：请确保容器端口仅映射回环地址（-p 127.0.0.1:8765:8765），"
+            "切勿直接暴露到公网"
+        )
     salt = server_salt(root)
     store = Store(root / "texlate.db")
     bus = EventBus(store)
@@ -186,7 +193,9 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
             allow_tailnet = trust_tailnet()
             peer = request.client.host if request.client is not None else ""
             if not (
-                _loopback_peer(request) or (allow_tailnet and _tailnet_peer(request))
+                _loopback_peer(request)
+                or (allow_tailnet and _tailnet_peer(request))
+                or _private_peer(request)
             ):
                 return json_error(403, f"peer {peer} not allowed", "forbidden")
             host = request.headers.get("host", "")

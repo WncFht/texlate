@@ -1,7 +1,7 @@
 [project]
 name = "texlate"
 version = "0.1.1"
-description = "arXiv LaTeX 源码 → LLM 段落级翻译 → hjfy-pdflatex 重编译中文 PDF，双语对照阅读（hjfy.top 开源复现）"
+description = "Translate arXiv LaTeX papers into Chinese PDFs with bilingual side-by-side reading | arXiv 论文 LaTeX 中文重编译与双语对照阅读"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -40,14 +40,11 @@ texlate = "texlate.cli:app"
 [project.urls]
 Homepage = "https://github.com/WncFht/texlate"
 Repository = "https://github.com/WncFht/texlate"
+Documentation = "https://github.com/WncFht/texlate/tree/main/docs"
 Issues = "https://github.com/WncFht/texlate/issues"
 
 [dependency-groups]
 dev = ["markdown-it-py>=3", "pytest>=8", "pytest-asyncio>=0.24"]
-
-[[tool.uv.index]]
-url = "https://mirrors.aliyun.com/pypi/simple"
-default = true
 
 # 全仓 src/texlate 达成 ty@0.0.82 0 诊断基线（exclude 永久清空，CI 钉死）。
 [tool.ty.src]

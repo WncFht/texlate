@@ -1,0 +1,19 @@
+# TeXlate Docker Compose 示例：
+#   单机开箱：docker compose up -d
+#   团队部署：ports 改为 "8765:8765"，TEXLATE_MODE 改为 server
+#             （正式部署应前置反代配置 HTTPS 与 CORS）
+services:
+  texlate:
+    image: ghcr.io/wncfht/texlate:latest
+    # build: .  # 本地源码构建时取消注释
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      TEXLATE_MODE: local
+      TEXLATE_TRUST_PRIVATE_PEER: "1"
+    volumes:
+      - texlate-data:/data
+    restart: unless-stopped
+
+volumes:
+  texlate-data:

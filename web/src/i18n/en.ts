@@ -149,6 +149,35 @@ export const t = {
         authTip:
             "API Key required — add a channel on the settings page and retry",
         noKeyHint: "No usable channel →",
+        envOverrideNote:
+            "Startup environment variables override endpoint/model (active: {model}); web channel routing is inactive.",
+        envOverrideTag: "env",
+        readinessTitle: "One step before you translate",
+        missingTexTitle: "Missing base TeX packages",
+        missingTexHint:
+            "Install a minimal TeX Live environment first so PDFs can compile after translation:",
+        missingEngineTitle: "Compile engine not installed",
+        missingEngineHint:
+            "Install hjfy-pdflatex into the managed directory (SHA-256 verified), or use system XeLaTeX.",
+        missingEngineWinHint:
+            "Native Windows has no prebuilt hjfy-pdflatex binary; Docker or WSL2 is recommended.",
+        installEngine: "Install hjfy-pdflatex",
+        installingEngine: "Installing…",
+        installEngineOk: "Installed hjfy-pdflatex {version}",
+        installEngineFail: "Install failed: {detail}",
+        copyCmd: "Copy command",
+        cmdCopied: "Command copied",
+        cmdCopyFail: "Copy failed — select and copy manually",
+        recheck: "Recheck",
+        quickKeyTitle: "Add an API key to start translating",
+        quickKeyPreset: "Provider",
+        quickKeyPlaceholder: "Paste API key",
+        quickKeySaveVerify: "Save & verify",
+        quickKeySaving: "Verifying…",
+        quickKeyReady: "Model is ready — start translating",
+        quickKeySavedWarn: "Verification failed (not saved): {detail}",
+        quickKeyNeeded: "Enter an API key or configure a usable channel first",
+        samplePaper: "Try: {id} · {title}",
         resumeTitle: "Continue reading",
         uploadTooBig:
             "File exceeds the 80MB limit — compress it or use an arXiv ID",
@@ -569,6 +598,12 @@ export const t = {
             keyPh: "Blank keeps the stored key",
             envPh: "Env var name, e.g. MY_API_KEY",
             save: "Save channel",
+            saveAndTest: "Save & test",
+            goHomeTranslate: "Go translate →",
+            advancedOpts: "Advanced options",
+            quickPresets: "Quick provider setup",
+            envOverrideWarn:
+                "Startup environment variables override endpoint/model (active: {model}); channel routing below is inactive.",
             cancel: "Cancel",
             saveFailed: "Save failed",
             loadFailed: "Failed to load channels",

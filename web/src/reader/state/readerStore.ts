@@ -1,6 +1,6 @@
 // state/readerStore —— 阅读器核心状态仓库（Strict DAG 第 1 层，零上游控制器依赖）。
 // 收拢原 pages/Reader.tsx 数据装载 + host/paneRegistry + host/derives + 文献元数据增强 +
-// P0 #4 published_rev 原子重载与 store 托管 retranslateChunk(seq)（彻底消除 btn.click() DOM hack
+// published_rev 原子重载与 store 托管 retranslateChunk(seq)（彻底消除 btn.click() DOM hack
 // 与 retxPending 卸载泄漏）。
 
 import {
@@ -261,7 +261,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
     const paneVisible = (side: DocId) => mode() === "split" || mode() === side;
 
-    // ---------- 原子版本装载（P0 #4：revKeyOf + loadEpoch + preserveReading） ----------
+    // ---------- 原子版本装载（revKeyOf + loadEpoch + preserveReading） ----------
     let alive = true;
     let loadEpoch = 0;
     let inFlightEpoch = 0;
@@ -778,7 +778,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         void boot();
     };
 
-    // ---------- P0 #4 Store 托管单段重译（try/finally + 原子 patch + PDF 版本刷新） ----------
+    // ---------- Store 托管单段重译（try/finally + 原子 patch + PDF 版本刷新） ----------
     const isRetxPending = (seq: number): boolean => {
         retxTick();
         return retxPending.has(seq);

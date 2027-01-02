@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 // Wave 2B 全套 P0 修复 + 生命周期/懒索引回归测试：
-//   P0 #1: data-sid 冲突根治（cursor 用 data-csid，stripSentSpans 只剥 span.ens/zhs[data-sid]）+ 统一无空格中文分句
-//   P0 #2: alignment.ts 双折线（colAware 2D 仅用于 pos.x != null；pos.x == null 走 1D PAVA 严格单调，消除 0.98→0.02 跳回）
-//   P0 #3: citations.ts extractBibAtDest 原生 bottom-up Y 轴（拒绝 Y 轴倒置假命中）
-//   P0 #4: published_rev 原子重载（preserveReading 保留用户阅读态）+ store 托管 retranslateChunk try/finally（零 pending 泄漏）
-//   P0 #5: hjfy-pdflatex 多片段 /TLXC BDC 锚（pdfDestIndex 取 min(page)+完整 [begin,end]；sentalign 收集全部片段不提前 break）
-//   P0 #6: Blender overlay save/restore 不泄 globalAlpha + sWidth=0 守卫 + ctx.fill() 路径 bbox 1×1 像素采样 + detach() 完整还原
+//   - data-sid 冲突根治（cursor 用 data-csid，stripSentSpans 只剥 span.ens/zhs[data-sid]）+ 统一无空格中文分句
+//   - alignment.ts 双折线（colAware 2D 仅用于 pos.x != null；pos.x == null 走 1D PAVA 严格单调，消除 0.98→0.02 跳回）
+//   - citations.ts extractBibAtDest 原生 bottom-up Y 轴（拒绝 Y 轴倒置假命中）
+//   - published_rev 原子重载（preserveReading 保留用户阅读态）+ store 托管 retranslateChunk try/finally（零 pending 泄漏）
+//   - hjfy-pdflatex 多片段 /TLXC BDC 锚（pdfDestIndex 取 min(page)+完整 [begin,end]；sentalign 收集全部片段不提前 break）
+//   - Blender overlay save/restore 不泄 globalAlpha + sWidth=0 守卫 + ctx.fill() 路径 bbox 1×1 像素采样 + detach() 完整还原
 //   额外：SyncEngine ignoreTop 250ms TTL 过期、DomPane 失败不触发 onReady、PdfDestIndex 3 级懒扫描 ≤5 页
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -40,7 +40,7 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
-// ================================================================ P0 #1
+// ================================================================ data-sid & sentseg
 
 describe("P0 #1: data-sid 零冲突 + 统一 EN/ZH 无空格分句", () => {
     it("无空格中文按 align/sentseg 切句，哨兵写 data-csid，stripSentSpans 不误删游标哨兵", () => {
@@ -72,7 +72,7 @@ describe("P0 #1: data-sid 零冲突 + 统一 EN/ZH 无空格分句", () => {
     });
 });
 
-// ================================================================ P0 #2
+// ================================================================ alignment monotonicity
 
 describe("P0 #2: alignment.ts 双栏垂直滚动严格单调（零 0.98→0.02 回弹）", () => {
     const twoColAlignment: Alignment = {
@@ -186,7 +186,7 @@ describe("P0 #2: alignment.ts 双栏垂直滚动严格单调（零 0.98→0.02 �
     });
 });
 
-// ================================================================ P0 #4
+// ================================================================ published_rev & retranslateChunk
 
 describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", () => {
     it("revKeyOf 优先 published_rev，非终态返回 null", () => {
@@ -352,7 +352,7 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
     });
 });
 
-// ================================================================ P0 #5
+// ================================================================ TLXC BDC anchors
 
 describe("P0 #5: hjfy-pdflatex 多片段 /TLXC BDC 锚全收集", () => {
     it("PdfDestIndex.scanPage 乱序扫描仍记录最早页 min(page) 与完整 [begin, end]", async () => {
@@ -400,7 +400,7 @@ describe("P0 #5: hjfy-pdflatex 多片段 /TLXC BDC 锚全收集", () => {
     });
 });
 
-// ================================================================ P0 #6
+// ================================================================ Blender overlay
 
 describe("P0 #6: Blender 正确性 + 1×1 采样 + detach 还原", () => {
     function makeFakeCtx() {

@@ -26,6 +26,18 @@
             "allow_failure": false
         },
         {
+            "id": "prose-hygiene",
+            "command": [
+                "python3",
+                "scripts/check_prose_hygiene.py",
+                "--include-web"
+            ],
+            "modes": ["ci"],
+            "needs": [],
+            "timeout": 60,
+            "allow_failure": false
+        },
+        {
             "id": "tests",
             "command": [
                 "python3",

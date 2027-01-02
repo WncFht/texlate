@@ -109,7 +109,7 @@ def _parse_blx_author_item(item: str) -> str:
                 parts[km.group(1)] = tex_to_plain(arg[0])
     else:
         groups = split_top_braced_groups(item)
-        if len(groups) >= 4:  # noqa: PLR2004
+        if len(groups) >= 4:  # noqa: PLR2004 -- biblatex name 至少含 family/given 四组
             parts["family"] = tex_to_plain(groups[1])
             parts["given"] = tex_to_plain(groups[3])
     return " ".join(
@@ -217,7 +217,7 @@ def _scan_aux_bibcites(
                 break
             args.append(a[0])
             pos = a[1]
-        if len(args) == 5 and (key := args[1].strip()) and (num := args[4].strip()):  # noqa: PLR2004
+        if len(args) == 5 and (key := args[1].strip()) and (num := args[4].strip()):  # noqa: PLR2004 -- \abx@aux@number 固定 5 参数
             out.labels.setdefault(key, f"[{args[2].strip()}{num}]")
 
 

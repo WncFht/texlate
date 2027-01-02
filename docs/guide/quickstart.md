@@ -1,85 +1,68 @@
 # 快速上手
 
-顺序是：先装依赖和 TeX 引擎，跑一次不耗配额的 mock 干跑确认链路正常，再配好模型服务做真翻译。全程约十分钟，翻译本身的耗时取决于论文长度与模型端点。
+四步完成从零安装到译出第一篇双语 PDF：选择安装方式 → 启动服务 → 网页填 Key → 试译经典论文 `1706.03762`。不依赖模型配额的本地占位干跑已移至 [CLI 参考](cli.md#run--端到端管线)。
 
-## 前置条件
+## 第一步：选择安装方式
 
-- Python 3.12 或更高版本。
-- [uv][^uv]：包管理器（pipx/pip 亦可，命令同理替换）。
-- 一个 TeX 引擎：`hjfy-pdflatex`（推荐，单文件免配置）或系统 TeX Live 的 `xelatex`，二选一，装法见下。
-- 真翻译需要任一 OpenAI 兼容端点的 API key（自建网关或 DeepSeek、OpenAI、Anthropic、Qwen 等服务商均可），没有 key 也能跑 mock 干跑。
+### 方式一：Docker 单机（零环境依赖，推荐）
 
-## 安装
+```bash
+docker run -p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1 -v texlate-data:/data ghcr.io/wncfht/texlate:latest
+```
+
+镜像已内置前端阅读器、`hjfy-pdflatex`、常用学术宏包（含 `texlive-science` 与 `texlive-pictures`）、`xelatex`、中文字体、`ghostscript` 与 `poppler-utils`；镜像本身默认以 `TEXLATE_MODE=server` 运行，零参数单机启动推荐直接用仓库根目录的 [compose.yml](../../compose.yml)（详见 [Web 服务](web.md#多用户部署与内网访问)）。
+
+### 方式二：本机安装（uv 自动托管 Python 3.12）
+
+未安装 [uv][^uv] 时按官方指引一行安装，无需提前手动配置 Python 3.12：
 
 ```bash
 uv tool install texlate
 ```
 
-wheel 自带前端阅读器，`texlate web` 开箱即用。开发形态（改代码）走源码：`git clone https://github.com/WncFht/texlate && cd texlate && uv sync`，此后命令前加 `uv run`。
+> 边界说明：`hjfy-pdflatex` 负责原生中文重编译，但仍依赖基础 TeX Live 宏包（如 `article.cls`、`amsmath.sty`）与中文字体；并非只装单文件即可编译任意论文。
 
-## 装 TeX 引擎
+| 平台          | 最小 TeX Live 与辅助工具命令                                                                                                                                                                              | 说明                                              |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| macOS         | `brew install --cask basictex && brew install poppler ghostscript && sudo /Library/TeX/texbin/tlmgr install ctex fandol amsmath`                                                                          | 装后运行 `texlate doctor --fix` 自动安装/升级引擎 |
+| Ubuntu/Debian | `sudo apt install -y texlive-latex-base texlive-latex-recommended texlive-fonts-recommended texlive-science texlive-pictures texlive-xetex texlive-lang-chinese fonts-noto-cjk ghostscript poppler-utils` | 覆盖绝大多数 arXiv 论文宏包与中文字体             |
+| Windows       | 首推 Docker Desktop（上方方式一）；次推 WSL2 + Ubuntu 命令                                                                                                                                                | 原生 Windows 暂无 `hjfy-pdflatex` 预编译包        |
 
-推荐用内置安装器安装钉版 `hjfy-pdflatex`：
+PDF 文件上传降级通路（可选）单独安装：`uv tool install babeldoc`。
 
-```bash
-texlate tools install-hjfy
-```
-
-它把校验过 sha256 的单文件引擎放进数据目录的 `tools/` 下，不污染系统。也可以用系统包管理器装 TeX Live（需要 `xelatex` 与中文语言包，例如 Debian/Ubuntu 的 `texlive-xetex` + `texlive-lang-chinese`）。两个引擎都在时 TeXlate 会自动按论文特性路由并在必要时回退。
-
-## 自检环境
+## 第二步：自检并启动 Web 服务
 
 ```bash
-texlate doctor
-```
-
-输出逐项 `ok`/`warn`/`fail`/`n/a`：Python 版本、`hjfy-pdflatex`、`xelatex`、CJK 字体（ctex/fandol/系统中文字体任一可用）、pdftotext、模型端点连通性、数据目录可写、babeldoc、本地服务实况与渠道状态。出现 `fail` 时按该行提示修好再往下走；`warn`/`n/a` 不阻塞（例如没装 babeldoc 只影响 PDF 上传翻译，不影响 arXiv 主链路）。
-
-## 第一步：mock 干跑
-
-```bash
-texlate run 1706.03762 -w texlate-demo --keep
-```
-
-这条命令做了管线里除「调模型」以外的所有事：从 arXiv 拉取论文源码、半解析分块、用占位译文代替真翻译、注入中文排版环境、真实调 TeX 引擎编译并自动修复常见错误，最后判定产物。`-w texlate-demo --keep` 保留工作目录，编译出的 PDF 落在 `texlate-demo/` 下，文件名与论文主文档同名（这里是 `main.pdf`）。stdout 打印的 JSON 是判定报告，`status` 为 `clean` 或 `partial` 即链路打通。
-
-mock 译文的每段中文是固定占位文本，作用是使译后论文的篇幅与结构同真翻译一致——拿它确认编译链路。
-
-## 第二步：真翻译
-
-真翻译走任务队列，由 web 服务执行。先配好 key 再起服：
-
-```bash
-export TEXLATE_BASE_URL="https://api.example.com/v1"   # 换成你的 OpenAI 兼容端点
-export TEXLATE_API_KEY="sk-..."
-export TEXLATE_MODEL="模型名"
+texlate doctor --fix
 texlate web
 ```
 
-浏览器打开 `http://127.0.0.1:8765`，在输入框粘 arXiv id（还是 `1706.03762`）点翻译，等进度条走完就进双语对照阅读器。配 key 的完整细节（网页 Settings 页、请求头、端点要求）见 `byok.md`；想留在命令行，可以用瘦客户端把任务提交给正在运行的服务：
+`doctor --fix` 只幂等修复 TeXlate 托管项（创建数据目录、下载/升级经 SHA-256 校验的 `hjfy-pdflatex`），不会代跑 `apt` 或 `brew`。若需手动指定安装目录或重装，用 `texlate tools install-hjfy --dest <dir> --force`。
 
-```bash
-texlate run 1706.03762 --server http://127.0.0.1:8765 --api-key "sk-..." --model "模型名"
-```
+启动 `texlate web` 后，终端会打印 3 行就绪摘要（服务地址、编译引擎/宏包态、凭据/环境变量覆盖态）；在本地交互终端下浏览器会自动打开 `http://127.0.0.1:8765`。不希望自动弹窗时传 `--no-open`。
 
-命令结束打印任务终态并把产物下载到当前目录下的 `texlate-<id>-<任务前缀>/`。
+> 源码开发用户需先执行 `uv sync` 与 `bash scripts/build-web.sh`，之后命令前加 `uv run`。
 
-## 前端界面（可选）
+## 第三步：网页 30 秒配置 API Key
 
-发布产物（PyPI wheel、Docker 镜像）已内置前端，本节只对源码形态有效：仓库不带前端构建产物，要界面先构建一次：
+全新安装默认不预置任何模型渠道。打开首页后：
 
-```bash
-scripts/build-web.sh
-```
+- 若检测到未安装编译引擎但 TeX 宏包齐全，首页就绪条提供「一键安装 `hjfy-pdflatex`」按钮。
+- 若尚未配置凭据，首页就绪条直接展示「服务商预设 + API Key + 保存并验证」一行控件；点击后会写入标准渠道并运行一次短句探针，验证通过即自动收起就绪条。
+- 也可进入 `#/settings` 页顶部管理多个渠道（支持 DeepSeek、OpenAI、Anthropic、Qwen、自定义与本地兼容端点）。
 
-不构建时服务照常提供 API，`run --server` 与 curl 都能用，只是浏览器里看不到页面。
+> 提示：启动前若设置了 `TEXLATE_BASE_URL` 或 `TEXLATE_MODEL` 环境变量，环境变量会覆盖网页渠道路由，首页与设置页会明确提示当前真实生效的模型。
 
-## 拿到的产物
+## 第四步：试译第一篇论文
 
-LaTeX 任务的产物包括中文 PDF（`zh.pdf`）、原文 PDF（`en.pdf`，原文源码本地编译失败时缺席）、对齐数据（`dual.json`）、译后源码包（`zh-src.zip`）和编译日志；实际可下载项以任务页为准。PDF 上传任务的原文为上传文件。产物默认位于数据目录的 `tasks/<任务id>/`，清理策略见 [Web 服务](web.md#数据与故障恢复)。
+空论文库首页底部提供示例芯片 `1706.03762 · Attention Is All You Need`：点击预填编号并聚焦「翻译」按钮（不会自动提交扣费），确认后即可提交并实时查看进度。
 
-## 卡住了先看这里
+完成后自动进入双语对照阅读器，常用产物落在数据目录 `tasks/<任务id>/`：中文 PDF（`zh.pdf`）、原文 PDF（`en.pdf`，源编译失败时缺席）、对齐数据（`dual.json`）、译后源码包（`zh-src.zip`）与编译日志（`compile.log`）。
 
-`doctor` 有 `fail` 项时按提示修环境；arXiv 拉取失败时检查网络，已缓存论文可使用 `--offline`。编译失败见 [故障恢复](web.md#数据与故障恢复)。本地 mock 会产出占位文本；Web 缺凭据则进入 `needs_auth`，配置见 [BYOK](byok.md)。
+## 常见问题
+
+- **`doctor` 报告缺少 TeX 宏包**：复制对应系统的一行安装命令执行，或改用 Docker 镜像。
+- **arXiv 拉取失败**：检查网络或代理；已缓存论文可传 `--offline`。
+- **想从命令行提交任务**：运行 `texlate run 1706.03762 --server http://127.0.0.1:8765`。
 
 [^uv]: Astral. uv 安装文档。[docs.astral.sh](https://docs.astral.sh/uv/getting-started/installation/)

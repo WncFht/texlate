@@ -34,6 +34,111 @@
     color: var(--fg);
 }
 
+/* ---------- 首页就绪引导条与示例芯片 ---------- */
+
+.home-readiness {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-lg);
+    font-size: 13px;
+}
+
+.readiness-env {
+    margin: 0;
+    color: var(--fg-muted);
+    font-size: 12.5px;
+}
+
+.readiness-item {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.readiness-item + .readiness-item {
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+}
+
+.readiness-copy {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    color: var(--fg);
+}
+
+.readiness-copy span {
+    font-size: 12.5px;
+    color: var(--fg-muted);
+}
+
+.readiness-cmd-row,
+.readiness-actions,
+.readiness-key-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.readiness-cmd-row code {
+    flex: 1 1 260px;
+    min-width: 0;
+    padding: 6px 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--fg);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+.readiness-key-row .auth-key-input {
+    flex: 1 1 200px;
+    min-width: 0;
+}
+
+.home-sample {
+    display: flex;
+    justify-content: center;
+    margin: 12px 0 0;
+}
+
+.home-sample-chip {
+    padding: 5px 12px;
+    font-size: 12.5px;
+    font-family: var(--font-ui);
+    color: var(--fg-muted);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--r-pill);
+    cursor: pointer;
+    transition:
+        color var(--dur-fast) var(--ease),
+        border-color var(--dur-fast) var(--ease),
+        background-color var(--dur-fast) var(--ease);
+}
+
+.home-sample-chip:hover {
+    color: var(--accent-hover);
+    border-color: var(--accent);
+    background: var(--bg-subtle);
+}
+
+.home-sample-chip:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px var(--ring);
+}
+
 /* ---------- 一体化复合输入台 ---------- */
 
 .arxiv-form {
@@ -908,7 +1013,8 @@
     .home-active-dot,
     .health.checking .dot,
     .up-bar.indet i,
-    .up-bar i {
+    .up-bar i,
+    .home-sample-chip {
         transition: none;
         animation: none;
     }

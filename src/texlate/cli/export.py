@@ -41,7 +41,10 @@ def export(
         ),
     ] = None,
     model: Annotated[
-        str | None, typer.Option("--model", help="模型名（缺省 TEXLATE_MODEL）")
+        str | None,
+        typer.Option(
+            "--model", help="模型名（缺省依次取 TEXLATE_MODEL / channels.json）"
+        ),
     ] = None,
     glossary: Annotated[
         Path | None,
@@ -94,12 +97,16 @@ def export(
 
 
 def _export_translator(model: str | None, *, mock: bool) -> Translator:
-    """按 env/key 构造网关翻译器；未配置 key 且未强指定 gateway 时回落 Mock。"""
+    """按环境变量或 ``channels.json``（含回环无 Key 渠道）构造网关翻译器；缺凭据回落 Mock。"""
+    from texlate.core.fs import data_root  # noqa: PLC0415 -- 重依赖延迟导入
+    from texlate.llm.channels import ChannelStore  # noqa: PLC0415 -- 同上延迟导入
+    from texlate.llm.channels.credentials import (  # noqa: PLC0415 -- 同源凭据判定
+        resolve_local_credential,
+    )
     from texlate.llm.gateway.client import (  # noqa: PLC0415 -- 重依赖延迟导入
         DEFAULT_BASE_URL,
         DEFAULT_MODEL,
         ChatClient,
-        env_credentials,
     )
     from texlate.llm.mock import MockTranslator  # noqa: PLC0415 -- 重依赖延迟导入
     from texlate.llm.translator import (  # noqa: PLC0415 -- 重依赖延迟导入
@@ -107,7 +114,6 @@ def _export_translator(model: str | None, *, mock: bool) -> Translator:
     )
 
     force = translator_mode()
-    env_url, api_key, env_model, env_dialect = env_credentials()
     if mock or force == "mock":
         return MockTranslator()  # 显式干跑优先于 env 矛盾检查
     if force and force not in TRANSLATOR_MODES:
@@ -116,25 +122,27 @@ def _export_translator(model: str | None, *, mock: bool) -> Translator:
             err=True,
         )
         raise typer.Exit(2)
-    if force == "gateway" and not api_key:
+
+    cred = resolve_local_credential(ChannelStore(data_root()))
+    if force == "gateway" and not cred.credential_ready:
         typer.echo(
-            f"{ENV_TRANSLATOR}=gateway 需要 TEXLATE_API_KEY（缺 key 的网关翻译必败）",
+            f"{ENV_TRANSLATOR}=gateway 需要 TEXLATE_API_KEY 或已配置 channels.json（缺 key 的网关翻译必败）",
             err=True,
         )
         raise typer.Exit(2)
-    if not api_key:
+    if not cred.credential_ready:
         typer.echo(
-            "未配置 TEXLATE_API_KEY——按 MockTranslator 干跑（占位译文、不触网）",
+            "未配置 TEXLATE_API_KEY 或可用渠道——按 MockTranslator 干跑（占位译文、不触网）",
             err=True,
         )
         return MockTranslator()
     return GatewayTranslator(
         ChatClient(
-            env_url or DEFAULT_BASE_URL,
-            api_key,
-            dialect=env_dialect,
+            cred.effective_base_url or DEFAULT_BASE_URL,
+            cred.api_key,
+            dialect=cred.dialect,
         ),
-        model or env_model or DEFAULT_MODEL,
+        model or cred.effective_model or DEFAULT_MODEL,
     )
 
 

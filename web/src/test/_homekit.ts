@@ -42,9 +42,32 @@ export const EMPTY_CHANNELS = {
 
 /** Home 面 api 成员的兜底桩返回值——未声明成员不得穿透 ...mod.api 打真
  *  fetch（settingsStore.refresh 的 getChannels 轮询即一例真泄漏） */
+const DEFAULT_HEALTH = {
+    ok: true,
+    mode: "local",
+    version: "t",
+    commit: "abc",
+    started_at: "2026-01-01T00:00:00Z",
+    data_dir: "/tmp",
+    platform: "linux",
+    compilers: {
+        "hjfy-pdflatex": true,
+        xelatex: true,
+        babeldoc: false,
+        tex_packages: true,
+    },
+    env_override: {
+        active: false,
+        base_url: false,
+        model: false,
+        effective_model: "",
+    },
+    ready: { compiler: true, credential: true },
+};
+
 const HOME_API_DEFAULTS: Record<string, () => unknown> = {
     tasks: () => [],
-    health: () => ({ ok: true, mode: "local", version: "t", compilers: {} }),
+    health: () => DEFAULT_HEALTH,
     getSettings: () => ({}),
     putSettings: () => ({}),
     getChannels: () => EMPTY_CHANNELS,
@@ -81,12 +104,7 @@ export function resetHomeMocks(mocks: Record<string, Mock>) {
     for (const m of Object.values(mocks)) m.mockReset();
     // api.tasks 返裸数组（非 {tasks} 信封——rest.ts 翻页已拍平）
     mocks.tasks?.mockResolvedValue([]);
-    mocks.health?.mockResolvedValue({
-        ok: true,
-        mode: "local",
-        version: "t",
-        compilers: {},
-    });
+    mocks.health?.mockResolvedValue(DEFAULT_HEALTH);
     mocks.getSettings?.mockResolvedValue({});
     mocks.putSettings?.mockResolvedValue({});
     mocks.getChannels?.mockResolvedValue(EMPTY_CHANNELS);

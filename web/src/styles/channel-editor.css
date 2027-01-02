@@ -25,6 +25,51 @@
         font-weight: 400;
     }
 
+    .ch-advanced {
+        padding: 10px 12px;
+        background: color-mix(in srgb, var(--bg-subtle) 50%, var(--bg-surface));
+        border: 1px solid var(--border);
+        border-radius: var(--r-md);
+    }
+
+    .ch-advanced summary {
+        cursor: pointer;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--fg-muted);
+    }
+
+    .ch-advanced-body {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        margin-top: 12px;
+    }
+
+    .ch-empty-presets {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding: 14px;
+        margin-top: 6px;
+        background: var(--bg-subtle);
+        border: 1px solid var(--border);
+        border-radius: var(--r-md);
+    }
+
+    .ch-empty-presets p {
+        margin: 0;
+        font-size: 13px;
+    }
+
+    .ch-preset-grid {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        font-size: 12.5px;
+    }
+
     .ch-drawer .ch-model-hint {
         font-size: 13px;
         color: var(--warning);

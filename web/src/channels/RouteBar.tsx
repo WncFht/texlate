@@ -67,51 +67,59 @@ export default function RouteBar(props: {
                     <span class="unavailable">{ep().activeCooling}</span>
                 </Show>
             </div>
-            <div class="ch-route">
-                <span class="ch-route-label">{ep().route}</span>
-                <select
-                    ref={(el) => (routeSelEl = el)}
-                    class="tx-select"
-                    aria-label={ep().route}
-                    value={selVal()}
-                    disabled={props.busy}
-                    onChange={(e) => void onChange(e.currentTarget.value)}
-                >
-                    <option value="auto">{ep().routeAuto}</option>
-                    <For each={props.channels.filter((c) => c.enabled)}>
-                        {(c) => (
-                            <optgroup label={c.name || c.id}>
-                                <option value={`${c.id}|`}>
-                                    {fmt(ep().chAuto, { name: c.name || c.id })}
-                                </option>
-                                <For each={c.models.filter((m) => m.enabled)}>
-                                    {(m) => (
-                                        <option value={`${c.id}|${m.model}`}>
-                                            {c.name || c.id} · {chipText(m)}
-                                        </option>
-                                    )}
-                                </For>
-                            </optgroup>
-                        )}
-                    </For>
-                    <Show when={!known()}>
-                        <option value={selVal()} disabled>
-                            {synthLabel()}
-                        </option>
-                    </Show>
-                </select>
-                <Show when={selVal() !== "auto"}>
-                    <button
-                        type="button"
-                        class="btn-ghost"
+            <Show when={props.channels.length > 1 || !known()}>
+                <div class="ch-route">
+                    <span class="ch-route-label">{ep().route}</span>
+                    <select
+                        ref={(el) => (routeSelEl = el)}
+                        class="tx-select"
+                        aria-label={ep().route}
+                        value={selVal()}
                         disabled={props.busy}
-                        onClick={() => void onChange("auto")}
+                        onChange={(e) => void onChange(e.currentTarget.value)}
                     >
-                        {ep().useAuto}
-                    </button>
-                </Show>
-            </div>
-            <div class="muted ch-route-hint">{ep().routeHint}</div>
+                        <option value="auto">{ep().routeAuto}</option>
+                        <For each={props.channels.filter((c) => c.enabled)}>
+                            {(c) => (
+                                <optgroup label={c.name || c.id}>
+                                    <option value={`${c.id}|`}>
+                                        {fmt(ep().chAuto, {
+                                            name: c.name || c.id,
+                                        })}
+                                    </option>
+                                    <For
+                                        each={c.models.filter((m) => m.enabled)}
+                                    >
+                                        {(m) => (
+                                            <option
+                                                value={`${c.id}|${m.model}`}
+                                            >
+                                                {c.name || c.id} · {chipText(m)}
+                                            </option>
+                                        )}
+                                    </For>
+                                </optgroup>
+                            )}
+                        </For>
+                        <Show when={!known()}>
+                            <option value={selVal()} disabled>
+                                {synthLabel()}
+                            </option>
+                        </Show>
+                    </select>
+                    <Show when={selVal() !== "auto"}>
+                        <button
+                            type="button"
+                            class="btn-ghost"
+                            disabled={props.busy}
+                            onClick={() => void onChange("auto")}
+                        >
+                            {ep().useAuto}
+                        </button>
+                    </Show>
+                </div>
+                <div class="muted ch-route-hint">{ep().routeHint}</div>
+            </Show>
         </div>
     );
 }

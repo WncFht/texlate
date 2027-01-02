@@ -30,9 +30,12 @@ from texlate.server.http.security import (
     _exposed_bind_warning,
     _loopback_bind,
     _loopback_peer,
+    _private_peer,
     _same_origin,
     _tailnet_peer,
+    trust_private_peer,
     trust_tailnet,
+    trusted_private_networks,
 )
 
 __all__ = [
@@ -51,6 +54,7 @@ __all__ = [
     "_loopback_bind",
     "_loopback_peer",
     "_parse_multipart",
+    "_private_peer",
     "_probe_git_commit",
     "_require_file_part",
     "_route_path",
@@ -59,5 +63,7 @@ __all__ = [
     "build_accepted",
     "json_error",
     "options_json_checked",
+    "trust_private_peer",
     "trust_tailnet",
+    "trusted_private_networks",
 ]

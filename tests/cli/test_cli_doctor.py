@@ -178,7 +178,7 @@ def test_help() -> None:
 
 class TestDoctor:
     def test_all_ok(self, tmp_path: Path, doctor_env: pytest.MonkeyPatch) -> None:
-        """全绿基线：10 项全 ok（渠道档 + httpx 桩 200），exit 0。"""
+        """全绿基线：12 项全 ok（渠道档 + httpx 桩 200），exit 0。"""
         _write_channels(tmp_path / "data", _GW_URL, _GW_KEY)
         doctor_env.setattr(
             doctor_mod,
@@ -207,7 +207,9 @@ class TestDoctor:
             "python",
             "hjfy-pdflatex",
             "xelatex",
+            "tex-packages",
             "cjk-fonts",
+            "ghostscript",
             "pdftotext",
             "gateway",
             "data-dir",
@@ -268,7 +270,23 @@ class TestDoctor:
         assert "托管件 /data/tools/hjfy-pdflatex" in r.stdout
 
     def test_cjk_fonts_na(self, doctor_env: pytest.MonkeyPatch) -> None:
-        """kpsewhich/fc-list 双缺 → n/a。"""
+        """kpsewhich/fc-list 与 hjfy 字体槽全空 → n/a。"""
+        doctor_env.setattr(
+            doctor_mod,
+            "find_tool",
+            lambda n: None if n in ("kpsewhich", "fc-list") else f"/fake/{n}",
+        )
+        doctor_env.setattr(
+            doctor_mod, "_doc_hjfy_cjk_slots", lambda: (0, ["HJFY_CJK_SERIF"])
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        assert _statuses(r.stdout)["cjk-fonts"] == "n/a"
+
+    def test_cjk_fonts_macos_hjfy_slots_ok(
+        self, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """无 kpsewhich/fc-list（如原生 macOS）但 hjfy 6 槽命中 → ok。"""
         doctor_env.setattr(
             doctor_mod,
             "find_tool",
@@ -276,7 +294,51 @@ class TestDoctor:
         )
         r = _RUNNER.invoke(app, ["doctor"])
         assert r.exit_code == 0, r.output
-        assert _statuses(r.stdout)["cjk-fonts"] == "n/a"
+        assert _statuses(r.stdout)["cjk-fonts"] == "ok"
+        assert "hjfy 6/6 槽" in r.stdout
+
+    def test_doctor_fix_installs_missing_hjfy(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """``doctor --fix`` 仅修复托管项（创建数据目录 + 安装缺失的 hjfy-pdflatex）。"""
+        doctor_env.setattr(toolchain, "resolve_tool", lambda _n: None)
+        doctor_env.setattr(toolchain, "download_allowed", lambda: True)
+        seen: list[str] = []
+
+        def _fake_install(spec: toolchain.ToolSpec, **_kw: object) -> Path:
+            seen.append(spec.name)
+            return tmp_path / "tools" / spec.name
+
+        doctor_env.setattr(toolchain, "install_tool", _fake_install)
+        r = _RUNNER.invoke(app, ["doctor", "--fix"])
+        assert "fix: 已安装 hjfy-pdflatex" in r.stdout
+        assert seen == ["hjfy-pdflatex"]
+        assert (tmp_path / "data").is_dir()
+
+    def test_cjk_fonts_macos_ctex_without_fclist_hjfy_ok(
+        self, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """有 ctex 但无 fc-list（原生 macOS）且 hjfy 6 槽齐备 → ok。"""
+        doctor_env.setattr(
+            doctor_mod,
+            "find_tool",
+            lambda n: None if n == "fc-list" else f"/fake/{n}",
+        )
+
+        def _kpsewhich(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
+            if argv[1] == "ctex.sty":
+                return _cp(stdout=b"/texmf/ctex.sty\n")
+            return _cp()
+
+        doctor_env.setattr(
+            subprocess,
+            "run",
+            _fake_run({"kpsewhich": _kpsewhich}, default=b"t 1.0\n"),
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        assert _statuses(r.stdout)["cjk-fonts"] == "ok"
+        assert "ctex 在且系统字体直探就绪" in r.stdout
 
     def test_cjk_fonts_warn(self, doctor_env: pytest.MonkeyPatch) -> None:
         """可探但全空（kpsewhich 无 ctex/fandol + fc-list 无 zh）→ warn。"""
@@ -403,6 +465,83 @@ class TestDoctor:
         assert r.exit_code == 0, r.output
         assert _statuses(r.stdout)["gateway"] == "ok"
         assert seen == [f"{_GW_URL}/v1/models"]
+
+    def test_gateway_env_key_only_probes_default_base(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """仅设 TEXLATE_API_KEY（无 BASE_URL 与渠道）时仍与 health 同源探活默认端点。"""
+        from texlate.llm.gateway.client import DEFAULT_BASE_URL  # noqa: PLC0415
+
+        doctor_env.setenv("TEXLATE_API_KEY", _GW_KEY)
+        doctor_env.setattr(
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+        )
+        seen: list[str] = []
+
+        def _get(url: str, **_kw: object) -> httpx.Response:
+            seen.append(url)
+            return httpx.Response(200, json={"data": []})
+
+        doctor_env.setattr(httpx, "get", _get)
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        assert _statuses(r.stdout)["gateway"] == "ok"
+        assert seen == [f"{DEFAULT_BASE_URL.rstrip('/')}/v1/models"]
+
+    def test_gateway_cooling_warns(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """启用渠道全在冷却中 → gateway 与 channels 均判 warn 并提示冷却。"""
+        from texlate.llm import channels as ch  # noqa: PLC0415
+
+        cd = ch.Cooldowns()
+        cd.mark("ch-gw", "", 300.0)
+        doctor_env.setattr(ch, "cooldowns", cd)
+        doctor_env.setattr(ch.routing, "cooldowns", cd)
+        _write_channels(tmp_path / "data", _GW_URL, _GW_KEY)
+        doctor_env.setattr(
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        st = _statuses(r.stdout)
+        assert st["gateway"] == "warn"
+        assert st["channels"] == "warn"
+        assert "冷却中" in r.stdout
+
+    def test_gateway_remote_keyless_200_warns(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """远端渠道无 Key 且 /v1/models 匿名 200 → gateway 判 warn 而非 ok。"""
+        _write_channels(tmp_path / "data", _GW_URL, "")
+        doctor_env.setattr(
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+        )
+        doctor_env.setattr(
+            httpx, "get", lambda *_a, **_kw: httpx.Response(200, json={"data": []})
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        assert _statuses(r.stdout)["gateway"] == "warn"
+        assert "未配置 API Key" in r.stdout
+
+    def test_channels_env_missing_key_warns(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """``TEXLATE_BASE_URL`` 指向远端但无 Key → channels 判 warn。"""
+        _write_channels(tmp_path / "data", _GW_URL, _GW_KEY)
+        doctor_env.setenv("TEXLATE_BASE_URL", "https://override.example")
+        doctor_env.setattr(
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+        )
+        doctor_env.setattr(
+            httpx, "get", lambda *_a, **_kw: httpx.Response(200, json={"data": []})
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        st = _statuses(r.stdout)
+        assert st["gateway"] == "warn"
+        assert st["channels"] == "warn"
 
     def test_data_dir_unwritable_fail(
         self, tmp_path: Path, doctor_env: pytest.MonkeyPatch

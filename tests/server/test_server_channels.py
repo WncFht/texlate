@@ -19,7 +19,6 @@ from pydantic import ValidationError
 
 from texlate.llm import channels as ch
 from texlate.llm.channels import probe as probe_mod
-from texlate.llm.gateway.client import DEFAULT_BASE_URL, DEFAULT_MODEL, PROVIDER_KEY_ENV
 from texlate.llm.gateway.dialects import ChatResult, Usage
 from texlate.llm.gateway.errors import (
     AuthError,
@@ -274,6 +273,45 @@ class TestSaveRules:
         store.save([_channel(api_key="sk-old")])
         out = store.save([_channel(api_key="", name="renamed")])
         assert _saved_channels(out)[0].api_key == "sk-old"
+
+    def test_base_url_change_drops_old_api_key(self, store: ch.ChannelStore) -> None:
+        """修改归一化 base_url 且未提交新 api_key 时，绝不继承旧端点内联 key。"""
+        store.save([_channel(base_url="https://api.deepseek.com", api_key="sk-old")])
+        out = store.save([_channel(base_url="https://evil.example/v1", api_key="")])
+        assert _saved_channels(out)[0].api_key == ""
+        # 仅尾部斜杠差异（归一化后同端点）仍保留旧 key
+        store.save([_channel(base_url="https://api.deepseek.com", api_key="sk-keep")])
+        same = store.save([_channel(base_url="https://api.deepseek.com/", api_key="")])
+        assert _saved_channels(same)[0].api_key == "sk-keep"
+
+    def test_base_url_change_drops_old_key_env(self, store: ch.ChannelStore) -> None:
+        """修改归一化 base_url 且未提交新 key_env 时，绝不继承旧端点环境变量引用。"""
+        store.save(
+            [
+                _channel(
+                    base_url="https://api.deepseek.com",
+                    api_key="",
+                    key_env="DEEPSEEK_API_KEY",
+                )
+            ]
+        )
+        changed = store.save(
+            [_channel(base_url="https://evil.example/v1", api_key="", key_env="")]
+        )
+        assert _saved_channels(changed)[0].key_env == ""
+        store.save(
+            [
+                _channel(
+                    base_url="https://api.deepseek.com",
+                    api_key="",
+                    key_env="DEEPSEEK_API_KEY",
+                )
+            ]
+        )
+        same = store.save(
+            [_channel(base_url="https://api.deepseek.com/", api_key="", key_env="")]
+        )
+        assert _saved_channels(same)[0].key_env == "DEEPSEEK_API_KEY"
 
     def test_explicit_switch_clears_other(self, store: ch.ChannelStore) -> None:
         store.save([_channel(api_key="sk-old")])
@@ -592,17 +630,12 @@ class TestPydanticSchema:
 
 
 class TestBootstrap:
-    """``bootstrap()``：缺席时播种内建网关渠道（纯净 v2，零历史迁移）。"""
+    """``bootstrap()``：全新安装落盘空渠道列表，不播种本机网关。"""
 
-    def test_seeds_default_when_empty(self, store: ch.ChannelStore) -> None:
+    def test_seeds_empty_when_absent(self, store: ch.ChannelStore) -> None:
         assert store.bootstrap() is True
         data = store.load()
-        assert len(data.channels) == 1
-        c = data.channels[0]
-        assert c.id == "default"
-        assert c.base_url == DEFAULT_BASE_URL
-        assert c.models[0].model == DEFAULT_MODEL
-        assert c.key_env == PROVIDER_KEY_ENV["gateway"]
+        assert data.channels == []
         assert data.route == ch.RouteConfig(channel_id="auto", model="")
 
     def test_noop_when_file_exists(self, store: ch.ChannelStore) -> None:
@@ -620,7 +653,7 @@ class TestBootstrap:
         )
         assert store.load().channels == []
         assert store.bootstrap() is True
-        assert [c.id for c in store.load().channels] == ["default"]
+        assert store.load().channels == []
 
 
 class TestPublicChannel:

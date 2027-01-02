@@ -24,6 +24,7 @@ import { hrefOf, navigate } from "../router";
 import ActiveLine from "../home/ActiveLine";
 import HealthLine from "../home/HealthLine";
 import OptionsForm from "../home/OptionsForm";
+import ReadinessBar from "../home/ReadinessBar";
 import ResumeReading from "../home/ResumeReading";
 import SuggestList from "../home/SuggestList";
 import UploadBar from "../home/UploadBar";
@@ -33,7 +34,7 @@ import { createHomeOptions } from "../home/options";
 import { createHomeSubmit } from "../home/submit";
 import { createHomeSuggest } from "../home/search";
 import { createHomeUpload, UPLOAD_EXTS } from "../home/upload";
-import { t } from "../i18n";
+import { fmt, t } from "../i18n";
 import { settingsStore } from "../stores/settings";
 import { taskStore } from "../stores/tasks";
 
@@ -55,6 +56,7 @@ export default function Home(props: {
     // id 解析失败态：aria-invalid 只标格式错，服务端错误不占位
     const [idBad, setIdBad] = createSignal(false);
     let fileInput!: HTMLInputElement;
+    let quickKeyInput: HTMLInputElement | undefined;
     // 在飞请求不随卸载取消（幂等键保证服务端只收一单）——但落地后不得再
     // openRes 劫持用户已切走的路由；alive 守一切提交后副作用
     let alive = true;
@@ -150,7 +152,29 @@ export default function Home(props: {
         return false;
     };
     const submit = () => {
-        if (!needsChoice() && modelValid()) void sub.run();
+        if (needsChoice() || !modelValid()) return;
+        // 先校验 arXiv ID 格式，避免对无效输入误提示缺少 API Key
+        if (!parseArxivId(arxivId())) {
+            void sub.run();
+            return;
+        }
+        const lh = hh.health();
+        const missingCred =
+            !settingsStore.serverMode() &&
+            !opts.optKey().trim() &&
+            (lh?.mode === "local" && lh.ready
+                ? !lh.ready.credential
+                : settingsStore.hasCredential() === false);
+        if (missingCred && quickKeyInput?.isConnected) {
+            setError(t.home.quickKeyNeeded);
+            quickKeyInput.scrollIntoView?.({
+                behavior: "smooth",
+                block: "center",
+            });
+            quickKeyInput.focus();
+            return;
+        }
+        void sub.run();
     };
     const up = createHomeUpload({
         busy,
@@ -227,6 +251,15 @@ export default function Home(props: {
                 <header class="home-title">
                     <h1>{t.home.heading}</h1>
                 </header>
+                <ReadinessBar
+                    hh={hh}
+                    oneOffKey={opts.optKey()}
+                    keyInputRef={(el) => (quickKeyInput = el)}
+                    onReadyFocus={() => {
+                        if (error() === t.home.quickKeyNeeded) setError("");
+                        submitBtn?.focus();
+                    }}
+                />
                 <form
                     class="arxiv-form"
                     onSubmit={(e) => {
@@ -363,6 +396,29 @@ export default function Home(props: {
                         }}
                     />
                 </form>
+                <Show
+                    when={taskStore.tasks().length === 0 && !arxivId().trim()}
+                >
+                    <div class="home-sample">
+                        <button
+                            type="button"
+                            class="home-sample-chip"
+                            onClick={() => {
+                                setArxivId("1706.03762");
+                                if (idBad()) {
+                                    setIdBad(false);
+                                    setError("");
+                                }
+                                submitBtn?.focus();
+                            }}
+                        >
+                            {fmt(t.home.samplePaper, {
+                                id: "1706.03762",
+                                title: "Attention Is All You Need",
+                            })}
+                        </button>
+                    </div>
+                </Show>
                 <p class="home-drop-note">{t.home.dropHint}</p>
                 <Show when={error()}>
                     <p class="form-error" role="alert">
@@ -408,14 +464,13 @@ export default function Home(props: {
                         </div>
                     )}
                 </Show>
-                {/* 渠道路由无可生效渠道且用户未填 BYOK 时的软提示——不禁钮：
-                    hasCredential()=undefined（未加载/server 形态）不闸，
-                    auth 失败才落上面的富错误面 */}
+                {/* 仅在未展示内联 ReadinessBar 时显示简短缺 Key 链接兜底 */}
                 <Show
                     when={
                         settingsStore.hasCredential() === false &&
                         !opts.optKey().trim() &&
-                        !authErr()
+                        !authErr() &&
+                        hh.health()?.mode !== "local"
                     }
                 >
                     <p class="home-nokey">

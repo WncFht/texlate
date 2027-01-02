@@ -78,7 +78,9 @@
     "share_pack_failed",
     "share_pack_rejected",
     "share_verify",
-    "share_miss"
+    "share_miss",
+    "download_disabled",
+    "install_failed"
   ],
   "FEED_INTERVALS": [
     "3 Days",

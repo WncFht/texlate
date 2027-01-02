@@ -86,6 +86,8 @@ export const ERROR_CODES = [
   "share_pack_rejected",
   "share_verify",
   "share_miss",
+  "download_disabled",
+  "install_failed",
 ] as const;
 
 export const FEED_INTERVALS = [

@@ -14,10 +14,12 @@ import {
     api,
     apiErrText,
     type Channel,
+    type ChannelPreset,
     type ChannelWrite,
     type ProbeReport,
 } from "../api/client";
 import Dialog from "../components/Dialog";
+import Link from "../components/Link";
 import { colonJoin, fmt, labelColon, t } from "../i18n";
 import { settingsStore } from "../stores/settings";
 import { toast } from "../stores/toastStore";
@@ -28,6 +30,7 @@ import RouteBar from "./RouteBar";
 import SortModal from "./SortModal";
 import {
     blankDraft,
+    blankModel,
     draftOf,
     draftToWrite,
     PRIORITY_STEP,
@@ -54,6 +57,7 @@ export default function ChannelsPanel(
     const [testId, setTestId] = createSignal("");
     const [sortIds, setSortIds] = createSignal<string[] | null>(null);
     const [delTarget, setDelTarget] = createSignal<Channel | null>(null);
+    const [showGoHome, setShowGoHome] = createSignal(false);
     // 弹层内联错误——<dialog> top layer 会遮蔽外层 .form-msg，须在弹窗内部直接呈现
     const [drawerErr, setDrawerErr] = createSignal("");
     const [sortErr, setSortErr] = createSignal("");
@@ -133,6 +137,8 @@ export default function ChannelsPanel(
         if (busy()) return false;
         setBusy("route");
         setMsg("");
+        setMsgErr(false);
+        setShowGoHome(false);
         try {
             await settingsStore.setChannelRoute({ channel_id, model });
             toast.ok(ep().routeSaved);
@@ -151,6 +157,8 @@ export default function ChannelsPanel(
         if (busy()) return;
         setBusy(c.id);
         setMsg("");
+        setMsgErr(false);
+        setShowGoHome(false);
         try {
             await saveTable(
                 channels().map((x) => ({
@@ -171,6 +179,8 @@ export default function ChannelsPanel(
         if (!c || busy()) return;
         setBusy(c.id);
         setMsg("");
+        setMsgErr(false);
+        setShowGoHome(false);
         setDelErr("");
         try {
             await saveTable(
@@ -190,13 +200,31 @@ export default function ChannelsPanel(
         }
     };
 
-    const saveDraft = async () => {
+    const openPreset = (p: ChannelPreset) => {
+        setDrawerErr("");
+        setInitialSection("basic");
+        setDraft({
+            ...blankDraft(),
+            preset: p.id,
+            name: p.name,
+            base_url: p.base_url,
+            protocol: p.protocol,
+            key_env: p.key_env,
+            models: p.models.length
+                ? [{ ...blankModel(), model: p.models[0] }]
+                : [],
+        });
+    };
+
+    const saveDraft = async (testAfter = false) => {
         const d = draft();
         if (!d || busy()) return;
         setBusy("draft");
         setMsg("");
         setDrawerErr("");
+        setShowGoHome(false);
         try {
+            const prevIds = new Set(channels().map((c) => c.id));
             const rows = channels().map(writeOf);
             const w = draftToWrite(d);
             const idx = rows.findIndex((x) => x.id === d.id);
@@ -206,7 +234,20 @@ export default function ChannelsPanel(
             setProbeOut({});
             setDraft(null);
             setDrawerErr("");
+            setShowGoHome(true);
             toast.ok(ep().savedOk);
+            if (testAfter) {
+                const targetId =
+                    d.id ||
+                    channels().find((c) => !prevIds.has(c.id))?.id ||
+                    "";
+                if (targetId) {
+                    const firstEnabled =
+                        w.models?.find((m) => m.enabled !== false)?.model ?? "";
+                    setProbeModel(firstEnabled);
+                    setTestId(targetId);
+                }
+            }
         } catch (e) {
             const text = colonJoin(ep().saveFailed, apiErrText(e));
             setDrawerErr(text);
@@ -247,6 +288,21 @@ export default function ChannelsPanel(
                     {ep().title}
                     <em class="muted">{ep().hint}</em>
                 </h2>
+                <Show
+                    when={
+                        settingsStore.envOverride()?.active
+                            ? settingsStore.envOverride()
+                            : null
+                    }
+                >
+                    {(ov) => (
+                        <p class="settings-readonly" role="status">
+                            {fmt(ep().envOverrideWarn, {
+                                model: ov().effective_model || "—",
+                            })}
+                        </p>
+                    )}
+                </Show>
                 <Show when={loadErr()}>
                     <p class="form-error" role="alert">
                         {labelColon(ep().loadFailed)}
@@ -323,7 +379,36 @@ export default function ChannelsPanel(
                             </Show>
                             <Show
                                 when={channels().length}
-                                fallback={<p class="muted">{ep().empty}</p>}
+                                fallback={
+                                    <div class="ch-empty-presets">
+                                        <p class="muted">{ep().empty}</p>
+                                        <Show when={presets().length}>
+                                            <div class="ch-preset-grid">
+                                                <span class="muted">
+                                                    {ep().quickPresets}
+                                                </span>
+                                                <For
+                                                    each={presets().filter(
+                                                        (p) =>
+                                                            p.id !== "gateway",
+                                                    )}
+                                                >
+                                                    {(p) => (
+                                                        <button
+                                                            type="button"
+                                                            class="btn-ghost"
+                                                            onClick={() =>
+                                                                openPreset(p)
+                                                            }
+                                                        >
+                                                            {p.name}
+                                                        </button>
+                                                    )}
+                                                </For>
+                                            </div>
+                                        </Show>
+                                    </div>
+                                }
                             >
                                 <RouteBar
                                     view={v()}
@@ -384,13 +469,18 @@ export default function ChannelsPanel(
                         </>
                     )}
                 </Show>
-                <Show when={msg()}>
+                <Show when={msg() || showGoHome()}>
                     <p
                         class="form-msg"
                         classList={{ err: msgErr() }}
                         role={msgErr() ? "alert" : "status"}
                     >
-                        {msg()}
+                        {msg() || ep().savedOk}{" "}
+                        <Show when={showGoHome() && !msgErr()}>
+                            <Link to={{ page: "home" }}>
+                                {ep().goHomeTranslate}
+                            </Link>
+                        </Show>
                     </p>
                 </Show>
 
@@ -406,7 +496,8 @@ export default function ChannelsPanel(
                     onUpdate={(patch) =>
                         setDraft((d) => (d ? { ...d, ...patch } : d))
                     }
-                    onSave={() => void saveDraft()}
+                    onSave={() => void saveDraft(false)}
+                    onSaveAndTest={() => void saveDraft(true)}
                     onClose={() => {
                         setDrawerErr("");
                         setDraft(null);
