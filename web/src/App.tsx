@@ -77,6 +77,7 @@ export default function App() {
         <div class="app">
             <nav
                 class="topnav"
+                aria-label={t.appName}
                 classList={{
                     hidden: immersive(),
                     bordered: route().page !== "home",
@@ -113,12 +114,18 @@ export default function App() {
                     <Link
                         to={{ page: "home" }}
                         classList={{ on: route().page === "home" }}
+                        aria-current={
+                            route().page === "home" ? "page" : undefined
+                        }
                     >
                         {t.nav.translate}
                     </Link>
                     <Link
                         to={{ page: "tasks" }}
                         classList={{ on: route().page === "tasks" }}
+                        aria-current={
+                            route().page === "tasks" ? "page" : undefined
+                        }
                     >
                         {t.nav.tasks}
                         <Show when={activeCount() > 0}>
@@ -128,6 +135,9 @@ export default function App() {
                     <Link
                         to={{ page: "discover" }}
                         classList={{ on: route().page === "discover" }}
+                        aria-current={
+                            route().page === "discover" ? "page" : undefined
+                        }
                     >
                         {t.nav.discover}
                     </Link>
@@ -137,6 +147,9 @@ export default function App() {
                         to={{ page: "settings" }}
                         classList={{ on: route().page === "settings" }}
                         aria-label={t.nav.settings}
+                        aria-current={
+                            route().page === "settings" ? "page" : undefined
+                        }
                     >
                         <Icon name="settings" size={15} />
                         <span class="nav-settings-text">{t.nav.settings}</span>
@@ -145,6 +158,7 @@ export default function App() {
                         type="button"
                         class="nav-icon-btn"
                         aria-label={t.nav.toggleTheme}
+                        aria-pressed={isDark()}
                         title={t.nav.toggleTheme}
                         onClick={toggleTheme}
                     >

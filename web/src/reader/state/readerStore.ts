@@ -247,6 +247,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     let secondarySentmapKey: string | null = null;
     let keptLoadedFor: string | null = null;
     let pendingTouchReadAt: string | null = null;
+    const flushTouchReadAt = (id = pendingTouchReadAt) => {
+        if (!id || pendingTouchReadAt !== id) return;
+        pendingTouchReadAt = null;
+        void api.putPosition(id, {}, { keepalive: true }).catch(() => {});
+    };
     let manifestReqId = 0;
     let manifestInFlightKey: string | null = null;
     let manifestTriedKey: string | null = null;
@@ -287,6 +292,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     };
 
     onCleanup(() => {
+        flushTouchReadAt();
         alive = false;
         loadEpoch++;
         inFlightEpoch = 0;
@@ -329,7 +335,10 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
         try {
             const r = await reader;
-            if (!current()) return;
+            if (!current()) {
+                pendingTouchReadAt = null;
+                return;
+            }
             const prev = info();
             const reuse = preserveReading && prev && sameEdition(prev, r);
             const cached = !preserveReading ? readReadingCache(id) : undefined;
@@ -379,7 +388,10 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 setInfo(nextInfo);
                 setReaderGone(false);
                 if (!preserveReading) {
-                    if (r.documents.translated) {
+                    if (
+                        r.documents.translated ||
+                        (r.view === "html" && r.dual_url)
+                    ) {
                         taskStore.patchCore(id, {
                             last_read_at: Date.now() / 1000,
                         });
@@ -412,9 +424,13 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
             if (!awaitSnap) return;
             const freshSnap = await snapPromise;
-            if (!current()) return;
+            if (!current()) {
+                pendingTouchReadAt = null;
+                return;
+            }
             const freshRk = revKeyOf(freshSnap);
             if (freshSnap && !isTerminal(freshSnap.status)) {
+                pendingTouchReadAt = null;
                 inFlightEpoch = 0;
                 inFlightRevKey = null;
                 taskStore.upsertDetail(freshSnap);
@@ -560,6 +576,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             retryEpoch++;
             secondaryGen++;
             deferredSnapshot = false;
+            pendingTouchReadAt = null;
             secondaryDualKey = null;
             secondarySentmapKey = null;
             retxPending.clear();
@@ -607,6 +624,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         setFatal("");
         secondaryGen++;
         deferredSnapshot = false;
+        pendingTouchReadAt = null;
         secondaryDualKey = null;
         secondarySentmapKey = null;
         setPdfSettled(false);
@@ -734,10 +752,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             void keptRefs.load(id);
         }
 
-        if (pendingTouchReadAt === id) {
-            pendingTouchReadAt = null;
-            void api.putPosition(id, {}, { keepalive: true }).catch(() => {});
-        }
+        flushTouchReadAt(id);
 
         let snapInFlight = false;
         if (deferredSnapshot) {

@@ -12,8 +12,8 @@
     grid-template-columns: minmax(120px, 1fr) auto minmax(max-content, 1fr);
     align-items: center;
     gap: 8px;
-    min-height: 46px;
-    height: 46px;
+    min-height: var(--reader-bar-h);
+    height: var(--reader-bar-h);
     padding: 0 12px;
     background: var(--bg-surface);
     border-bottom: 1px solid var(--border);
@@ -111,11 +111,6 @@
 .pop-close:hover {
     color: var(--fg);
     background: var(--bg-hover);
-}
-
-.pop-close:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
 }
 
 /* 统计与诊断弹层（顶栏触发，宽于分享弹层以容纳 stat-strip + by_stage 表格） */
@@ -291,7 +286,7 @@
     white-space: nowrap;
 }
 
-/* toggle-on 态用松绿——强调色留给主焦点与选中线 */
+/* toggle-on 态使用成功语义色——强调色留给主焦点与选中线 */
 .tb-btn.on,
 .reader-toolbar .tb-btn.on {
     color: var(--success);
@@ -335,7 +330,7 @@
     border-color: var(--accent);
     background: var(--bg-surface);
     box-shadow: 0 0 0 3px var(--ring);
-    outline: none;
+    outline: 2px solid transparent;
 }
 
 .tb-page {
@@ -747,7 +742,7 @@
         flex-grow: 1;
     }
 
-    .panes .pane-slot ~ .pane-slot {
+    .panes:not(.single) .pane-slot ~ .pane-slot {
         border-inline: 0;
         border-block-start: 1px solid var(--border-strong);
     }
@@ -771,13 +766,5 @@
 @media (max-width: 900px) {
     .tb-left:has(.tb-editions) .tb-title {
         display: none;
-    }
-}
-
-/* 阅读器为未分层样式，需独立声明以压过自身 input/select 字号避免 iOS 聚焦放大 */
-@media (pointer: coarse) {
-    .reader input,
-    .reader select {
-        font-size: max(16px, 1em);
     }
 }

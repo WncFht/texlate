@@ -1,6 +1,5 @@
 import { createMemo, For, Show } from "solid-js";
 import type { ChannelModel } from "../api/client";
-import Link from "../components/Link";
 import { t } from "../i18n";
 import { TARGET_LANGS } from "../options";
 import { settingsStore } from "../stores/settings";
@@ -69,7 +68,6 @@ export default function ModelPicker(props: {
                 <select
                     id="home-model"
                     class="tx-select"
-                    aria-label={t.home.channelModel}
                     disabled={props.busy}
                     value={
                         props.opts.custom()
@@ -113,7 +111,6 @@ export default function ModelPicker(props: {
                 <span class="sr-only">{t.home.optLang}</span>
                 <select
                     class="tx-select"
-                    aria-label={t.home.optLang}
                     disabled={props.busy}
                     value={props.opts.optLang()}
                     onChange={(e) =>
@@ -129,11 +126,6 @@ export default function ModelPicker(props: {
                     </For>
                 </select>
             </label>
-            <Show when={view()}>
-                <span class="picker-label">
-                    <Link to={{ page: "settings" }}>{t.home.configure}</Link>
-                </span>
-            </Show>
         </div>
     );
 }

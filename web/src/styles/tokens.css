@@ -30,8 +30,11 @@
 
     /* 状态语义色 */
     --success: #1d6b52;
-    --warning: #9a6700;
+    --warning: #885900;
     --danger: #c0322b;
+
+    /* 遮罩底色 */
+    --scrim: rgb(0 0 0 / 32%);
 
     /* 原色白纸 PDF 的阅读衬底 */
     --gutter-native: #e8eaef;
@@ -48,8 +51,6 @@
         -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
         "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
         "Source Han Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
-    --font-heading: var(--font-ui);
-    --tracking-heading: -0.02em;
     --font-serif:
         "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC",
         "Songti SC", "STSong", "SimSun", Georgia, serif;
@@ -66,6 +67,7 @@
     --ctrl-sm: 30px;
     --ctrl-md: 34px;
     --ctrl-lg: 44px;
+    --reader-bar-h: 46px;
     --shell-max: 1120px;
 
     /* 统一 z-index 层级表（全站单源） */
@@ -115,13 +117,18 @@ html[data-theme="dark"],
     /* 暗界面下白纸衬底随下沉面压暗，避免中性浅灰刺眼 */
     --gutter-native: var(--bg-subtle);
 
-    --font-heading: var(--font-ui);
-    --tracking-heading: -0.02em;
+    --scrim: rgb(0 0 0 / 56%);
 
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 32%);
     --shadow: 0 1px 3px rgb(0 0 0 / 35%), 0 6px 18px rgb(0 0 0 / 28%);
     --shadow-pop: 0 10px 30px rgb(0 0 0 / 55%);
     --shadow-modal: 0 20px 50px rgb(0 0 0 / 65%);
+}
+
+/* 标题字体默认零权重收口，确保 [data-palette="classic"] 在分层与非分层环境均稳定胜出 */
+:where(:root, [data-palette]) {
+    --font-heading: var(--font-ui);
+    --tracking-heading: -0.02em;
 }
 
 /* 派生交互态与柔色底：同时挂在 [data-palette] 上确保色板预览卡按自身色值重算 */
@@ -130,10 +137,10 @@ html[data-theme="dark"],
     --bg-hover: color-mix(in srgb, var(--fg) 5%, transparent);
     --bg-active: color-mix(in srgb, var(--fg) 9%, transparent);
     --ring: color-mix(in srgb, var(--accent) 16%, transparent);
-    --accent-soft: color-mix(in srgb, var(--accent) 11%, var(--bg-surface));
-    --success-soft: color-mix(in srgb, var(--success) 11%, var(--bg-surface));
-    --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--bg-surface));
-    --danger-soft: color-mix(in srgb, var(--danger) 11%, var(--bg-surface));
+    --accent-soft: color-mix(in srgb, var(--accent) 8%, var(--bg-surface));
+    --success-soft: color-mix(in srgb, var(--success) 8%, var(--bg-surface));
+    --warning-soft: color-mix(in srgb, var(--warning) 8%, var(--bg-surface));
+    --danger-soft: color-mix(in srgb, var(--danger) 8%, var(--bg-surface));
 }
 
 html[data-theme="dark"],
@@ -141,10 +148,10 @@ html[data-theme="dark"],
     --bg-hover: color-mix(in srgb, var(--fg) 7%, transparent);
     --bg-active: color-mix(in srgb, var(--fg) 12%, transparent);
     --ring: color-mix(in srgb, var(--accent) 22%, transparent);
-    --accent-soft: color-mix(in srgb, var(--accent) 13%, var(--bg-surface));
-    --success-soft: color-mix(in srgb, var(--success) 13%, var(--bg-surface));
-    --warning-soft: color-mix(in srgb, var(--warning) 13%, var(--bg-surface));
-    --danger-soft: color-mix(in srgb, var(--danger) 13%, var(--bg-surface));
+    --accent-soft: color-mix(in srgb, var(--accent) 10%, var(--bg-surface));
+    --success-soft: color-mix(in srgb, var(--success) 10%, var(--bg-surface));
+    --warning-soft: color-mix(in srgb, var(--warning) 10%, var(--bg-surface));
+    --danger-soft: color-mix(in srgb, var(--danger) 10%, var(--bg-surface));
 }
 
 @media (prefers-reduced-motion: reduce) {

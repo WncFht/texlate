@@ -82,7 +82,9 @@ export function applyInterfaceTheme(el: HTMLElement) {
     setInterfacePaper(
         background && foreground ? { background, foreground } : null,
     );
-    el.ownerDocument
-        .querySelector('meta[name="theme-color"]')
-        ?.setAttribute("content", background);
+    if (background) {
+        el.ownerDocument
+            .querySelector('meta[name="theme-color"]')
+            ?.setAttribute("content", background);
+    }
 }

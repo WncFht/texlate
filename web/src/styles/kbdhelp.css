@@ -7,7 +7,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: color-mix(in srgb, var(--fg) 35%, transparent);
+    background: var(--scrim);
 }
 
 .kbd-help-card {

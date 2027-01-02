@@ -61,6 +61,9 @@
         outline: 2px solid var(--accent);
         outline-offset: 3px;
     }
+    .palette-option > input:focus-visible {
+        outline: none;
+    }
     .palette-caption {
         display: flex;
         align-items: center;
@@ -213,7 +216,9 @@
         background: var(--bg-canvas);
     }
     .paper-dialog .btn-ghost {
-        padding: 8px;
+        width: var(--ctrl-sm);
+        height: var(--ctrl-sm);
+        padding: 0;
     }
     @media (max-width: 650px) {
         .paper-preview {

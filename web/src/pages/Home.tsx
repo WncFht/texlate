@@ -211,7 +211,6 @@ export default function Home(props: {
     return (
         <main
             class="home"
-            classList={{ "drop-on": dz.dragOn() }}
             onDragEnter={dz.onDragEnter}
             onDragOver={dz.onDragOver}
             onDragLeave={dz.onDragLeave}

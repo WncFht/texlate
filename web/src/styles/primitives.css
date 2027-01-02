@@ -147,7 +147,7 @@ dialog.tx-dialog {
 }
 
 dialog.tx-dialog::backdrop {
-    background: color-mix(in srgb, var(--fg) 32%, transparent);
+    background: var(--scrim);
     backdrop-filter: blur(2px);
 }
 
@@ -423,6 +423,43 @@ dialog.tx-dialog.tx-dialog-drawer {
     animation: var(--skel-anim);
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .skel-rows i::after,
+    .skel-card::after {
+        display: none;
+    }
+}
+
+/* ---------- 跨页表单反馈文案 ---------- */
+
+.form-error {
+    color: var(--danger);
+    font-size: 13px;
+    margin-top: 10px;
+}
+
+.form-warn {
+    color: var(--warning);
+    font-size: 13px;
+    margin-top: 10px;
+}
+
+.form-msg {
+    color: var(--success);
+    font-size: 13px;
+    align-self: center;
+}
+
+.form-msg.err {
+    color: var(--danger);
+}
+
+.form-error .btn-ghost {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12px;
+}
+
 /* ---------- Toast 栈 ---------- */
 
 .toast-host {
@@ -449,8 +486,9 @@ dialog.tx-dialog.tx-dialog-drawer {
     padding: 8px 14px;
     font-size: 12.5px;
     line-height: 1.5;
-    color: var(--bg-canvas);
-    background: var(--fg);
+    color: var(--fg);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: var(--r-pill);
     box-shadow: var(--shadow-pop);
     max-width: 100%;
@@ -479,14 +517,14 @@ dialog.tx-dialog.tx-dialog-drawer {
     font-size: 12px;
     color: inherit;
     background: transparent;
-    border: 1px solid currentcolor;
+    border: 1px solid var(--border-strong);
     border-radius: var(--r-pill);
     cursor: pointer;
     text-decoration: none;
 }
 
 .toast-act:hover {
-    background: color-mix(in srgb, currentcolor 16%, transparent);
+    background: var(--bg-hover);
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -544,4 +582,18 @@ dialog.tx-dialog.tx-dialog-drawer {
 .retry-item:hover:not(:disabled) {
     color: var(--fg);
     background: var(--bg-hover);
+}
+
+.retry-item:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.retry-item.danger {
+    color: var(--danger);
+}
+
+.retry-item.danger:hover:not(:disabled) {
+    color: var(--danger);
+    background: var(--danger-soft);
 }

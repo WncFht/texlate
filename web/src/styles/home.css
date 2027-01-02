@@ -1,4 +1,4 @@
-/* Home：arXiv 优先复合翻译台、选项抽屉（自原 taskopts.css 合并）、继续阅读与拖拽蒙层。 */
+/* Home：arXiv 优先复合翻译台、选项抽屉、继续阅读与拖拽蒙层。 */
 
 .home {
     position: relative;
@@ -75,11 +75,11 @@
     color: var(--fg);
     background: transparent;
     border: 0;
-    outline: none;
+    outline: 2px solid transparent;
 }
 
 .arxiv-input:focus-visible {
-    outline: none;
+    outline: 2px solid transparent;
 }
 
 .arxiv-input::placeholder {
@@ -350,7 +350,7 @@
     border-color: var(--border-strong);
 }
 
-/* ---------- 任务选项折叠区（流式嵌入输入台底部，无魔法占位） ---------- */
+/* ---------- 任务选项折叠区（流式嵌入输入台底部） ---------- */
 
 .task-opts {
     border-top: 1px solid var(--border);
@@ -429,7 +429,7 @@
     border: 1px solid var(--border-strong);
     border-radius: var(--r-sm);
     color: var(--fg);
-    outline: none;
+    outline: 2px solid transparent;
 }
 
 .opts-grid textarea {
@@ -501,35 +501,7 @@
     color: var(--fg-muted);
 }
 
-/* ---------- 反馈文案与鉴权 ---------- */
-
-.form-error {
-    color: var(--danger);
-    font-size: 13px;
-    margin-top: 10px;
-}
-
-.form-warn {
-    color: var(--warning);
-    font-size: 13px;
-    margin-top: 10px;
-}
-
-.form-msg {
-    color: var(--success);
-    font-size: 13px;
-    align-self: center;
-}
-
-.form-msg.err {
-    color: var(--danger);
-}
-
-.form-error .btn-ghost {
-    height: 28px;
-    padding: 0 12px;
-    font-size: 12px;
-}
+/* ---------- 鉴权回退输入 ---------- */
 
 .auth-inline {
     display: flex;
@@ -548,7 +520,7 @@
     border: 1px solid var(--border-strong);
     border-radius: var(--r-sm);
     color: var(--fg);
-    outline: none;
+    outline: 2px solid transparent;
     min-width: 220px;
 }
 
@@ -789,7 +761,7 @@
 
 .home-resume-card:hover {
     border-color: var(--border-strong);
-    background: color-mix(in srgb, var(--bg-surface) 92%, var(--fg) 2%);
+    background: color-mix(in srgb, var(--bg-surface) 96%, var(--fg));
     box-shadow: var(--shadow-sm);
 }
 

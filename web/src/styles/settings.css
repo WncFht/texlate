@@ -96,7 +96,7 @@
         border: 1px solid var(--border-strong);
         border-radius: var(--r-sm);
         color: var(--fg);
-        outline: none;
+        outline: 2px solid transparent;
     }
 
     .settings-form input[type="number"] {
@@ -255,7 +255,7 @@
     }
 
     .ch-route select:focus {
-        outline: none;
+        outline: 2px solid transparent;
         border-color: var(--accent);
         box-shadow: 0 0 0 3px var(--ring);
     }
@@ -590,7 +590,7 @@
         border: 1px solid var(--border-strong);
         border-radius: 6px;
         color: var(--fg);
-        outline: none;
+        outline: 2px solid transparent;
     }
 
     .ch-sec input:not(.ch-cell-in):not(.ch-th-search):focus,
@@ -744,7 +744,7 @@
         border: 1px solid var(--border-strong);
         border-radius: 6px;
         color: var(--fg);
-        outline: none;
+        outline: 2px solid transparent;
     }
 
     .ch-th-search:focus {
@@ -763,7 +763,7 @@
         border: 1px solid transparent;
         border-radius: 6px;
         background: transparent;
-        outline: none;
+        outline: 2px solid transparent;
     }
 
     .ch-cell-in:hover {
@@ -854,7 +854,7 @@
         border: 1px solid var(--border-strong);
         border-radius: 6px;
         color: var(--fg);
-        outline: none;
+        outline: 2px solid transparent;
     }
 
     .ch-pick-search:focus {
@@ -930,7 +930,7 @@
         border: 1px solid var(--border-strong);
         border-radius: 6px;
         color: var(--fg);
-        outline: none;
+        outline: 2px solid transparent;
     }
 
     .ch-test-bar select:focus {

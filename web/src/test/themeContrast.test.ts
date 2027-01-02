@@ -86,19 +86,30 @@ function rgbDist(a: string, b: string): number {
 
 function expectSurfaceMonotonic(
     label: string,
-    scheme: "light" | "dark",
+    _scheme: "light" | "dark",
     v: Record<string, string>,
 ) {
     const lSubtle = relLum(v["--bg-subtle"]!);
     const lCanvas = relLum(v["--bg-canvas"]!);
     const lSurface = relLum(v["--bg-surface"]!);
-    expect(lSubtle, `${label} subtle < surface`).toBeLessThan(lSurface);
-    if (scheme === "dark") {
-        expect(lSubtle, `${label} dark subtle < canvas`).toBeLessThan(lCanvas);
-        expect(lCanvas, `${label} dark canvas < surface`).toBeLessThan(
-            lSurface,
-        );
-    }
+    expect(lSubtle, `${label} subtle < canvas`).toBeLessThan(lCanvas);
+    expect(lCanvas, `${label} canvas < surface`).toBeLessThan(lSurface);
+}
+
+function mixHexColor(a: string, b: string, pct: number): string {
+    const ra = parseHex(a);
+    const rb = parseHex(b);
+    const t = pct / 100;
+    return (
+        "#" +
+        [0, 1, 2]
+            .map((i) =>
+                Math.round(ra[i]! * t + rb[i]! * (1 - t))
+                    .toString(16)
+                    .padStart(2, "0"),
+            )
+            .join("")
+    );
 }
 
 function expectAccentDistinct(label: string, v: Record<string, string>) {
@@ -112,40 +123,50 @@ function expectAccentDistinct(label: string, v: Record<string, string>) {
     ).toBeGreaterThanOrEqual(40);
 }
 
-function expectWcagAA(label: string, v: Record<string, string>) {
+function expectWcagAA(
+    label: string,
+    scheme: "light" | "dark",
+    v: Record<string, string>,
+) {
     const surface = v["--bg-surface"]!;
     const canvas = v["--bg-canvas"]!;
-    expect(
-        contrastRatio(v["--fg-muted"]!, surface),
-        `${label} fg-muted on bg-surface`,
-    ).toBeGreaterThanOrEqual(4.8);
-    expect(
-        contrastRatio(v["--fg-muted"]!, canvas),
-        `${label} fg-muted on bg-canvas`,
-    ).toBeGreaterThanOrEqual(4.8);
-    expect(
-        contrastRatio(v["--fg-subtle"]!, surface),
-        `${label} fg-subtle on bg-surface`,
-    ).toBeGreaterThanOrEqual(4.5);
-    expect(
-        contrastRatio(v["--fg-subtle"]!, canvas),
-        `${label} fg-subtle on bg-canvas`,
-    ).toBeGreaterThanOrEqual(4.5);
+    const subtle = v["--bg-subtle"]!;
+    const surfaces = [
+        ["bg-surface", surface],
+        ["bg-canvas", canvas],
+        ["bg-subtle", subtle],
+    ] as const;
+    for (const [name, bg] of surfaces) {
+        expect(
+            contrastRatio(v["--fg-muted"]!, bg),
+            `${label} fg-muted on ${name}`,
+        ).toBeGreaterThanOrEqual(4.8);
+        for (const key of [
+            "--fg",
+            "--fg-subtle",
+            "--accent",
+            "--accent-hover",
+            "--success",
+            "--warning",
+            "--danger",
+        ] as const) {
+            expect(
+                contrastRatio(v[key]!, bg),
+                `${label} ${key} on ${name}`,
+            ).toBeGreaterThanOrEqual(4.5);
+        }
+    }
+    const softPct = scheme === "light" ? 8 : 10;
     for (const key of [
-        "--fg",
         "--accent",
-        "--accent-hover",
         "--success",
         "--warning",
         "--danger",
     ] as const) {
+        const softBg = mixHexColor(v[key]!, surface, softPct);
         expect(
-            contrastRatio(v[key]!, surface),
-            `${label} ${key} on bg-surface`,
-        ).toBeGreaterThanOrEqual(4.5);
-        expect(
-            contrastRatio(v[key]!, canvas),
-            `${label} ${key} on bg-canvas`,
+            contrastRatio(v[key]!, softBg),
+            `${label} ${key} on ${key}-soft`,
         ).toBeGreaterThanOrEqual(4.5);
     }
     for (const key of ["--accent", "--accent-hover", "--danger"] as const) {
@@ -189,7 +210,7 @@ describe("成套界面配色", () => {
                                   )[1]
                                   ?.split("}")[0] ?? "",
                           );
-                expectWcagAA(`${id}/${scheme}`, vars);
+                expectWcagAA(`${id}/${scheme}`, scheme, vars);
                 expectSurfaceMonotonic(`${id}/${scheme}`, scheme, vars);
                 expectAccentDistinct(`${id}/${scheme}`, vars);
                 if (id === "studio") {
@@ -214,14 +235,28 @@ describe("成套界面配色", () => {
     }
 });
 describe("界面和阅读纸色相互独立", () => {
-    it("默认 Studio 界面保持基准对比度与表面单调", () => {
-        const { light, dark } = readStudioCssTokens();
-        expectWcagAA("studio/light", light);
-        expectWcagAA("studio/dark", dark);
-        expectSurfaceMonotonic("studio/light", "light", light);
-        expectSurfaceMonotonic("studio/dark", "dark", dark);
-        expectAccentDistinct("studio/light", light);
-        expectAccentDistinct("studio/dark", dark);
+    it("classic 明/暗态标题字体保持衬线，studio 明/暗态保持 UI 无衬线", () => {
+        const root = document.documentElement;
+        for (const scheme of ["light", "dark"] as const) {
+            uiTheme.set(scheme);
+            uiPalette.set("classic");
+            applyInterfaceTheme(root);
+            expect(
+                getComputedStyle(root)
+                    .getPropertyValue("--font-heading")
+                    .trim(),
+                `classic/${scheme} --font-heading`,
+            ).toBe("var(--font-serif)");
+
+            uiPalette.set("studio");
+            applyInterfaceTheme(root);
+            expect(
+                getComputedStyle(root)
+                    .getPropertyValue("--font-heading")
+                    .trim(),
+                `studio/${scheme} --font-heading`,
+            ).toBe("var(--font-ui)");
+        }
     });
     for (const scheme of ["light", "dark"] as const) {
         it(`${scheme} 界面切换所有纸色不影响根节点或原生控件`, () => {

@@ -1,12 +1,10 @@
 /* 其余 7 套平等色板（默认 Studio 定义在 tokens.css）。
    出处与许可见 web/PALETTES.txt；所有色板严格满足表面单调、WCAG AA 及强调色区分度。 */
 
-[data-palette]:not([data-palette="studio"]) {
+:where([data-palette]:not([data-palette="studio"])) {
     --bg-cta: var(--accent);
     --bg-cta-hover: var(--accent-hover);
     --fg-on-cta: var(--fg-on-accent);
-    --font-heading: var(--font-ui);
-    --tracking-heading: -0.02em;
 }
 
 [data-palette="classic"] {
@@ -21,7 +19,7 @@
     --bg-subtle: #ede7d9;
     --fg: #211b12;
     --fg-muted: #615748;
-    --fg-subtle: #746a57;
+    --fg-subtle: #6e6452;
     --border: #ddd3c0;
     --border-strong: #c9bda4;
     --accent: #b23a1f;
@@ -40,7 +38,7 @@
     --fg-subtle: #948b79;
     --border: #3b342a;
     --border-strong: #4d4436;
-    --accent: #df6a50;
+    --accent: #e4755b;
     --accent-hover: #ec8468;
     --fg-on-accent: #170f08;
     --success: #63a884;
@@ -62,7 +60,7 @@
     --accent-hover: #0550ae;
     --fg-on-accent: #ffffff;
     --success: #1a7f37;
-    --warning: #9a6700;
+    --warning: #8a5c00;
     --danger: #d1242f;
 }
 [data-palette="primer"][data-theme="dark"] {
@@ -92,7 +90,7 @@
     --fg-subtle: #5f6563;
     --border: #d7dad9;
     --border-strong: #b8bcba;
-    --accent: #2a7e3b;
+    --accent: #247635;
     --accent-hover: #203c25;
     --fg-on-accent: #fbfdfc;
     --success: #1d3b31;
@@ -160,12 +158,12 @@
     --fg-subtle: #5c5f77;
     --border: #ccd0da;
     --border-strong: #acb0be;
-    --accent: #8839ef;
+    --accent: #8231eb;
     --accent-hover: #7225d6;
     --fg-on-accent: #eff1f5;
     --success: #2b6f39;
     --warning: #8f5200;
-    --danger: #d20f39;
+    --danger: #c80d36;
 }
 [data-palette="cat"][data-theme="dark"] {
     --bg-canvas: #181825;
@@ -228,12 +226,12 @@
     --fg-subtle: #636773;
     --border: #dbdbdc;
     --border-strong: #b6b7bc;
-    --accent: #3a6ddc;
+    --accent: #2f5fc6;
     --accent-hover: #3461c4;
     --fg-on-accent: #ffffff;
-    --success: #3d7b3c;
-    --warning: #9a6a01;
-    --danger: #c44a3f;
+    --success: #357034;
+    --warning: #875c00;
+    --danger: #b03d33;
 }
 [data-palette="onedark"][data-theme="dark"] {
     --bg-canvas: #282c34;
@@ -244,10 +242,10 @@
     --fg-subtle: #9aa0ae;
     --border: #3e4451;
     --border-strong: #5c6370;
-    --accent: #61afef;
+    --accent: #68b5f2;
     --accent-hover: #7dbdf2;
     --fg-on-accent: #1d2128;
     --success: #98c379;
     --warning: #e5c07b;
-    --danger: #ea838a;
+    --danger: #f0959b;
 }

@@ -298,7 +298,7 @@
 
 .reader-skel-bar {
     flex: none;
-    height: 44px;
+    height: var(--reader-bar-h);
     display: flex;
     align-items: center;
     gap: 10px;
@@ -372,12 +372,5 @@
 
     .reader-skel-panes .reader-skel-pane:nth-child(2) {
         display: none;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .reader-skel-bar .rsk-pill,
-    .reader-skel-pane {
-        animation: none;
     }
 }

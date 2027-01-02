@@ -135,15 +135,7 @@
     color: var(--warning);
 }
 
-/* 触控端无 hover，常显行尾操作图标 */
-@media (hover: none) {
-    .task-act:not(:disabled),
-    .task-dlt,
-    .task-del:not(:disabled),
-    .task-another {
-        opacity: 1;
-    }
-}
+/* 触控端无 hover，常显行尾操作图标（置于文件末尾常规规则之后避免被覆盖） */
 
 .library-search {
     position: relative;
@@ -221,7 +213,7 @@
 }
 
 .task-search:focus {
-    outline: none;
+    outline: 2px solid transparent;
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--ring);
 }
@@ -308,20 +300,6 @@
     margin-left: 8px;
     font-size: 11px;
     color: var(--fg-subtle);
-}
-
-.retry-item:disabled {
-    opacity: 0.45;
-    cursor: default;
-}
-
-.retry-item.danger {
-    color: var(--danger);
-}
-
-.retry-item.danger:hover:not(:disabled) {
-    color: var(--danger);
-    background: var(--danger-soft);
 }
 
 /* ---------- 删除已结束确认框 ---------- */
@@ -429,6 +407,11 @@
     padding: 9px 16px 11px;
     border-top: 1px solid var(--border);
     background: color-mix(in srgb, var(--bg-subtle) 45%, var(--bg-surface));
+}
+
+.task-wrap:last-child .task-dls,
+.task-wrap:last-child .task-bar {
+    border-radius: 0 0 calc(var(--r-lg) - 1px) calc(var(--r-lg) - 1px);
 }
 
 .task-dl {
@@ -660,16 +643,12 @@
     color: var(--fg-muted);
 }
 
-@media (prefers-reduced-motion: reduce) {
-    .task-wrap,
-    .task-row,
-    .task-del,
-    .task-act,
+@media (hover: none) {
+    .task-act:not(:disabled),
     .task-dlt,
-    .task-chip,
-    .task-dl,
+    .task-del:not(:disabled),
     .task-another {
-        transition: none;
+        opacity: 1;
     }
 }
 
@@ -747,10 +726,6 @@
         gap: 3px 10px;
     }
 
-    .task-model {
-        font-size: 12px;
-    }
-
     .task-wrap > :is(.task-another, .task-retry, .task-dlt),
     .task-wrap .task-act:not(:disabled),
     .task-wrap .task-del:not(:disabled) {
@@ -765,7 +740,7 @@
     }
 
     .task-dls {
-        margin-right: -10px;
+        margin: 0 -10px -8px;
     }
 
     .editions-menu {

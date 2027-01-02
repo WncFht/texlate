@@ -160,6 +160,10 @@ main.page {
 }
 
 @media (max-width: 530px) {
+    .topnav {
+        grid-template-columns: auto 1fr auto;
+    }
+
     .brand-text {
         position: absolute;
         width: 1px;
@@ -175,5 +179,12 @@ main.page {
     .topnav-links a {
         padding: 0 9px;
         font-size: 12.5px;
+    }
+}
+
+@media (max-width: 380px) {
+    .topnav-links a {
+        padding: 0 6px;
+        font-size: 12px;
     }
 }

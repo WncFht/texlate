@@ -97,9 +97,13 @@
             color: var(--fg-muted);
         }
 
-        .ch-drawer .ch-cell-in {
+        .ch-drawer .ch-cell-in:not(:focus) {
             min-width: 0;
             border-color: var(--border-strong);
+            text-align: left;
+        }
+
+        .ch-drawer .ch-conc .ch-cell-in {
             text-align: left;
         }
 

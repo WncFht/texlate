@@ -96,7 +96,7 @@ function activeUiAccents(): { accent: string; warn: string } {
         typeof document !== "undefined" &&
         document.documentElement.dataset.theme === "dark";
     const fallbackAccent = uiDark ? "#7aa2f7" : "#2d55b8";
-    const fallbackWarn = uiDark ? "#dfb050" : "#9a6700";
+    const fallbackWarn = uiDark ? "#dfb050" : "#885900";
     if (typeof document === "undefined") {
         return { accent: fallbackAccent, warn: fallbackWarn };
     }
