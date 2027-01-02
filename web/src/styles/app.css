@@ -1,7 +1,7 @@
 /* TeXlate Shell 样式入口 —— 按 @layer 分层确保权重单向递增。
    Discover / Settings / Reader 样式各自随路由懒加载，首屏 Shell 仅保留外壳与高频两页。 */
 
-@layer tokens, palettes, base, primitives, layout, pages;
+@layer tokens, palettes, base, primitives, layout, pages, overrides;
 
 @import "./tokens.css" layer(tokens);
 @import "./palettes.css" layer(palettes);
@@ -10,3 +10,14 @@
 @import "./shell.css" layer(layout);
 @import "./home.css" layer(pages);
 @import "./tasklist.css" layer(pages);
+
+@layer overrides {
+    /* 触控端输入字号至少 16px，避免 iOS Safari 聚焦自动放大 */
+    @media (pointer: coarse) {
+        input,
+        select,
+        textarea {
+            font-size: max(16px, 1em);
+        }
+    }
+}

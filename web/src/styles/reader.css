@@ -773,3 +773,11 @@
         display: none;
     }
 }
+
+/* 阅读器为未分层样式，需独立声明以压过自身 input/select 字号避免 iOS 聚焦放大 */
+@media (pointer: coarse) {
+    .reader input,
+    .reader select {
+        font-size: max(16px, 1em);
+    }
+}

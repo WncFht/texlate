@@ -197,7 +197,8 @@
     }
 
     .chs h2 {
-        font-family: var(--font-serif);
+        font-family: var(--font-heading);
+        letter-spacing: var(--tracking-heading);
         font-size: 17px;
         margin: 0 0 14px;
         font-weight: 600;
@@ -484,7 +485,8 @@
 
     .ch-drawer-head h3 {
         margin: 0;
-        font-family: var(--font-serif);
+        font-family: var(--font-heading);
+        letter-spacing: var(--tracking-heading);
         font-size: 16px;
         font-weight: 600;
     }
@@ -822,7 +824,8 @@
 
     .ch-box-title {
         margin: 0 0 10px;
-        font-family: var(--font-serif);
+        font-family: var(--font-heading);
+        letter-spacing: var(--tracking-heading);
         font-size: 16px;
         font-weight: 600;
     }

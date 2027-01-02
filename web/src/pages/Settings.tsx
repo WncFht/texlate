@@ -1,6 +1,7 @@
 // Settings —— 渠道（channels.json）是唯一端点/凭据配置面，居首；
 // 下方表单只剩任务策略/外观键（key 与端点不落地 settings）。
 
+import "../styles/settings.css";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { settingsStore } from "../stores/settings";
 import ChannelsPanel from "../channels/ChannelsPanel";
@@ -22,7 +23,6 @@ import {
     type LangChoice,
 } from "../i18n";
 import Appearance from "../components/Appearance";
-import "../styles/settings.css";
 
 export default function Settings() {
     const [targetLang, setTargetLang] = createSignal("zh-CN");

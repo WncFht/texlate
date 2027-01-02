@@ -82,6 +82,8 @@
     /* 动效曲线与时长 */
     --dur-fast: 120ms;
     --dur-base: 160ms;
+    --dur-spin: 0.8s;
+    --skel-anim: skel-sweep 1.4s ease-in-out infinite;
     --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -112,6 +114,9 @@ html[data-theme="dark"],
 
     /* 暗界面下白纸衬底随下沉面压暗，避免中性浅灰刺眼 */
     --gutter-native: var(--bg-subtle);
+
+    --font-heading: var(--font-ui);
+    --tracking-heading: -0.02em;
 
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 32%);
     --shadow: 0 1px 3px rgb(0 0 0 / 35%), 0 6px 18px rgb(0 0 0 / 28%);
@@ -146,27 +151,7 @@ html[data-theme="dark"],
     :root {
         --dur-fast: 0ms;
         --dur-base: 0ms;
-    }
-
-    /* 加载圈只减速不停转，避免用户误判为页面卡死 */
-    .spinner,
-    .fx-spin {
-        animation-duration: 2.4s;
-    }
-
-    .task-bar i,
-    .tp-bar i,
-    .up-bar i,
-    .health.checking .dot,
-    .task-del,
-    .skel-rows i::after,
-    .skel-card::after,
-    .ax-skel .sk-img,
-    .ax-skel .sk-line,
-    .disc-hit.skel,
-    .reader-skel-bar .rsk-pill,
-    .reader-skel-pane {
-        transition: none;
-        animation: none;
+        --dur-spin: 2.4s;
+        --skel-anim: none;
     }
 }

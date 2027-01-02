@@ -332,7 +332,7 @@
             var(--bg-surface) 60%
         );
         background-size: 200% 100%;
-        animation: skel-sweep 1.4s ease-in-out infinite;
+        animation: var(--skel-anim);
     }
 
     .ax-skel .sk-img {

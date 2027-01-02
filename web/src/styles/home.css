@@ -931,3 +931,13 @@
         grid-template-columns: 1fr;
     }
 }
+
+@media (prefers-reduced-motion: reduce) {
+    .home-active-dot,
+    .health.checking .dot,
+    .up-bar.indet i,
+    .up-bar i {
+        transition: none;
+        animation: none;
+    }
+}
