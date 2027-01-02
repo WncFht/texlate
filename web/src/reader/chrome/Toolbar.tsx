@@ -155,6 +155,12 @@ export default function Toolbar(props: Props) {
             ? editionsOf(taskStore.tasks(), props.arxivId)
             : [],
     );
+    let editionSel: HTMLSelectElement | undefined;
+    createEffect(() => {
+        const id = props.taskId;
+        editions();
+        if (editionSel && id) editionSel.value = id;
+    });
     const [menuOpen, setMenuOpen] = createSignal(false);
     const [moreOpen, setMoreOpen] = createSignal(false);
     const [paperOpen, setPaperOpen] = createSignal(false);
@@ -301,6 +307,7 @@ export default function Toolbar(props: Props) {
                     }
                 >
                     <select
+                        ref={(el) => (editionSel = el)}
                         class="tb-select tb-editions"
                         value={props.taskId}
                         aria-label={t.home.switchEdition}

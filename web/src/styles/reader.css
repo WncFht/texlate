@@ -756,8 +756,11 @@
 
 .reader-toolbar .tb-select.tb-editions {
     min-width: 88px;
-    width: 156px;
+    max-width: 220px;
+    width: auto;
     flex-shrink: 1;
+    overflow: hidden;
+    white-space: nowrap;
     text-overflow: ellipsis;
 }
 @media (max-width: 900px) {

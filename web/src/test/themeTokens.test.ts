@@ -144,4 +144,14 @@ describe("themeTokens: meta theme-color 与偏好同步边界", () => {
         expect(orig.style["--page-bg-color"]).toBe("#ffffff");
         expect(orig.style["--gutter"]).toBe("var(--gutter-native)");
     });
+
+    it("primitives.css 对全局 select 默认启用 base-select 弹层皮肤，不依赖 opt-in 类名", () => {
+        const css = readFileSync(
+            resolve(process.cwd(), "src/styles/primitives.css"),
+            "utf8",
+        );
+        expect(css).toContain("@supports (appearance: base-select)");
+        expect(css).toMatch(/^\s*select,\s*\n\s*select::picker\(select\)\s*\{/m);
+        expect(css).not.toMatch(/select\.tx-select/);
+    });
 });

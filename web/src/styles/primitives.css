@@ -264,20 +264,20 @@ dialog.tx-dialog.tx-dialog-drawer {
     color: var(--accent-hover);
 }
 
-/* ---------- select 弹层皮肤（appearance: base-select 渐进增强） ---------- */
+/* ---------- select 弹层皮肤（appearance: base-select 渐进增强，全站默认生效） ---------- */
 
 @supports (appearance: base-select) {
-    select.tx-select,
-    select.tx-select::picker(select) {
+    select,
+    select::picker(select) {
         appearance: base-select;
     }
 
-    select.tx-select {
+    select {
         align-items: center;
         gap: 4px;
     }
 
-    select.tx-select::picker(select) {
+    select::picker(select) {
         margin-block: 4px;
         padding: 4px;
         font: inherit;
@@ -287,6 +287,8 @@ dialog.tx-dialog.tx-dialog-drawer {
         border-radius: var(--r-md);
         box-shadow: var(--shadow-pop);
         min-inline-size: anchor-size(self-inline);
+        max-inline-size: min(420px, calc(100vw - 24px));
+        overflow-x: auto;
         position-try-fallbacks: flip-block, flip-inline;
         transition:
             opacity var(--dur-fast) var(--ease),
@@ -295,53 +297,57 @@ dialog.tx-dialog.tx-dialog-drawer {
             display var(--dur-fast) allow-discrete;
     }
 
-    select.tx-select:not(:open)::picker(select) {
+    select:not(:open)::picker(select) {
         opacity: 0;
         transform: translateY(-3px);
     }
 
     @starting-style {
-        select.tx-select:open::picker(select) {
+        select:open::picker(select) {
             opacity: 0;
             transform: translateY(-3px);
         }
     }
 
-    select.tx-select option {
+    select option {
+        display: flex;
+        align-items: center;
+        gap: 8px;
         padding: 6px 10px;
         border-radius: var(--r-sm);
         color: var(--fg);
         background: transparent;
         font-weight: 400;
+        white-space: nowrap;
     }
 
-    select.tx-select option:hover,
-    select.tx-select option:focus-visible {
+    select option:hover,
+    select option:focus-visible {
         background: var(--bg-hover);
     }
 
-    select.tx-select option:checked {
+    select option:checked {
         background: var(--accent-soft);
         font-weight: 600;
     }
 
-    select.tx-select option::checkmark {
+    select option::checkmark {
         order: 1;
         margin-inline-start: auto;
         color: var(--accent);
         font-weight: 700;
     }
 
-    select.tx-select::picker-icon {
+    select::picker-icon {
         color: var(--fg-subtle);
         transition: rotate var(--dur-fast) var(--ease);
     }
 
-    select.tx-select:open::picker-icon {
+    select:open::picker-icon {
         rotate: 180deg;
     }
 
-    select.tx-select:open {
+    select:open {
         border-color: var(--accent);
         box-shadow: 0 0 0 3px var(--ring);
     }
