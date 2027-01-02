@@ -48,13 +48,13 @@ key 的存在范围按配法收敛：单次请求的 key 只随任务生命周�
 
 设置页顶部的「翻译模型与渠道」卡面（存进数据目录的 `channels.json`）是端点与凭据的唯一配置面，`settings.json` 不再存任何 BYOK 字段：卡片以 `model(redirect)` chips 展示模型清单，「编辑」开右侧抽屉分节管理——基本（名称/预设/base_url/协议/启用）、凭据、模型。「新建渠道」从服务商预设起步（预设预填 base_url/协议/推荐模型与 key env 约定名），选「自定义」留空自填。凭据二选一——内联存 key（0600 落盘、永不回显），或填 `key_env` 存一个环境变量**名**（值在环境里读，轮换 key 只改环境不改渠道）。手改 JSON 也行，格式是 `{"version":2,"channels":[…],"route":{…}}`——`models` 条目一律 `{"model":"本地名","redirect_model":"线上名","enabled":true,"max_concurrency":null}` 对象（裸字符串条目不收）；模型条目还可选填 `reasoning_effort`（`low`/`medium`/`high`/`max`），仅对 Responses 协议生效，空值保持原请求形态。写坏的文件会被改名隔离成 `channels-invalid-*` 而不是让服务起不来，含非法条目的渠道按坏成员读径整条丢弃。
 
-`channels.json` 缺席时首个写点（`texlate web` 启动或 `texlate channels`）会把旧配置一次性物化迁移：旧版 `endpoints.json` 档案 + 旧 `settings.json` 里的 BYOK 四键 + `connections.json` 槽位按归一化 base_url 去重合并成渠道表落盘，随后旧件改名 `*-migrated-*` 留档、settings.json 剥除那四个键；三源皆空的全新安装播种一条内建网关渠道。迁移只跑一次——之后三个旧件永不再读。
+`channels.json` 缺席时（全新安装），首个写点（`texlate web` 启动或 `texlate channels`）会初始化空渠道列表 `{"version":2,"channels":[],"route":{"channel_id":"auto","model":""}}`，不再自动播种本地网关地址。可在首页就绪条、设置页「翻译模型与渠道」或 `texlate channels add --preset <id>` 中快速添加第一条渠道。
 
 「模型」节是行式表格：每行一个本地模型名加可选的「重定向目标」——填了重定向后渠道里展示的是本地名、发给上游的是重定向名（卡片上以 `本地名(重定向名)` 显示），适合给上游长名起本地短别名。行内还有启用勾选与每模型并发上限（空=不限）。表格头排有「获取模型」（从渠道拉模型清单勾选入档）、「添加模型」、「导出模型」（复制成文本）；勾选行后出批处理条：转小写、去来源（剥 `vendor/` 前缀）、删除选中。
 
 **路由**决定任务发到哪个渠道：卡面顶部路由条是单个选择器：留「自动」由服务端按优先级挑（`priority` 大者优先，「排序」弹窗拖拽调整即重发优先级），或钉到「渠道首选模型」/「渠道 + 指定模型」——钉选即收敛单渠道。自动模式下 `route.model` 指定想用的本地模型名时，优先选「models 显式含该名」的最高优先级渠道；全不命中回落最高优先级渠道首个可用模型。**回退**：主渠道翻译失败时按「活动渠道的其余启用模型 → 各启用备用渠道首模型」顺序换臂重试（臂名一律发重定向后的上游名），单块最多 4 条备选臂，每次切臂在任务警告里留一条 `channel_fallback` 痕；备用臂服务成功的请求会计入任务 `served_by` 审计键。失败的渠道/模型会进**冷却**（按错误分级 60s–600s：凭据失效与传输死整渠道冷却，模型故障只冷该模型，内容拒答不冷却），冷却中的组合路由时自动跳过（冷却中的渠道在设置页卡面挂徽章，钉选的渠道冷却时路由条活动行提示暂不生效）。三条硬边界：单次请求带来的临时 key 绝不发向备用渠道；你自己的 key 也绝不发向 base_url 不同的渠道——备用臂走它自己的凭据，没有凭据的远程渠道直接跳过（回环端点无 key 合法）；`TEXLATE_MODE=server` 部署形态下回退链整体关闭，渠道 API 也整面 403——多渠道拓扑由部署方管理。
 
-**并发**是三层：Settings 的并发值是全服务在飞翻译请求总闸；渠道级 `max_concurrency` 与模型条目级 `max_concurrency` 在渠道路径上再各加一层（空=只受上层约束）。「测试翻译」按钮（或 `texlate channels test <id>`）开测试弹窗逐模型跑两段行为探针：先取模型清单验通渠道，再对所选模型发真实会话验行为——`usable` 表示该模型保住占位符且能产出中文，`no_cjk`/`placeholder_lost` 这类判定意味着它不适合做翻译臂；子集探测只刷新被测模型的判定，其余模型的历史判定保留。命令行面还有 `texlate channels list`（渠道总览与当前路由）与 `texlate channels route [<id>|auto] [模型]`（查看/钉/清路由）。
+**并发**是三层：Settings 的并发值是全服务在飞翻译请求总闸；渠道级 `max_concurrency` 与模型条目级 `max_concurrency` 在渠道路径上再各加一层（空=只受上层约束）。「测试翻译」按钮（或 `texlate channels test <id>`）开测试弹窗逐模型跑两段行为探针：先取模型清单验通渠道，再对所选模型发真实会话验行为——`usable` 表示该模型保住占位符且能产出中文，`no_cjk`/`placeholder_lost` 这类判定意味着它不适合做翻译臂；子集探测只刷新被测模型的判定，其余模型的历史判定保留。命令行面提供 `texlate channels list`、`texlate channels add`、`texlate channels test <id>`、`texlate channels route [<id>|auto] [模型]` 与 `texlate channels set-effort <id> <模型> <强度>`。
 
 ## 模型与参数选择
 

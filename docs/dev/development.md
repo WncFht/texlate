@@ -13,6 +13,8 @@ bash scripts/agent-links.sh
 pre-commit install --hook-type pre-commit --hook-type pre-push
 ```
 
+仓库 `pyproject.toml` 不再硬编码特定区域 PyPI 镜像；国内网络开发时可临时传入环境变量，例如 `UV_DEFAULT_INDEX=https://mirrors.aliyun.com/pypi/simple uv sync`。
+
 根 npm 依赖负责格式和 lint。安装钩子前准备 pre-commit、AutoCorrect、Ruff、shfmt、shellcheck、actionlint、taplo 与 gitleaks；本仓 Python 开发依赖由 uv 管理，外部工具按本机包管理器安装。配置文件与 CI 定义检查行为和版本，避免另建一份版本表。
 
 产品编译需要 `hjfy-pdflatex` 或带中文支持的 XeLaTeX；用户安装入口为 `uv run texlate tools install-hjfy`。`uv run texlate doctor` 检查实际环境，缺失的可选件只影响相应路径。
