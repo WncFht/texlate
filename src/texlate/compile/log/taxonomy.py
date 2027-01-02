@@ -34,6 +34,7 @@ __all__ = [
     "classify_head",
     "classify_logfix_bucket",
     "classify_parsed_log",
+    "classify_stderr_tail",
     "err_candidates",
     "is_runaway_output",
 ]
@@ -329,6 +330,29 @@ def classify_parsed_log(
     if warn_cat is not None:
         return warn_cat, None
     return ("other" if fe is not None else "clean"), None
+
+
+_STDERR_HEAD_IDS: Final[frozenset[str]] = frozenset(
+    {"missing_pfb", "ps_image", "missing_file"}
+)
+_STDERR_EMERGENCY_RX: Final = re.compile(
+    r"unrecoverable|Emergency|Fatal|cannot \\read", re.IGNORECASE
+)
+
+
+def classify_stderr_tail(text: str) -> tuple[str, str | None] | None:
+    """对弱类无 PDF 失败的合并 ``stdout_tail`` 做二次归因（复用静态规则表）。"""
+    if not text:
+        return None
+    for rule in TAXONOMY_HEAD:
+        if rule.id in _STDERR_HEAD_IDS and (m := rule.pattern.search(text)):
+            return rule.id, _extract_payload(rule, m)
+    for rule in TAXONOMY_TAIL:
+        if rule.id == "dvipdf" and (m := rule.pattern.search(text)):
+            return rule.id, _extract_payload(rule, m)
+    if _STDERR_EMERGENCY_RX.search(text):
+        return "emergency", None
+    return None
 
 
 def err_candidates(

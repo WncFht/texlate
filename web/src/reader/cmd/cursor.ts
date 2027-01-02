@@ -44,7 +44,7 @@ export interface PdfSentCursorSource {
     peerTextOf(idx: number): string;
 }
 
-export function createSentmapCursorSource(
+function createSentmapCursorSource(
     side: OverlaySide,
     index: SentMapIndex,
     dualChunkOf?: (seq: number) => DualChunk | undefined,
@@ -438,7 +438,7 @@ function createCursorModal(backend: CursorBackend): Cursor {
 
     const onKey = (e: KeyboardEvent): string | null => {
         const t0 = performance.now();
-        if (state.mode !== "idle" && backend.suppressed?.()) return null;
+        if (backend.suppressed?.()) return null;
         const tgt = e.target as Element | null;
         const inInput =
             !!tgt &&

@@ -13,7 +13,7 @@ import {
 } from "solid-js";
 import { Portal } from "solid-js/web";
 
-export const BAR_GAP = 8; // 条与选区间的纵向缝
+const BAR_GAP = 8; // 条与选区间的纵向缝
 export const BAR_MARGIN = 8; // 条贴视口的边距
 
 export interface RectLike {
@@ -117,8 +117,8 @@ export interface FloatBarApi {
     visible(): boolean;
     /** 手动触发一次重估（闸松/布局漂移/同步改选区后） */
     refresh(): void;
-    /** 立即收条（菜单互斥/动作执行后） */
-    hide(): void;
+    /** 立即收条（菜单互斥/动作执行后）；keepAnchor=true 保留选区锚以便解除抑制后恢复 */
+    hide(keepAnchor?: boolean): void;
     /** 当前锚 range（滚动重估/动作载荷用） */
     range(): Range | null;
     destroy(): void;
@@ -432,7 +432,7 @@ export function createFloatBar(opts: CreateFloatBarOpts = {}): FloatBarApi {
         stats,
         visible: () => shown,
         refresh: schedule,
-        hide: () => hide(),
+        hide: (keepAnchor) => hide(keepAnchor),
         range: () => curRange,
         destroy() {
             destroyed = true;
@@ -513,6 +513,14 @@ export function FloatBar(props: {
         const ro = new ResizeObserver(() => ctl.refresh());
         for (const e of els) ro.observe(e);
         onCleanup(() => ro.disconnect());
+    });
+
+    createEffect(() => {
+        const sup = props.suppressed?.();
+        const ctl = api();
+        if (!ctl) return;
+        if (sup) ctl.hide(true);
+        else ctl.refresh();
     });
 
     const click = (id: string) => {

@@ -114,7 +114,7 @@ class _Core:
         sub.cons = self.cons
         sub.file_texts = self.file_texts
         sub.env_stack = list(self.env_stack)
-        sub._inherit_site(  # noqa: SLF001
+        sub._inherit_site(  # noqa: SLF001 -- spawn 复制当前站点标志到子分段器
             self._cs_flags_cur,
             preamble=self._preamble,
             in_env_args=self._in_env_args,
@@ -647,7 +647,7 @@ class _Core:
         vspan = self._open_vspan
         if o is None or vspan is None:
             return
-        from .dispatch import _ExpandRunner  # noqa: PLC0415
+        from .dispatch import _ExpandRunner  # noqa: PLC0415 -- 延迟导入展开组扫描器
 
         head = SliceCursor(self._open_toks, self.file_texts)
         if self._open_side_effect:

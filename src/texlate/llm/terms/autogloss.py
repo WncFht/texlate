@@ -43,7 +43,7 @@ MIN_KEEP_CHARS = 3
 _MIN_SINGULAR_LEN = 4
 #: 这些词尾的 s 不是复数（business/class/analysis/status）
 _PLURAL_SAFE_TAILS = ("ss", "us", "is")
-#: 单测与 SYSTEM_PROMPT 共用此关键词防条款漂移
+#: 单测与 ``_build_system_prompt`` 共用此关键词防条款漂移
 MASK_CLAUSE_KEYWORD = "opaque"
 
 
@@ -82,9 +82,6 @@ For terms "LLM", "GPT":
   {{"src": "LLM", "tgt": "{llm_tgt}"}},
   {{"src": "GPT", "tgt": "GPT"}}
 ]"""
-
-
-SYSTEM_PROMPT = _build_system_prompt()
 
 
 def _prompt_cache_key(prompt: str) -> str:

@@ -2,7 +2,6 @@
 // 快捷键帮助浮层（HelpOverlay）。纯展示 JSX 件；retry/htmlFallback/sharePack 状态工厂归 readerStore。
 
 import {
-    createEffect,
     createSignal,
     For,
     onCleanup,
@@ -20,6 +19,7 @@ import {
     type ResultStats,
 } from "../../taskStats";
 import { fmtElapsed } from "../logic/paneUtils";
+import { useFocusScope } from "../logic/focusScope";
 import type { RetryError, ShareError } from "../state/readerStore";
 import { fmt, t } from "../../i18n";
 
@@ -99,7 +99,7 @@ export function ShareBlock(props: {
 
 // ------------------------------------------------------------------ 终态面板主体
 
-export const RESULT_TEXT: Record<string, string> = {
+const RESULT_TEXT: Record<string, string> = {
     fault: t.reader.resultFault,
     partial: t.reader.resultPartial,
     cancelled: t.reader.resultCancelled,
@@ -513,7 +513,11 @@ export function ResultBody(props: {
 
 // ------------------------------------------------------------------ 快捷键帮助浮层
 
-export function HelpOverlay(props: { open(): boolean; onClose(): void }) {
+export function HelpOverlay(props: {
+    open(): boolean;
+    active?(): boolean;
+    onClose(): void;
+}) {
     const DIRECT_ITEMS: [string, string][] = [
         [t.reader.helpDirectCiteKey, t.reader.helpDirectCite],
         [t.reader.helpDirectArxivKey, t.reader.helpDirectArxiv],
@@ -539,41 +543,10 @@ export function HelpOverlay(props: { open(): boolean; onClose(): void }) {
     ];
 
     let helpCard!: HTMLDivElement;
-    createEffect(() => {
-        if (props.open()) queueMicrotask(() => helpCard?.focus());
+    useFocusScope({
+        root: () => helpCard,
+        active: () => props.active?.() ?? props.open(),
     });
-    const onHelpKey = (e: KeyboardEvent) => {
-        if (e.key !== "Tab") return;
-        const focusables = [
-            ...helpCard.querySelectorAll<HTMLElement>(
-                'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
-            ),
-        ];
-        if (!focusables.length) {
-            e.preventDefault();
-            return;
-        }
-        const first = focusables[0]!;
-        const last = focusables[focusables.length - 1]!;
-        const active = document.activeElement;
-        if (e.shiftKey) {
-            if (
-                active === first ||
-                active === helpCard ||
-                !helpCard.contains(active)
-            ) {
-                e.preventDefault();
-                last.focus();
-            }
-        } else if (
-            active === last ||
-            active === helpCard ||
-            !helpCard.contains(active)
-        ) {
-            e.preventDefault();
-            first.focus();
-        }
-    };
 
     return (
         <div
@@ -582,7 +555,6 @@ export function HelpOverlay(props: { open(): boolean; onClose(): void }) {
             aria-modal="true"
             aria-label={t.reader.helpTitle}
             onClick={() => props.onClose()}
-            onKeyDown={onHelpKey}
         >
             <div
                 class="kbd-help-card"

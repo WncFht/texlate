@@ -605,6 +605,12 @@ TAXONOMY_TAIL: Final[tuple[TaxonomyRule, ...]] = (
         pattern=_rx(r"No pages of output"),
         no_payload=True,
     ),
+    TaxonomyRule(
+        id="dvipdf",
+        scope="tail",
+        pattern=_rx(r"something bad happened inside|error:.*dvipdfmx"),
+        no_payload=True,
+    ),
 )
 
 WARN_TAXONOMY_PRIORITY: Final[tuple[tuple[str, WarningKind], ...]] = (

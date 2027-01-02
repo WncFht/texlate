@@ -26,11 +26,6 @@ def sent_groups_enabled(*, translation_only: bool, prompt_domain: str) -> bool:
     return not translation_only and prompt_domain == "latex"
 
 
-def valid_sent_groups(value: object) -> bool:
-    """校验 ``sent_groups`` 为合法且单调的 ``[[en_s, en_e, zh_s, zh_e], ...]`` 整数四元组列表。"""
-    return normalize_sent_groups(value) is not None
-
-
 def strip_sentence_markers(text: str, *, src: str | None = None) -> str:
     """剥除译文中的 ``⟨n⟩``/``⟨a-b⟩`` 句标；若原文自身含同形字面则原样保留。"""
     if src is not None and SENT_MARKER_RX.search(src):
@@ -129,5 +124,4 @@ __all__ = [
     "parse_sentence_groups",
     "sent_groups_enabled",
     "strip_sentence_markers",
-    "valid_sent_groups",
 ]

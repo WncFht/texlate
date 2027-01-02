@@ -250,7 +250,7 @@ def is_translatable_cell(text: str) -> bool:
         if dig * 2 >= len(toks):
             return False
         segs = [s.strip() for s in core.split(",") if s.strip()]
-        if len(segs) >= 2 and all(  # noqa: PLR2004
+        if len(segs) >= 2 and all(  # noqa: PLR2004 -- 至少两个逗号分段才视作小写词表
             len(_CELL_WORD_RX.findall(s)) == 1 and s.islower() for s in segs
         ):
             return False

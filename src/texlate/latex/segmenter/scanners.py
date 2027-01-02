@@ -537,17 +537,17 @@ class _Scanners:
             if hit is None:
                 cur.rewind(m)
                 return False
-            assert out_expand is not None  # noqa: S101
+            assert out_expand is not None  # noqa: S101 -- 非流模式调用方必传 out_expand
             out_expand.append(_tok_surface(t) + _surfs(advance_slice_from(cur, m)))
             return True
         if _scan_expand_delim(cur, d) is not None:
-            assert out_expand is not None  # noqa: S101
+            assert out_expand is not None  # noqa: S101 -- 非流模式调用方必传 out_expand
             out_expand.append(_tok_surface(t) + _surfs(advance_slice_from(cur, m)))
             return True
         cur.rewind(m)
         return False
 
-    def _on_math_stream(self: Segmenter, t: Tok, cur: StreamCursor) -> None:  # noqa: C901, PLR0912, PLR0915
+    def _on_math_stream(self: Segmenter, t: Tok, cur: StreamCursor) -> None:  # noqa: C901, PLR0912, PLR0915 -- 行内/行间数学扫描含 pictex 与嵌套环境
         fid, _a, b = t.pos
         disp = False
         nxt = cur.peek(0)
@@ -980,7 +980,7 @@ class _Scanners:
         end = _keyval_tail_end(cur, end)
         self._cover_ph(fid, end, PhType.MACRO)
 
-    def _handle_unknown_stream(  # noqa: C901, PLR0911
+    def _handle_unknown_stream(  # noqa: C901, PLR0911 -- 未知控制序列尾参/键参回退分派
         self: Segmenter,
         t: Tok,
         cur: StreamCursor,
@@ -1136,7 +1136,7 @@ class _Scanners:
             )
             prose_hits = []
         if not prose_hits:
-            out.append(seg._grp_ph(typ, _surfs(full_toks)))  # noqa: SLF001
+            out.append(seg._grp_ph(typ, _surfs(full_toks)))  # noqa: SLF001 -- 包内复用分段器占位签发
             return
         self._emit_expand_carved(
             seg, out, t, res.args, prose_hits, depth, tail_toks=tail_toks
@@ -1171,8 +1171,8 @@ class _Scanners:
         tail_toks: tuple[Tok, ...] = (),
         allow_bracket: bool = False,
     ) -> None:
-        from .dispatch import _ExpandRunner  # noqa: PLC0415
-        from .util import _cat_surf  # noqa: PLC0415
+        from .dispatch import _ExpandRunner  # noqa: PLC0415 -- 避免循环导入
+        from .util import _cat_surf  # noqa: PLC0415 -- 仅散文参雕刻路径局部导入
 
         hit_set = set(hit_idxs)
         buf: list[Tok] = [t]
@@ -1202,10 +1202,10 @@ class _Scanners:
                 buf.extend(a.raw_toks)
                 continue
             buf.extend(a.raw_toks[: open_pos + 1])
-            _cat_surf(out, seg._grp_ph(PhType.CMD, _surfs(buf)))  # noqa: SLF001
+            _cat_surf(out, seg._grp_ph(PhType.CMD, _surfs(buf)))  # noqa: SLF001 -- 包内复用分段器占位签发
             _cat_surf(out, "\n\n".join(sub_segs))
             buf = [a.raw_toks[-1]]
         if tail_toks:
             buf.extend(tail_toks)
         if buf:
-            _cat_surf(out, seg._grp_ph(PhType.CMD, _surfs(buf)))  # noqa: SLF001
+            _cat_surf(out, seg._grp_ph(PhType.CMD, _surfs(buf)))  # noqa: SLF001 -- 包内复用分段器占位签发

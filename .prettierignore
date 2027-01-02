@@ -39,5 +39,3 @@ contracts/enums.json
 **/*.gen.ts
 # 本机脚手架的临时测试输出
 **/.scaffold/
-# 与 docs 图件一样，保留内嵌 SVG 的文本位置和空白
-shots/bench-pipeline.html

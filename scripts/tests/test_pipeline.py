@@ -12,7 +12,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS))
 from check_archive import check as check_archive  # noqa: E402
-from check_docs import SKILLS, check  # noqa: E402
+from check_docs import SKILLS, check, check_docs_navigation  # noqa: E402
 
 
 class PipelineTests(unittest.TestCase):
@@ -84,12 +84,13 @@ class PipelineTests(unittest.TestCase):
         (docs / "README.md").write_text("# 入口\n")
         (docs / "a.md").write_text("# A\n\n[下一页](b.md)\n")
         (docs / "b.md").write_text("# B\n\n[上一页](a.md)\n")
-        result = self.docs_navigation(docs)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("a.md", result.stdout)
-        self.assertIn("b.md", result.stdout)
+        errors = check_docs_navigation(docs)
+        self.assertTrue(errors)
+        joined = "\n".join(errors)
+        self.assertIn("a.md", joined)
+        self.assertIn("b.md", joined)
         (docs / "README.md").write_text("# 入口\n\n[主题](a.md)\n")
-        self.assertEqual(self.docs_navigation(docs).returncode, 0)
+        self.assertEqual(check_docs_navigation(docs), [])
 
     def test_docs_navigation_parses_reference_and_spaced_links(self):
         docs = self.root / "docs"
@@ -99,23 +100,45 @@ class PipelineTests(unittest.TestCase):
             "```text\n[非链接](missing.md)\n```\n"
         )
         (docs / "a b.md").write_text("# 内容\n")
-        self.assertEqual(self.docs_navigation(docs).returncode, 0)
+        self.assertEqual(check_docs_navigation(docs), [])
         (docs / "a b.md").write_text("# 内容\n\n![图片](missing.png)\n")
-        result = self.docs_navigation(docs)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("missing.png", result.stdout)
+        errors = check_docs_navigation(docs)
+        self.assertTrue(errors)
+        self.assertIn("missing.png", "\n".join(errors))
 
-    def docs_navigation(self, root):
-        return subprocess.run(
-            [
-                sys.executable,
-                str(SCRIPTS.parent / "tools/docs_linkcheck.py"),
-                "--root",
-                str(root),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
+    def test_docs_single_scan_local_dir_readme_and_outside_abs(self):
+        docs = self.root / "docs"
+        topic = docs / "topic"
+        topic.mkdir(parents=True)
+        (topic / "README.md").write_text("# 主题\n")
+        (docs / "README.md").write_text("# 入口\n\n[主题](topic/)\n")
+        (docs / "local").mkdir()
+        (docs / "local/note.md").write_text("# 本地笔记\n\n[断链](missing-local.md)\n")
+        self.assertEqual(check(self.root), [])
+        self.assertEqual(check_docs_navigation(docs), [])
+
+        # Symlinked dir and ignored dir inside docs/ are skipped.
+        ignored = docs / "node_modules"
+        ignored.mkdir()
+        (ignored / "pkg.md").write_text("[断链](missing-pkg.md)\n")
+        ext = self.root / "external_docs"
+        ext.mkdir()
+        (ext / "ext.md").write_text("[断链](missing-ext.md)\n")
+        (docs / "linked").symlink_to(ext, target_is_directory=True)
+        self.assertEqual(check_docs_navigation(docs), [])
+
+        # Broken link inside docs/ is reported once (not duplicated by navigation check).
+        (topic / "README.md").write_text("# 主题\n\n[断链](broken-once.md)\n")
+        broken_errors = [e for e in check(self.root) if "broken-once.md" in e]
+        self.assertEqual(len(broken_errors), 1, broken_errors)
+
+        # Absolute path outside repo root is rejected by both check() and check_docs_navigation().
+        (topic / "README.md").write_text("# 主题\n\n[系统](/etc/passwd)\n")
+        self.assertTrue(
+            any("/etc/passwd" in e and "越出" in e for e in check(self.root))
+        )
+        self.assertTrue(
+            any("/etc/passwd" in e and "越出" in e for e in check_docs_navigation(docs))
         )
 
     def test_staged_broken_link_not_hidden_by_unstaged_fix(self):

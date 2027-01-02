@@ -114,7 +114,3 @@
     font-weight: 600;
     color: var(--fg-muted);
 }
-
-.stage-secs .ss-item {
-    white-space: nowrap;
-}

@@ -431,18 +431,6 @@ class Fetcher:
         """GET 绝对 URL（同一限速/退避纪律）——export api / oai 元数据端点用。"""
         return self._request("GET", url, headers or {})
 
-    def head_path(self, path: str) -> httpx.Response:
-        """HEAD 同 path 按 ``hosts`` 序跨镜像尝试——/html/、/pdf/ 降级探测用。"""
-        return self._across_hosts(
-            lambda host, client, attempts: self._request(
-                "HEAD",
-                f"https://{host}{path}",
-                {},
-                client=client,
-                attempts=attempts,
-            )
-        )
-
     def get_path(self, path: str) -> httpx.Response:
         """GET 同 path 按 ``hosts`` 序跨镜像尝试——/html/ 降级链取页用。"""
         return self._across_hosts(

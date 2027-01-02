@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 
     from texlate.server.schemas.common import ErrorCode
 
-SEQS_MAX = 300
 ANCHOR_MAX = 400
 OUT_CAP = 256 << 10
 _TAR_HEAD_MIN = 8

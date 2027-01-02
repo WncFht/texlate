@@ -68,7 +68,7 @@ texlate service restart [...]
 
 `web` 是前台进程（终端关掉服务就停）；`service` 簇是它的常驻包装——`start` 脱离会话后台拉起（父进程退出服务照活），`stop` 停掉，`status` 看状态，`restart` 重启。spawn 早期输出落 `<数据目录>/logs/service-launch.log`。
 
-`status` 合成三源判状态：锁文件 meta（`service.lock` 里的 `{pid,url}`）× pid 是否存活 × `/api/health` 探活。输出形如 `运行中 — v0.1.0 · pid 1656375 · http://127.0.0.1:8765 · 已运行 1h36m`；`--json` 出机器可读字段供脚本/插件消费。退出码：`running` 且非他目占用 → 0；`degraded`（pid 活但不应答）/`stopped`/端口被别家数据目录实例占用 → 1。
+`status` 合成三源判状态：锁文件 meta（`service.lock` 里的 `{pid,url}`）× pid 是否存活 × `/api/health` 探活。输出形如 `运行中 — v0.1.1 · pid 1656375 · http://127.0.0.1:8765 · 已运行 1h36m`；`--json` 出机器可读字段供脚本/插件消费。退出码：`running` 且非他目占用 → 0；`degraded`（pid 活但不应答）/`stopped`/端口被别家数据目录实例占用 → 1。
 
 `stop` 只杀「锁面登记且身份可核验」的实例：正常走 SIGTERM，`--timeout`（缺省 15s）内不退场自动升级 SIGKILL（posix）。三类情况拒绝动手并指认人工处置——应答实例属别的数据目录、health 在应答但锁面无存活 pid（`TEXLATE_MODE=server` 或外部拉起的部署形态）、pid 存活但命令行查不到 texlate（pid 撞号）。
 

@@ -343,11 +343,6 @@ def split_en_source(text: str, kind: str = "para") -> list[tuple[int, int]]:
     return split_sentences(text, kind, lang="en")
 
 
-def split_zh_source(text: str, kind: str = "para") -> list[tuple[int, int]]:
-    """LaTeX 感知中文分句 → 源串内的 ``(start, end)`` 字符区间列表。"""
-    return split_sentences(text, kind, lang="zh")
-
-
 __all__ = [
     "MAX_SENT_GROUPS",
     "PROSE_KINDS",
@@ -357,6 +352,5 @@ __all__ = [
     "normalize_sent_groups",
     "split_en_source",
     "split_sentences",
-    "split_zh_source",
     "trim_span",
 ]

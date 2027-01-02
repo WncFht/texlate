@@ -1,14 +1,6 @@
-# corpus: manifest/台账/提名审计轨迹入库, 论文数据 gitignored (docs/spec/corpus.md)
+# bench/corpus: frozen manifests tracked; downloaded paper payloads gitignored
 *
 !.gitignore
-!MANIFEST.md
-!MANIFEST_*.md
-!manifest.jsonl
-!manifest_*.jsonl
-!mechanisms.jsonl
-!eval_coverage.json
-!nominations/
-!nominations/**
-!select_booster.py
-!booster_selection.jsonl
-!selection_report.md
+!dev.jsonl
+!core.jsonl
+!holdout.jsonl

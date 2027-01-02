@@ -37,17 +37,9 @@ repos:
         # MD060 按显示宽度（CJK=2）判对齐——markdownlint --fix/prettier 修
         # 不齐的表由本件原位改写兜底（MAINTENANCE §11「先 align 再 lint」
         # 的自动化）；幂等，已对齐的表零 diff。改写类 fail-re-add 语义同上。
-        entry: uv run python tools/md_table_align.py
+        entry: uv run python scripts/md_table_align.py
         language: system
         types: [markdown]
-      - id: docs-linkcheck
-        name: docs/ markdown dead-link check
-        # 全量扫 docs/（pass_filenames: false）——删/改名目标件不触发本钩
-        # 的盲区由 CI format job 同命令兜底。
-        entry: uv run python tools/docs_linkcheck.py
-        language: system
-        files: '^docs/.*\.md$'
-        pass_filenames: false
       - id: ruff-format-md
         name: ruff format (md python fences)
         # CI `ruff format --check .` 连 md 内 python 栅栏一起查；gfs stdin
@@ -57,7 +49,7 @@ repos:
         language: system
         types: [markdown]
       # prettier 不进 md 链：它按字符宽给表格补白，与本仓表格显示宽度
-      # （CJK=2，tools/md_table_align.py + MD060）约定互斥——同一张 CJK 表
+      # （CJK=2，scripts/md_table_align.py + MD060）约定互斥——同一张 CJK 表
       # 两件工具来回补白即乒乓。md 面 = markdownlint --fix → md-table-align
       # → ruff format（python 栅栏）→ autocorrect。
       - id: autocorrect-md

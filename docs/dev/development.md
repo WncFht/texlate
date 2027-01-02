@@ -34,7 +34,7 @@ pre-commit install --hook-type pre-commit --hook-type pre-push
 
 ## 格式与提交
 
-提交钩子对暂存内容运行 formatter；Markdown 原地修复后可能需要重新暂存。Markdown 不经 Prettier，表格按显示宽度对齐，Python 字符串不经 AutoCorrect。不要格式化 `bench/fixtures/` 或实验生成数据。
+提交钩子对暂存内容运行 formatter；Markdown 原地修复后可能需要重新暂存。Markdown 不经 Prettier，表格按显示宽度对齐，Python 字符串不经 AutoCorrect。不要格式化 `tests/fixtures/latex/` 或实验生成数据。
 
 维护契约钩子导出完整 index 快照，防止未暂存修复掩盖提交中的断链。推送钩子运行维护工具测试，产品全量与跨平台检查由 CI 承担。只暂存任务相关路径；格式修复、功能变更与无关工作树内容分开。
 
@@ -44,4 +44,4 @@ pre-commit install --hook-type pre-commit --hook-type pre-push
 
 日志由 `core/logging.py` 统一脱敏与装配。编译错误从文件栈和首错定位；进程无进展时可用 `scripts/pyspy-triage.sh` 对照多次调用栈与 CPU 变化。固定调用栈加 CPU 增长提示计算循环，固定调用栈无 CPU 增长更接近等待，仍需结合实际调用判断。
 
-本机预览与诊断工具不是产品运行依赖。完整工具用途见 `tools/README.md`；模块和 CLI 的最新清单直接查询源码、help 与生成 API，不再维护平行目录大全。
+本机预览与诊断工具不是产品运行依赖。模块和 CLI 的最新清单直接查询源码、help 与生成 API，不再维护平行目录大全。

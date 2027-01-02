@@ -74,7 +74,7 @@ uv run texlate web
 
 - **使用指南**：[文档入口](docs/README.md) · [快速开始](docs/guide/quickstart.md) · [渠道与密钥](docs/guide/byok.md) · [CLI 指南](docs/guide/cli.md)
 - **Zotero 插件**：把中文 PDF 自动回挂到文献条目，见 [zotero/README.md](zotero/README.md)
-- **评测与报告**：端到端样本评测见[评测报告](docs/research/2026-10-16-端到端评测.md)，Token 成本实测见[token 实测](docs/research/evidence/token-economy/README.md)（历史实验口径与限制见各文正文）；句级对位回归可使用 `scripts/bench_sentmap.py` 复现。
+- **评测与报告**：端到端样本评测见[评测报告](docs/research/2026-10-16-端到端评测.md)，Token 成本实测见[token 实测](docs/research/evidence/token-economy/README.md)（历史实验口径与限制见各文正文）；句级对位回归可使用 `bench/bench_sentmap.py` 复现。
 
 ## 目录结构
 
@@ -82,7 +82,7 @@ uv run texlate web
 src/texlate/   # 后端核心：解析、翻译调度、编译、零 LLM 对位 (compile/align/)、Web API
 web/           # SolidJS 双栏双语阅读器与管理界面
 zotero/        # Zotero 7 插件
-scripts/       # 构建、契约导出与 bench_sentmap.py 基准脚本
+scripts/       # 构建、契约导出与维护检查脚本
 docs/          # 使用指南、规范契约与调研报告（docs/local/ 忽略不入库）
 ```
 

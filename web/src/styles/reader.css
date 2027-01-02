@@ -56,7 +56,7 @@
     position: absolute;
     top: calc(100% + 6px);
     right: 12px;
-    z-index: var(--z-modal);
+    z-index: var(--z-card);
     width: min(340px, calc(100vw - 24px));
     padding: 12px 14px;
     font-size: 13px;
@@ -118,7 +118,7 @@
     position: absolute;
     top: calc(100% + 6px);
     right: 12px;
-    z-index: var(--z-modal);
+    z-index: var(--z-card);
     width: min(560px, calc(100vw - 24px));
     max-height: min(72vh, 560px);
     overflow: auto;
@@ -185,10 +185,6 @@
     white-space: nowrap;
     font-weight: 600;
     font-size: 13px;
-}
-
-.tb-spacer {
-    flex: 1;
 }
 
 .tb-btn {
@@ -557,6 +553,7 @@
 /* 分栏拖拽条：几何尺寸由 ReaderShell 内联固定，常态露静默握把提示可拖拽与双击复位 */
 .pane-divider {
     position: relative;
+    touch-action: none;
     background: transparent;
     transition: background 0.15s ease;
 }

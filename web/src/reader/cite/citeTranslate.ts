@@ -34,8 +34,8 @@ export { refViewOf, type RefChipPhase, type RefPhase, type RefView };
 // ---------------------------------------------------------------- ETA 带
 // 服务时长实测（4391 条）：p50=47s / p90=236s——串行队列 N 篇 ETA=N×[47,236]。
 
-export const REF_ETA_LO_S = 47;
-export const REF_ETA_HI_S = 236;
+const REF_ETA_LO_S = 47;
+const REF_ETA_HI_S = 236;
 /** n_new>15 触发 warn_big 警示条（p90 批量即 22min–1.8h 串行） */
 export const REF_WARN_BIG = 15;
 

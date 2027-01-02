@@ -61,4 +61,4 @@ TeXlate 将 arXiv LaTeX 源码翻译并重编译成中文 PDF，提供双语阅�
 | [存储经验](research/2026-10-16-评测存储经验.md)                                    | 付费字节、恢复、硬链接与备份            |
 | [产品路线依据](research/2026-10-16-产品路线依据.md)                                | 已采用的机制与尚未实施的方向            |
 
-原始证据包保留[三臂对照](research/evidence/translation-baseline/README.md)、[token 实测](research/evidence/token-economy/README.md)、[早期评测报告](research/evidence/metrics-history/README.md)和[引用调研数据](research/evidence/citation-ux/README.md)。报告需要的结构化数据、图表、脚本和 LaTeX 源码随包维护。
+历史摘要证据保留[token 实测](research/evidence/token-economy/README.md)；2026-10 的大体积图件与早期证据包（`translation-baseline`、`metrics-history`、`citation-ux`）已于 2026-12 归档移除，历史结论见上方 `2026-10-16-*.md` 报告及 Git 历史。

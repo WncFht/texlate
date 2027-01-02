@@ -105,7 +105,10 @@ def test_inline_fences_and_unclosed_fence() -> None:
 def test_replay_uses_revision_v2_and_rejects_v1(tmp_path: Path) -> None:
     import json  # noqa: PLC0415
 
-    from texlate.pipeline.tex.revision import RevisionMismatchError, _digest  # noqa: PLC0415
+    from texlate.pipeline.tex.revision import (  # noqa: PLC0415
+        RevisionMismatchError,
+        _digest,
+    )
 
     base = tmp_path / "base"
     base.mkdir()

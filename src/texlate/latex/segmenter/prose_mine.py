@@ -106,7 +106,7 @@ def _prose_text_hit(text: str) -> bool:
     text = _OPAQUE_ARG_STRIP_RX.sub(" ", text)
     for mm in _OPAQUE_ARG_PROSE_RX.finditer(text):
         words = WORD_RX.findall(mm.group(0))
-        if len(words) >= 4 and not all(w == w.upper() for w in words):  # noqa: PLR2004
+        if len(words) >= 4 and not all(w == w.upper() for w in words):  # noqa: PLR2004 -- 至少 4 个词且非全大写才视作散文
             return True
     return False
 
@@ -401,7 +401,7 @@ class _ProseMine:
     ) -> tuple[str, list[tuple[int, int]]]:
         fid = a.fid
         sub = self.spawn(in_arg=True)
-        sub._cs_flags_cur |= extra_flags  # noqa: SLF001
+        sub._cs_flags_cur |= extra_flags  # noqa: SLF001 -- 向子分段器叠加当前命令站点标志
         sub.scan(cast("TokenSource", _ListSource(list(a.toks))), self.file_texts)
         sub_end = len(self.vt)
         self._cover_to(fid, a.ce)
@@ -613,7 +613,7 @@ class _ProseMine:
         if e.name == "hyperref" and self._try_hyperref_brace_form(t, cur, e, fid, b):
             return
         if e.name == "tikz" and e.policy in ("protect", "key"):
-            from .tail_scan import scan_tikz_tail_cursor  # noqa: PLC0415
+            from .tail_scan import scan_tikz_tail_cursor  # noqa: PLC0415 -- 仅 \tikz
 
             tail_end = scan_tikz_tail_cursor(cur, fid, b)
             if tail_end is not None:
@@ -655,7 +655,7 @@ class _ProseMine:
         self._emit_prose_args(fid, prose_args, PhType.CMD)
         self._cover_ph(fid, end, PhType.CMD)
 
-    def _emit_argspec_chunks(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
+    def _emit_argspec_chunks(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 -- argspec 分块切出与参数重绑
         self,
         t: Tok,
         cur: StreamCursor,

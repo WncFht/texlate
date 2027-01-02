@@ -201,7 +201,7 @@ def load_revision(
     """读取并校验修订清单（入口、目标语言、扫描计划与支持文件须全一致）。"""
     content = _read(build_dir)["content"]
     if (
-        content.get("version") != 2  # noqa: PLR2004
+        content.get("version") != 2  # noqa: PLR2004 -- 与 save_revision 写入的快照格式版本 2 对齐
         or content.get("main") != main_rel
         or content.get("target_lang") != target_lang
         or content.get("plan") != _plan(scans)

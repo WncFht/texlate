@@ -11,7 +11,7 @@ import { t } from "./i18n";
 import { isDocKind } from "./taskFiles";
 
 /** 列表默认隐藏的引擎与目标语言，仅在偏离默认时展示。 */
-export const DEFAULT_ENGINE = "hjfy-pdflatex";
+const DEFAULT_ENGINE = "hjfy-pdflatex";
 export const DEFAULT_LANG = "zh-CN";
 
 /** 列表只取后端的交付标志。详情和实时完成事件带有实际文件清单。 */

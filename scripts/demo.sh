@@ -1,7 +1,7 @@
 #!/bin/bash
 # demo.sh — texlate 端到端冒烟演示：fetch → parse → mock run → （可选）真翻译。
 #
-# 全程走产品面（texlate CLI / e2e_real_bench），每步产出让用户看得见。
+# 全程走产品面（texlate CLI / bench/e2e_eval.py），每步产出让用户看得见。
 # 默认样例 2105.11479：21KB article 小品，mock 全链 ~25s、真翻 ~25s。
 # 用法: scripts/demo.sh [arxiv_id] [--real]（--real 追加网关真翻译段）
 # 前置: uv sync；真翻需网关可达（TEXLATE_BASE_URL，默认 127.0.0.1:3033）
@@ -63,8 +63,9 @@ if [[ $REAL == 1 ]]; then
   echo "=== 4/4 真翻译（swe-2-medium 经网关）==="
   GW=${TEXLATE_BASE_URL:-http://127.0.0.1:3033}
   curl -s -o /dev/null -w "gw healthz: %{http_code}\n" -m 5 "$GW/healthz" || true
-  timeout 600 uv run python bench/py/bench run e2e_real \
-    ids="$ID" model=swe-2-medium base=never | tail -15
+  SERVER=${TEXLATE_SERVER_URL:-http://127.0.0.1:8765}
+  curl -s -o /dev/null -w "server health: %{http_code}\n" -m 5 "$SERVER/api/health" || true
+  timeout 600 uv run texlate run "$ID" --server "$SERVER" --base-url "$GW" -o "$WORK-real"
 else
   echo
   echo "=== 4/4 真翻译（跳过，--real 开启；需网关）==="

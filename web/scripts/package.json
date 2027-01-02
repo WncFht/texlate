@@ -6,7 +6,10 @@
     "type": "module",
     "scripts": {
         "smoke": "node smoke.mjs",
-        "floor": "node floor_verify.mjs"
+        "floor": "node floor_verify.mjs",
+        "floor:reader": "node floor_verify.mjs --reader",
+        "floor:theme": "node floor_verify.mjs --theme",
+        "floor:full": "node floor_verify.mjs --reader --theme"
     },
     "dependencies": {
         "playwright-core": "^1.63.0"

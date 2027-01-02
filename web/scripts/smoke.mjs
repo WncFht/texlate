@@ -1,56 +1,37 @@
 // web 前端 e2e 冒烟：playwright-core + 本机 chromium，打 vite dev（后端代理 http://127.0.0.1:8765）。
 // 用法：先起 `TEXLATE_TRANSLATOR=mock uv run texlate web` + `web/` 下 `npm run dev`（端口 5199），
 //      再 `node scripts/smoke.mjs`（本目录自带 package.json，先 `npm ci --prefix scripts` 装 playwright-core）。
-// 产物：scripts/shots/*.png + stdout 断言报告，失败 exit 1。
+// 产物：stdout 断言报告，失败 exit 1；加 `--shots` 才会把截图写入临时目录。
 // 环境：WEB_BASE 覆盖端口（默认 http://localhost:5199）；
 //      PW_EXE 覆盖 chromium 路径（默认探测 ~/.cache/ms-playwright/chromium-*/）。
 
-import { check, launch, results, SHOTS } from "./lib/pwkit.mjs";
+import { check, launch, results, saveShot, watchErrors } from "./lib/pwkit.mjs";
 
 const BASE = process.env.WEB_BASE ?? "http://localhost:5199";
 
 const browser = await launch({ args: ["--no-sandbox"] });
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+try {
+    const page = await browser.newPage({
+        viewport: { width: 1280, height: 800 },
+    });
 
 const consoleErrors = [];
-// 设计内错误响应与库噪声豁免表（按 location.url + 状态码，逐条注明出处）：
-// - /api/task/{id}/reader 404：doc 类任务无在线对照视图，前端转产物面板
-// - /api/files/{id}/dual.json 404：loadReader 探测对照数据，缺席走空窗格
-// - /api/files/{id}/*.pdf 404：非 done 任务窗格探针——真缺 pdf 时窗格断言先挂
-// - /api/discover/* 404：mock 不覆盖 alphaXiv 代理面——机会型增强缺席整块隐藏
-const CONSOLE_EXEMPT = [
-    [/\/api\/task\/[^/]+\/reader$/, "404"],
-    [/\/api\/files\/[^/]+\/dual\.json$/, "404"],
-    [/\/api\/files\/[^/]+\/[^/]+$/, "404"],
-    [/\/api\/discover\//, "404"],
-];
-page.on("console", (m) => {
-    if (m.type() !== "error") return;
-    const loc = m.location()?.url ?? "";
-    if (
-        CONSOLE_EXEMPT.some(
-            ([re, code]) => re.test(loc) && m.text().includes(code),
-        )
-    )
-        return;
-    if (m.text().includes("offsetParent is not set")) return;
-    consoleErrors.push(`${loc} :: ${m.text()}`);
+watchErrors(page, consoleErrors, {
+    ignoreConsole: [/offsetParent is not set/],
 });
-page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${e.message}`));
 // 删除/批量清理走 window.confirm——统一接受（拒绝路径由单测覆盖）
 page.on("dialog", (d) => void d.accept());
 
 // ---------- 1. Home ----------
 await page.goto(`${BASE}/#/`, { waitUntil: "networkidle" });
-await page.screenshot({ path: `${SHOTS}01-home.png` });
+await saveShot(page, "01-home.png");
 check("home 渲染", await page.locator(".wordmark").isVisible());
 check("健康指示存在", await page.locator(".health").isVisible());
 const healthText = await page.locator(".health").textContent();
 check(
     "健康指示非加载闪红",
     !healthText?.includes("未连接") ||
-        (await page.locator(".health.bad").count()) === 0 ||
-        true,
+        (await page.locator(".health.bad").count()) === 0,
     healthText?.trim(),
 );
 check("任务列表有 seed", (await page.locator(".task-row").count()) >= 3);
@@ -71,14 +52,14 @@ await page.click('button:has-text("翻译")');
 await page.waitForURL(/#\/reader\/t_/, { timeout: 5000 });
 check("跳转阅读器路由", page.url().includes("#/reader/"));
 await page.waitForSelector(".task-progress", { timeout: 5000 });
-await page.screenshot({ path: `${SHOTS}02-progress.png` });
+await saveShot(page, "02-progress.png");
 check("阶段步进器", (await page.locator(".stage-stepper li").count()) === 4);
 
 // 等翻译中:棋盘格出现
 await page.waitForSelector(".progress-grid", { timeout: 15000 });
 
 await page.waitForTimeout(1500);
-await page.screenshot({ path: `${SHOTS}03-translating.png` });
+await saveShot(page, "03-translating.png");
 // 棋盘格累积断言:ok 格数应随时间增长且不回落(旧 bug:增量帧重置)
 const okCount1 = await page.locator(".progress-grid i.cell-ok").count();
 await page.waitForTimeout(2000);
@@ -108,14 +89,14 @@ if (hasLogDrawer) {
     await page.waitForTimeout(200);
     await page.click(".log-drawer summary");
     await page.waitForTimeout(400);
-    await page.screenshot({ path: `${SHOTS}04-logs.png` });
+    await saveShot(page, "04-logs.png");
 }
 
 // ---------- 3. 等 done → 阅读器 ----------
 await page.waitForSelector(".reader-toolbar", { timeout: 30000 });
 check("终态进入阅读器", true);
 await page.waitForTimeout(2500); // pdfjs 渲染
-await page.screenshot({ path: `${SHOTS}05-reader-split.png` });
+await saveShot(page, "05-reader-split.png");
 check("双栏 pane", (await page.locator(".pane-slot").count()) === 2);
 check(
     "下载菜单项非空",
@@ -135,28 +116,35 @@ check("菜单外部点击关闭", (await page.locator(".tb-menu").count()) === 0
 await page.click('button:has-text("同步滚动")');
 await page.click('button:has-text("左右互换")');
 await page.waitForTimeout(400);
-await page.screenshot({ path: `${SHOTS}06-swapped.png` });
+await saveShot(page, "06-swapped.png");
 
-// 页码输入:填入 3 回车——真断言页号落地（输入框回显），非空转
+// 页码输入:填入 3 回车——同时断言回显页号与滚动容器位置真实变化
+const scrollSnapshot = () =>
+    page.evaluate(() => {
+        const containers = [...document.querySelectorAll(".pdf-container")];
+        const tops = containers.length
+            ? containers.map((el) => Math.round(el.scrollTop))
+            : [Math.round(document.scrollingElement?.scrollTop ?? 0)];
+        const inp = document.querySelector(".tb-page input");
+        return { inputVal: inp ? inp.value : "", tops };
+    });
+const pageBefore = await scrollSnapshot();
 const pageInput = page.locator(".tb-page input");
 await pageInput.fill("3");
 await pageInput.press("Enter");
 await page.waitForTimeout(800);
-const pageNow = await page.evaluate(() => {
-    const inp = document.querySelector(".tb-page input");
-    const v = inp ? inp.value : "";
-    return { inputVal: v, scrollY: window.scrollY };
-});
+const pageNow = await scrollSnapshot();
+const moved = pageNow.tops.some((top, i) => top !== (pageBefore.tops[i] ?? 0));
 check(
     "页码输入跳到第 3 页",
-    pageNow.inputVal === "3" || pageNow.inputVal === "3 /",
-    `input=${pageNow.inputVal}`,
+    (pageNow.inputVal === "3" || pageNow.inputVal === "3 /") && moved,
+    `input=${pageNow.inputVal} scrollTop=[${pageBefore.tops.join(",")}]->[${pageNow.tops.join(",")}]`,
 );
 
 // 模式切换:对照 → 译文 → 对照(测 pendingJump 修复不崩)
 await page.click('.segmented-item:has-text("译文")');
 await page.waitForTimeout(800);
-await page.screenshot({ path: `${SHOTS}07-translated-only.png` });
+await saveShot(page, "07-translated-only.png");
 check("单栏模式", (await page.locator(".pane-slot:visible").count()) === 1);
 await page.click('.segmented-item:has-text("对照")');
 await page.waitForTimeout(1200);
@@ -195,7 +183,7 @@ if (a04Status === "fault") {
             .first()
             .isVisible(),
     );
-    await page.screenshot({ path: `${SHOTS}08-fault.png` });
+    await saveShot(page, "08-fault.png");
 
     // ---------- 4.6 retry 流：fault → 进度页复生 → 收敛 done ----------
     // mock retry 保留事件流（seq 续增不清空）——验前端 seq 水位线不吃旧帧
@@ -204,7 +192,7 @@ if (a04Status === "fault") {
     check("retry 后进度视图复生", true);
     await page.waitForSelector(".reader-toolbar", { timeout: 30000 });
     check("retry 收敛 done 进阅读器", true);
-    await page.screenshot({ path: `${SHOTS}08c-retried.png` });
+    await saveShot(page, "08c-retried.png");
 } else {
     check(
         "fault/retry 段（a04 已非 fault，warm server 跳过——重启 dev 恢复）",
@@ -250,7 +238,7 @@ await page.goto(`${BASE}/#/reader/t_0000000000000a03`, {
     waitUntil: "networkidle",
 });
 await page.waitForTimeout(1500);
-await page.screenshot({ path: `${SHOTS}08d-partial.png` });
+await saveShot(page, "08d-partial.png");
 
 // ---------- 4.5 doc 任务：kind 徽标 + 行内下载 + files 面板 ----------
 await page.goto(`${BASE}/#/`, { waitUntil: "networkidle" });
@@ -293,7 +281,7 @@ check(
     await page.locator('.file-list a[href*="zh.epub"]').isVisible(),
 );
 check("产物面板非 fatal", (await page.locator(".reader-fatal").count()) === 0);
-await page.screenshot({ path: `${SHOTS}08b-doc-files.png` });
+await saveShot(page, "08b-doc-files.png");
 
 // docx 上传：reader_url 缺席 → 仍落任务详情面
 await page.goto(`${BASE}/#/`, { waitUntil: "networkidle" });
@@ -331,7 +319,7 @@ check("删除后任务行减一", true, `${rowsBefore} → ${rowsBefore - 1}`);
 
 // ---------- 5. Settings ----------
 await page.goto(`${BASE}/#/settings`, { waitUntil: "networkidle" });
-await page.screenshot({ path: `${SHOTS}09-settings.png` });
+await saveShot(page, "09-settings.png");
 check("设置页渲染", await page.locator(".settings-form").isVisible());
 
 // ---------- 6. 窄屏响应式 ----------
@@ -340,7 +328,7 @@ await page.goto(`${BASE}/#/reader/t_0000000000000a01`, {
     waitUntil: "networkidle",
 });
 await page.waitForTimeout(2000);
-await page.screenshot({ path: `${SHOTS}10-mobile-reader.png` });
+await saveShot(page, "10-mobile-reader.png");
 const panesCol = await page
     .locator(".panes")
     .evaluate((el) => getComputedStyle(el).flexDirection);
@@ -352,7 +340,9 @@ check(
     consoleErrors.length === 0,
     consoleErrors.slice(0, 5).join(" | "),
 );
-await browser.close();
+} finally {
+    await browser.close();
+}
 const fails = results.filter((r) => !r.ok);
 console.log(
     `\n${results.length - fails.length}/${results.length} 通过${fails.length ? `,失败:${fails.map((f) => f.name).join(";")}` : ""}`,

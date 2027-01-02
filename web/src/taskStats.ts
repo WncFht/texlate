@@ -39,7 +39,7 @@ export interface ResultStats {
 }
 
 /** 固定展示顺序（其余未列出阶段按字典序追加） */
-export const STAGE_USAGE_ORDER = [
+const STAGE_USAGE_ORDER = [
     "autogloss",
     "translate",
     "resid",
@@ -98,13 +98,13 @@ export function orderedStageUsage(
 }
 
 /** 缓存命中率钳位到 ``[0, 1]``（避免代理未计入缓存导致 >100% 或负数）。 */
-export function clampCacheRate(rate: number): number {
+function clampCacheRate(rate: number): number {
     if (!Number.isFinite(rate)) return 0;
     return Math.min(1, Math.max(0, rate));
 }
 
 /** 计算缓存命中率（无有效输入时返回 ``undefined``）。 */
-export function calcCacheHitRate(
+function calcCacheHitRate(
     prompt?: number | null,
     cached?: number | null,
 ): number | undefined {

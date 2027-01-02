@@ -167,7 +167,7 @@ class SemanticRegistry:
         default=None, init=False, repr=False
     )
 
-    def __post_init__(self) -> None:  # noqa: D105
+    def __post_init__(self) -> None:  # noqa: D105 -- dataclass 初始化索引构建
         ci: dict[str, CmdEntry] = {}
         for name, entry in self.commands.items():
             ci.setdefault(name.lower(), entry)
@@ -307,7 +307,7 @@ def build_ctan_envs(
     for name, row in envs.items():
         if isinstance(row, str):
             sig, roles, body_role = row, (), "text"
-        elif len(row) == 2:  # noqa: PLR2004
+        elif len(row) == 2:  # noqa: PLR2004 -- 二元组简写为 (sig, body_role)
             sig, roles, body_role = row[0], (), row[1]
         else:
             sig, roles, body_role = row

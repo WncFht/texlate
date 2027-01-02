@@ -37,14 +37,7 @@ export const colOf = (p: Pos): number =>
     p.x != null && p.x >= COL_X_SPLIT ? 1 : 0;
 
 /** 页内阅读序份额 (col+frac)/2——左栏压进 [0,.5)、右栏 [.5,1) */
-export const colShare = (p: Pos): number => (colOf(p) + p.fraction) / 2;
-
-/** 「本页存在 col 栏地标」守卫——单栏页右半点击退 col0 */
-export const pageHasCol = (
-    lands: readonly { pos: Pos }[],
-    page: number,
-    col = 1,
-): boolean => lands.some((l) => l.pos.page === page && colOf(l.pos) === col);
+const colShare = (p: Pos): number => (colOf(p) + p.fraction) / 2;
 
 interface SideGeom {
     pages: number;

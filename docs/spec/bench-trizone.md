@@ -23,7 +23,7 @@ cell 在运行内按规范 ID 串行，跨 run 的付费互斥由 claim 锁承�
 
 ### 2.2 批跑与观测
 
-`bench status` 查询索引，`bench/py/ops/status_panel/` 是只读看板。长批可 detach；子进程先取锁并回执后，父进程才退出。付费运行须给预算。旧 daily-soak 与 errsweep 自动化已退役。
+`bench status` 查询索引。长批可 detach；子进程先取锁并回执后，父进程才退出。付费运行须给预算。旧 daily-soak、errsweep 与 `status_panel` 看板已退役。
 
 ### 2.3 定时维护
 

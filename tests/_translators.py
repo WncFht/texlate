@@ -52,24 +52,16 @@ parse → XlatPipeline(sabotage-b) → finalize，断言台账记到注入事件
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-# __main__ 自检直跑时 bench/py 不在 sys.path——先立起再引 specs/kernel
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench" / "py"))
+import _sabotage as _sab  # Mode B/C 注入实现唯一事实源
 
-from specs import _bootstrap
-
-_bootstrap.ensure()
-
-import specs._sabotage as _sab  # noqa: E402 - Mode B/C 注入实现唯一事实源
-
-from texlate.latex.placeholder import PH_RX  # noqa: E402
-from texlate.llm.mock import MOCK_ZH, MockTranslator, _mock_translate_text  # noqa: E402
-from texlate.llm.protocol.batch import split_long_chunk  # noqa: E402
-from texlate.llm.protocol.placeholders import encode_newlines  # noqa: E402
-from texlate.pipeline.config import delivered as _delivered_vals  # noqa: E402
+from texlate.latex.placeholder import PH_RX
+from texlate.llm.mock import MOCK_ZH, MockTranslator, _mock_translate_text
+from texlate.llm.protocol.batch import split_long_chunk
+from texlate.llm.protocol.placeholders import encode_newlines
+from texlate.pipeline.config import delivered as _delivered_vals
 
 if TYPE_CHECKING:
     from texlate.llm.translator import Translator

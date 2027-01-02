@@ -97,16 +97,16 @@ class ArgSpecIR:
 
     params: tuple[ArgParam, ...] = ()
 
-    def __len__(self) -> int:  # noqa: D105
+    def __len__(self) -> int:  # noqa: D105 -- 容器魔术方法语义自明
         return len(self.params)
 
-    def __iter__(self) -> Iterator[ArgParam]:  # noqa: D105
+    def __iter__(self) -> Iterator[ArgParam]:  # noqa: D105 -- 容器魔术方法语义自明
         return iter(self.params)
 
-    def __getitem__(self, idx: int) -> ArgParam:  # noqa: D105
+    def __getitem__(self, idx: int) -> ArgParam:  # noqa: D105 -- 容器魔术方法语义自明
         return self.params[idx]
 
-    def __bool__(self) -> bool:  # noqa: D105
+    def __bool__(self) -> bool:  # noqa: D105 -- 容器魔术方法语义自明
         return bool(self.params)
 
     @property
@@ -411,7 +411,7 @@ def compile_tex_params(  # TeX 参数文本状态机
                 return None
             _mark_brace_after(items, pending_idx)
             break
-        if nxt.kind != "cs" and nxt.text == str(expected) and expected <= 9:  # noqa: PLR2004
+        if nxt.kind != "cs" and nxt.text == str(expected) and expected <= 9:  # noqa: PLR2004 -- TeX 宏参数上限为 #1–#9
             pending_idx = len(items)
             items.append((ParamKind.MAND, [], False))
             expected += 1

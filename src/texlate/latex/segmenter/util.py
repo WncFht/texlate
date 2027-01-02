@@ -204,7 +204,7 @@ def _verb_delim_tok(t: Tok) -> bool:
 def _hyperref_brace_split(n_groups: int) -> tuple[int, int]:
     if n_groups == _HYPERREF_BRACE_MAX:
         return 3, 4
-    eff = 2 if n_groups == 3 else n_groups  # noqa: PLR2004
+    eff = 2 if n_groups == 3 else n_groups  # noqa: PLR2004 -- 三组时只取前两组（1 key + 1 text）
     return 1, eff
 
 

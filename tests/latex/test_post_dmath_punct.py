@@ -321,7 +321,13 @@ class TestPostDisplayMathPunctFix:
     def test_cross_chunk_dmath_punct_lookahead(self) -> None:
         """真实跨 ``Chunk`` 邻接前瞻：chunk 0 末尾 DMATH 与 chunk 1 开头标点 + span 同步左移。"""
         from texlate.latex.gullet import ScopeMacroTable  # noqa: PLC0415
-        from texlate.latex.model import Chunk, Piece, PieceKind, ScanResult, Span  # noqa: PLC0415
+        from texlate.latex.model import (  # noqa: PLC0415
+            Chunk,
+            Piece,
+            PieceKind,
+            ScanResult,
+            Span,
+        )
 
         dbody = "\\begin{equation}x = 1.\\end{equation}"
         res = ScanResult(

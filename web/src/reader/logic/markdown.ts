@@ -243,7 +243,7 @@ const PH_PROBE = /\[\[\s*[A-Z]+\s*_?\d+\s*\]\]/;
 // 带参格式命令剥壳留文本，转义字符回本字，`{-}`（显式连字符）→ `-`，
 // `~`（排版 nbsp）→ 空格。剥壳类规则可生新残件（嵌套 `\textbf{a \emph{b}}`），
 // pushText 侧做定点复扫。
-export const RESIDUE_RULES: [RegExp, string][] = [
+const RESIDUE_RULES: [RegExp, string][] = [
     // 断行可选参须先于 \\\\ 清理——`\\[0.2in]` 先吃 `\\` 会留 `[0.2in]`
     [/\\\\\s*\[[\d.]+[a-z]{2}\]/gi, " "],
     [/\\\[[\d.]+[a-z]{2}\]/gi, " "],
@@ -420,6 +420,8 @@ export function unmaskLatex(
                 } else if (m[1] === "CITE") {
                     const a = document.createElement("a");
                     a.className = "cite-ref";
+                    a.tabIndex = 0;
+                    a.setAttribute("role", "button");
                     const km =
                         /\\cite\w*\*?\s*(?:\[[^\]]*\]\s*)*\{([^}]*)\}/.exec(
                             body,

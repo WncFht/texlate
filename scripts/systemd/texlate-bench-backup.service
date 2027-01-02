@@ -1,8 +1,0 @@
-[Unit]
-Description=texlate bench minimal backup (ledger + vault meta + run keep-tier)
-
-[Service]
-Type=oneshot
-Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin
-ExecStart=%h/src/texlate/scripts/bench-backup.sh
-TimeoutStartSec=0

@@ -366,7 +366,7 @@ const TOK_RX = /[a-z0-9]+|[^\sa-z0-9]/giu;
 const toksOf = (s: string): string[] => normSel(s).match(TOK_RX) ?? [];
 
 /**
- * LaTeX 源 → 渲染态近似（expPdfAnchor 验证形）：占位符 [[X_n]]/数学
+ * LaTeX 源 → 渲染态近似：占位符 [[X_n]]/数学
  * $..$|\(...\)|\[..\]/命令 \cmd*[opt]/花括号/~/转义符 \%&#_ 全抹——
  * 对齐 pdf 字形层再进 token 面。
  */

@@ -28,23 +28,116 @@ IGNORED = {
 }
 
 
-def markdown_files(root: Path):
-    """剪枝依赖与本机目录，避免进入大型临时实验树。"""
+def markdown_files(root: Path, *, exclude_dirs: frozenset[Path] = frozenset()):
+    """剪枝依赖、符号链接、``docs/local/`` 及指定目录，避免进入大型临时树。"""
+    root = root.resolve()
+    excluded = set(exclude_dirs)
+    excluded.add(root / "docs" / "local")
     for folder, dirs, names in os.walk(root, followlinks=False):
+        folder_path = Path(folder)
         dirs[:] = [
             name
             for name in dirs
             if name not in IGNORED
             and not name.startswith(".venv")
-            and not (Path(folder) / name).is_symlink()
+            and not (folder_path / name).is_symlink()
+            and (folder_path / name) not in excluded
         ]
         for name in sorted(names):
-            path = Path(folder) / name
+            path = folder_path / name
             if name.endswith(".md") and not path.is_symlink():
                 yield path
 
 
+def _local_links(md: MarkdownIt, path: Path) -> list[str]:
+    """提取 Markdown 中非外链、带路径部分的本地链接目标。"""
+    targets: list[str] = []
+    for token in md.parse(path.read_text(encoding="utf-8")):
+        for child in token.children or []:
+            target = (
+                child.attrGet("href")
+                if child.type == "link_open"
+                else child.attrGet("src")
+                if child.type == "image"
+                else None
+            )
+            if not target:
+                continue
+            url = urlsplit(target)
+            if url.scheme or url.netloc or not url.path:
+                continue
+            targets.append(target)
+    return targets
+
+
+def _resolve_doc_target(destination: Path, pages: set[Path]) -> Path | None:
+    """将文档链接或目录链接（``<dir>/README.md``）映射到已收录页面。"""
+    if destination in pages:
+        return destination
+    if destination.is_dir():
+        readme = (destination / "README.md").resolve()
+        if readme in pages:
+            return readme
+    return None
+
+
+def check_docs_navigation(
+    docs_root: Path,
+    parser: MarkdownIt | None = None,
+    *,
+    repo_root: Path | None = None,
+    pages: set[Path] | None = None,
+    edges: dict[Path, set[Path]] | None = None,
+) -> list[str]:
+    """验证 ``docs/`` 入口可达性；独立调用时同时校验本地链接与越界路径。"""
+    docs_root = docs_root.resolve()
+    boundary = (repo_root or docs_root).resolve()
+    errors: list[str] = []
+    if pages is None or edges is None:
+        md = parser or MarkdownIt()
+        pages = set(
+            markdown_files(docs_root, exclude_dirs=frozenset({docs_root / "local"}))
+        )
+        raw_targets: dict[Path, list[Path]] = {}
+        for page in sorted(pages):
+            raw_targets[page] = []
+            for target in _local_links(md, page):
+                destination = (page.parent / unquote(urlsplit(target).path)).resolve()
+                if not destination.is_relative_to(boundary) or not destination.exists():
+                    errors.append(
+                        f"{page.relative_to(docs_root)}：本地链接不存在或越出仓库：{target}"
+                    )
+                else:
+                    raw_targets[page].append(destination)
+        edges = {
+            page: {
+                resolved
+                for dest in dests
+                if (resolved := _resolve_doc_target(dest, pages)) is not None
+            }
+            for page, dests in raw_targets.items()
+        }
+    readme = docs_root / "README.md"
+    pending = [readme]
+    reached: set[Path] = set()
+    while pending:
+        page = pending.pop()
+        if page in reached:
+            continue
+        reached.add(page)
+        pending.extend(edges.get(page, ()))
+    if readme not in pages:
+        errors.append("缺少统一入口 README.md")
+    errors.extend(
+        f"{page.relative_to(docs_root)}：无法从 README.md 导航到此页面"
+        for page in sorted(pages - reached)
+    )
+    print(f"docs 页面 {len(pages)} 份，入口可达 {len(pages & reached)} 份")
+    return errors
+
+
 def check(root: Path) -> list[str]:
+    root = root.resolve()
     errors = []
     skills = root / ".agents/skills"
     found = {p.parent.name for p in skills.glob("*/SKILL.md")}
@@ -80,6 +173,9 @@ def check(root: Path) -> list[str]:
     parser = MarkdownIt()
     files = 0
     links = 0
+    docs_root = (root / "docs").resolve()
+    docs_pages: set[Path] = set()
+    docs_raw_targets: dict[Path, list[Path]] = {}
     for path in sorted(markdown_files(root)):
         relative = path.relative_to(root)
         if relative.parts[:3] == (
@@ -89,25 +185,35 @@ def check(root: Path) -> list[str]:
         ):
             continue
         files += 1
-        tokens = parser.parse(path.read_text(encoding="utf-8"))
-        for token in tokens:
-            for child in token.children or []:
-                target = (
-                    child.attrGet("href")
-                    if child.type == "link_open"
-                    else child.attrGet("src")
-                    if child.type == "image"
-                    else None
-                )
-                if not target:
-                    continue
-                url = urlsplit(target)
-                if url.scheme or url.netloc or not url.path:
-                    continue
-                links += 1
-                destination = (path.parent / unquote(url.path)).resolve()
-                if not destination.is_relative_to(root) or not destination.exists():
-                    errors.append(f"{relative}：本地链接不存在或越出仓库：{target}")
+        in_docs = docs_root.is_dir() and path.is_relative_to(docs_root)
+        if in_docs:
+            docs_pages.add(path)
+            docs_raw_targets[path] = []
+        for target in _local_links(parser, path):
+            links += 1
+            destination = (path.parent / unquote(urlsplit(target).path)).resolve()
+            if not destination.is_relative_to(root) or not destination.exists():
+                errors.append(f"{relative}：本地链接不存在或越出仓库：{target}")
+            elif in_docs:
+                docs_raw_targets[path].append(destination)
+    if docs_root.is_dir():
+        docs_edges = {
+            page: {
+                resolved
+                for dest in dests
+                if (resolved := _resolve_doc_target(dest, docs_pages)) is not None
+            }
+            for page, dests in docs_raw_targets.items()
+        }
+        errors.extend(
+            check_docs_navigation(
+                docs_root,
+                parser,
+                repo_root=root,
+                pages=docs_pages,
+                edges=docs_edges,
+            )
+        )
     if not files:
         errors.append("没有扫描到 Markdown 文件")
     print(f"Markdown {files} 份，本地文件链接 {links} 条，技能 {len(found)} 个")

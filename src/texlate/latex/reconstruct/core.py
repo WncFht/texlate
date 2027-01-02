@@ -147,7 +147,7 @@ def _apply_pending_dmath(  # noqa: PLR0913 -- 邻接标点状态直传
     if nxt == r"\TlxSE{}":
         return prev_seg, prev_spans, nxt, out_nxt_spans, False
     if nxt.strip() == "":
-        return prev_seg, prev_spans, nxt, out_nxt_spans, prior_nl + nxt.count("\n") >= 2  # noqa: PLR2004
+        return prev_seg, prev_spans, nxt, out_nxt_spans, prior_nl + nxt.count("\n") >= 2  # noqa: PLR2004 -- 累计至少 2 个换行视为段落边界
     lead_skip = m0.end() if (m0 := TLXS_OPEN_RX.match(nxt)) is not None else 0
     m = POST_DMATH_LEAD_RX.match(nxt, lead_skip)
     if m is not None and ".." not in m.group(2):
@@ -798,7 +798,7 @@ def reconstruct_doc(  # noqa: PLR0913 -- 重建参数面集中声明
             pending_idx,
             txt,
             sp,
-            ex._last_dmath,  # noqa: SLF001
+            ex._last_dmath,  # noqa: SLF001 -- 同模块 _Expander 记录跨 Piece 尾数学状态
         )
     if record_spans:
         raw, spans = _join_with_spans(out, out_spans, glue_latin=glue_latin)

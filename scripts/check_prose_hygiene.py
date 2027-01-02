@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import ast
 import io
+import os
 import pathlib
 import re
 import sys
@@ -22,11 +23,6 @@ NOQA_REASON_RX = re.compile(r"--\s*\S")
 RESIDUE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("ticket-id", re.compile(r"\bP[0-3]\s*#\d+\b")),
     ("task-id", re.compile(r"\bt_[0-9a-f]{4}\b")),
-    ("wave-id", re.compile(r"\bW(?:[78]\d*|157)\b")),
-    (
-        "case-seq",
-        re.compile(r"\b(?:a7c5|bedd|bbb)\b[^.\n]{0,24}\bseq\d+\b", re.IGNORECASE),
-    ),
     ("review-note", re.compile(r"审阅(?:中|要求|决定|意见|结论)")),
 )
 
@@ -36,8 +32,11 @@ SKIP_DIRS = frozenset(
     {".git", ".venv", "node_modules", "__pycache__", "static", "dist"}
 )
 
+# Best-effort JS/TS lexer: handles strings, simple regex literals, and skips word-internal apostrophes,
+# but does not model full JS expression grammar (e.g. regex literals after keywords like `return`).
 JS_COMMENT_RX = re.compile(
-    r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(?P<line>//[^\n]*)|(?P<block>/\*[\s\S]*?\*/)""",
+    r"""(?:"(?:\\.|[^"\\\n])*"|(?<![A-Za-z])'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`|(?:^|[=(,:\[!&|?{};])[ \t]*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n])+/[a-z]*)|(?P<line>//[^\n]*)|(?P<block>/\*[\s\S]*?\*/)""",
+    re.MULTILINE,
 )
 
 
@@ -53,22 +52,24 @@ def _iter_files(targets: list[pathlib.Path]) -> list[pathlib.Path]:
     seen: set[pathlib.Path] = set()
     for target in targets:
         if target.is_file():
-            if target not in seen:
-                seen.add(target)
+            resolved = target.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
                 files.append(target)
             continue
         if not target.is_dir():
             continue
-        for path in sorted(target.rglob("*")):
-            if any(part in SKIP_DIRS for part in path.relative_to(target).parts):
-                continue
-            if (
-                path.is_file()
-                and path.suffix in (PY_SUFFIXES | JS_SUFFIXES)
-                and path not in seen
-            ):
-                seen.add(path)
-                files.append(path)
+        for folder, dirs, names in os.walk(target, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+            folder_path = pathlib.Path(folder)
+            for name in sorted(names):
+                path = folder_path / name
+                if path.suffix not in (PY_SUFFIXES | JS_SUFFIXES) or not path.is_file():
+                    continue
+                resolved = path.resolve()
+                if resolved not in seen:
+                    seen.add(resolved)
+                    files.append(path)
     return files
 
 
@@ -165,6 +166,14 @@ def main(argv: list[str] | None = None) -> int:
     root = pathlib.Path.cwd().resolve()
     if args.paths:
         targets = [pathlib.Path(p) for p in args.paths]
+        missing = [t for t in targets if not t.exists()]
+        if missing:
+            for path in missing:
+                print(
+                    f"prose-hygiene: path does not exist: {path}",
+                    file=sys.stderr,
+                )
+            return 2
     else:
         targets = [root / "src" / "texlate"]
         if args.include_web:

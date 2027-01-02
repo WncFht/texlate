@@ -275,7 +275,7 @@ def build_dmath_meta(body: str) -> PhMeta:
     if (
         (body.startswith(r"\[") and body.endswith(r"\]"))
         or (body.startswith("$$") and body.endswith("$$"))
-    ) and n >= 4:  # noqa: PLR2004
+    ) and n >= 4:  # noqa: PLR2004 -- 开闭定界符各占 2 字符（\[..\] 或 $$..$$）
         body_start, close_start = 2, n - 2
     elif (m := _ANY_ENV_OPEN_RX.match(body)) is not None:
         env = m.group("env")

@@ -13,7 +13,10 @@ from texlate.latex.reconstruct.mark import _brace_events, _open_cs
 
 def test_b1_b5_cross_chunk_dmath_fold_and_tlxse_offset() -> None:
     """B1/B5：跨 Chunk 剥标点同步左移 span，且末尾 ``\\TlxSE{}`` 计入 ``tail_off`` 不撕裂 ``\\end{equation}``。"""
-    from texlate.latex.reconstruct.core import _Expander, _push_with_dmath  # noqa: PLC0415
+    from texlate.latex.reconstruct.core import (  # noqa: PLC0415
+        _Expander,
+        _push_with_dmath,
+    )
 
     dbody = r"\begin{equation}x = 1\end{equation}"
     res = ScanResult(

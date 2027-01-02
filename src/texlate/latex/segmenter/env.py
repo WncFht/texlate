@@ -96,7 +96,7 @@ class _Env:
             return None
         return _tables.REGISTRY.lookup_env(env)
 
-    def _handle_env_begin(  # noqa: C901, PLR0911, PLR0912, PLR0915
+    def _handle_env_begin(  # noqa: C901, PLR0911, PLR0912, PLR0915 -- \begin 环境分派与特殊体扫描
         self: Segmenter, t: Tok, cur: StreamCursor, m: MacroDef | None = None
     ) -> None:
         fid = t.pos[0]
@@ -233,7 +233,7 @@ class _Env:
             self._in_env_args = True
             self._env_arg_depth = 0
 
-    def _unclosed_env(  # noqa: PLR0913, PLR0917
+    def _unclosed_env(  # noqa: PLR0913, PLR0917 -- 透传游标与环境扫描上下文
         self: Segmenter,
         cur: StreamCursor,
         fid: int,
@@ -362,7 +362,7 @@ class _Env:
                 if n2 == open_:
                     return x, c2, collected[: -(1 + len(grp))]
 
-    def _eat_env_args(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0917
+    def _eat_env_args(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0917 -- 环境可选/必选参数消费状态机
         self: Segmenter,
         cur: StreamCursor,
         fid: int,
@@ -524,7 +524,7 @@ class _Env:
             for i, c in enumerate(self.state.chunks[c0:])
             if f"[[CHUNK_{c.id}]]" not in self.state.ph_reserved
         ]
-        if len(idxs) < 2:  # noqa: PLR2004
+        if len(idxs) < 2:  # noqa: PLR2004 -- 少于两块无需按偏移重排编号
             return rendered
         tail = [self.state.chunks[i] for i in idxs]
         if all(
@@ -718,7 +718,7 @@ class _Env:
                 continue
             vspan = Span(hit[1] + (a - hit[0]), hit[1] + (b - hit[0]))
             edits.append(
-                (a, b, sub._new_chunk(cell, "table_text", vspan, cell, flags=hit[3]))  # noqa: SLF001
+                (a, b, sub._new_chunk(cell, "table_text", vspan, cell, flags=hit[3]))  # noqa: SLF001 -- 向子分段器写入表格单元格译块
             )
         if not edits:
             return rendered
@@ -770,7 +770,7 @@ class _Env:
             self.file_texts[x.pos[0]], env, x.pos[1], close_pos[2]
         )
 
-    def _find_env_end(  # noqa: C901, PLR0911, PLR0912, PLR0915
+    def _find_env_end(  # noqa: C901, PLR0911, PLR0912, PLR0915 -- 匹配嵌套 \end 含死环境缓存与重放
         self: Segmenter, cur: StreamCursor, env: str, qpos: tuple[int, int, int]
     ) -> tuple[Tok, Tok, list[Tok]] | None:
         target = env.rstrip("*")

@@ -307,7 +307,7 @@ class _Dispatch(_Scanners):
     def _text_run_end(self: Segmenter, t: Tok, cur: StreamCursor) -> int | None:
         return cur.text_run_end(t)
 
-    def _dispatch(self: Segmenter, t: Tok, cur: StreamCursor) -> None:  # noqa: C901, PLR0911, PLR0912, PLR0915
+    def _dispatch(self: Segmenter, t: Tok, cur: StreamCursor) -> None:  # noqa: C901, PLR0911, PLR0912, PLR0915 -- 单遍主流 token 分派表
         fid, _a, b = t.pos
         if t.kind in ("letter", "other", "param", "active") and t.gen == 0:
             if t.kind == "other" and t.text == "&":
@@ -541,7 +541,7 @@ class _ExpandRunner(_Scanners):
         return cur.head_has_more() if isinstance(cur, BridgeCursor) else cur.has_more()
 
     def _ph(self, typ: PhType, body: str) -> str:
-        return self.seg._grp_ph(typ, body)  # noqa: SLF001
+        return self.seg._grp_ph(typ, body)  # noqa: SLF001 -- 包内展开组复用分段器占位签发
 
     def _warn_if_keyarg_unbound(
         self, cur: SliceCursor | BridgeCursor, name: str, got: list[Tok]
@@ -821,7 +821,7 @@ class _ExpandRunner(_Scanners):
             name = t.text
             if name in _VERB_LIKE:
                 verb_buf: list[str] = []
-                if seg._scan_verb(t, cur, verb_buf):  # noqa: SLF001
+                if seg._scan_verb(t, cur, verb_buf):  # noqa: SLF001 -- 包内复用分段器逐字扫描原语
                     _cat_surf(out, self._ph(PhType.VERB, verb_buf[0]))
                     continue
                 _cat_surf(out, _tok_surface(t))
@@ -835,7 +835,7 @@ class _ExpandRunner(_Scanners):
                 env, _cl = hit
                 if name == "begin":
                     reg = seg.state.macros.lookup_env(env)
-                    ae = seg._argspec_env(env, reg)  # noqa: SLF001
+                    ae = seg._argspec_env(env, reg)  # noqa: SLF001 -- 包内查询分段器环境参数签名
                     typ = _env_ph_type(env, ae, reg)
                     if typ is not None:
                         body_end = self._find_env_end_head(cur, env)
@@ -1166,7 +1166,7 @@ class _ExpandRunner(_Scanners):
                 eenv = getattr(m2, "target_env", "")
                 m0 = cur.mark()
                 reg2 = seg.state.macros.lookup_env(eenv)
-                ae2 = seg._argspec_env(eenv, reg2) if m2_kind == "env_begin" else None  # noqa: SLF001
+                ae2 = seg._argspec_env(eenv, reg2) if m2_kind == "env_begin" else None  # noqa: SLF001 -- 包内查询分段器环境参数签名
                 typ = _env_ph_type(eenv, ae2, reg2) if m2_kind == "env_begin" else None
                 if typ is not None:
                     e_toks = self._find_env_end_head(cur, eenv)

@@ -5,7 +5,7 @@
 
 ## 1. 定位与设计原则
 
-语料是整条管线（解析/翻译/编译/fixloop）的**评测与开发底材**：arXiv e-print 解压原样，入库后不改写——陷阱语义逐字节保留，`bench/fixtures/` 同理。六条设计原则[^v3plan]：
+语料是整条管线（解析/翻译/编译/fixloop）的**评测与开发底材**：arXiv e-print 解压原样，入库后不改写——陷阱语义逐字节保留，`tests/fixtures/latex/` 同理。六条设计原则[^v3plan]：
 
 1. **零在线 API 为默认路径**：主体语料来自批量渠道（IA `arxiv-bulk` 月 chunk / HF `TIGER-Lab/arxiv-latex-5T` / HF scholarweave parquet / HF 元数据快照），不请求 arxiv.org → 可复现、无限流、可断点续跑；仅 hot/recent 等"近期轴"层走产品取源路径 `acquire_source`（e-print 钉版，限速串行）。
 2. **Measure-then-sample**：bulk tar 给出整月全集 → 先测全体成员真实特征（docclass/文件数/编码/`\input` 深度/包旗标），再按真实分布配额抽样，优于盲抽 id 赌分层命中。
@@ -25,7 +25,7 @@
 | `$TEXLATE_BENCH_ROOT/lake/objects/` | CAS 内容寻址存储（raw blob 与 vault 大叶文件的共享底）                    | 全量 gitignored                                                                             |
 | `$TEXLATE_BENCH_ROOT/vault/`        | 付费/不可再生产物保险库（zh 译文/splice 成品/state 检查点/layoutqc 报告） | 全量 gitignored（§8）                                                                       |
 | `bench/frame/`                      | 抽样框与规划资产（§4）                                                    | 全部入库                                                                                    |
-| `bench/fixtures/`                   | 手造陷阱断言底材（`spec/benchmark.md` §B2）                               | 全部入库，逐字节即语义                                                                      |
+| `tests/fixtures/latex/`             | 手造陷阱断言底材（`spec/benchmark.md` §B2）                               | 全部入库，逐字节即语义                                                                      |
 
 历史口径：2026-09-20"七库合一"把 `corpus`/`corpus_v2`/`corpus_m1k`/`corpus_iclr` 四库并入统一根；2026-09-21~23 Wave-F 清点进一步把物理载荷迁入 trizone lake、清单统一收 `bench/corpus/`（m1k 四层折为 `manifest_m1k-*.jsonl`）、`corpus_daily` 随日更 soak 链退役删除、zh-store 资产归 vault。各层 manifest 文件名与层语义是跨迁移稳定锚点[^unified]。
 
@@ -107,7 +107,7 @@ m1k 全流程最严测试集折为四个 `manifest_m1k-*.jsonl` 层（实到 997
 | `corpus_layers` | plan→scan→extract→qc + recent 臂       | holdout + dev_vol + dev_failmine bulk 臂 + 各层 eprint recent 臂（`acquire_source` 钉版）                                                         |
 | `corpus_sw`     | footers→pool→assign→rehydrate          | scholarweave 脱水通道：parquet footer 行组圈 2501+ → 列投影 range-GET → `==== FILE:` 拆包重打 raw.tar.gz → dev_recent 层                          |
 
-ICLR 专题模块位于 `bench/py/iclr/`，数据恢复与研究状态见[模块说明](../../bench/py/iclr/README.md)。booster 层选择使用 `bench booster-select`，将 nominations 池确定性转换为选择集。
+booster 层选择使用 `bench booster-select`，将 nominations 池确定性转换为选择集。ICLR 专题模块（原 `bench/py/iclr/`）已从工作树移除，历史代码与说明见 Git 历史。
 
 跨管线纪律：bulk 臂磁盘峰值 ≈ 单 chunk；eprint 臂全走产品 `acquire_source`（限速串行、日预算内分批续跑）；成员 tex staging 是 hunter grep/curator 阅读底材[^v3plan][^sw]。
 

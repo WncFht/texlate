@@ -20,19 +20,16 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
+import _sabotage as emb  # Mode B/C 注入层单源（已迁入 tests/_sabotage.py）
+import _translators as tb  # 重链 texlate.* + _sabotage
 import pytest
 
-tb = pytest.importorskip("_translators")  # 重链 texlate.* + specs._sabotage
-emb = pytest.importorskip(
-    "specs._sabotage"
-)  # e2e_mock_bench 死后正身（Mode B/C 唯一事实源）
-
-from texlate.core.models import ChunkIn  # noqa: E402
-from texlate.latex.placeholder import PH_RX  # noqa: E402
-from texlate.llm.engine.runner import XlatPipeline  # noqa: E402
-from texlate.llm.mock import _mock_translate_text  # noqa: E402
-from texlate.llm.protocol.placeholders import encode_newlines  # noqa: E402
-from texlate.llm.types import ChunkResult  # noqa: E402
+from texlate.core.models import ChunkIn
+from texlate.latex.placeholder import PH_RX
+from texlate.llm.engine.runner import XlatPipeline
+from texlate.llm.mock import _mock_translate_text
+from texlate.llm.protocol.placeholders import encode_newlines
+from texlate.llm.types import ChunkResult
 
 if TYPE_CHECKING:
     from collections.abc import Callable

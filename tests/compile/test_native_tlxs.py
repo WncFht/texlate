@@ -10,6 +10,7 @@ import pytest
 
 from texlate.compile.project.layout import ANCHOR_PREAMBLE, inject_anchor_preamble
 from texlate.core.models import ChunkIn
+from texlate.core.sent_split import normalize_sent_groups
 from texlate.latex.api import parse_tex
 from texlate.latex.reconstruct import (
     reconstruct,
@@ -30,7 +31,6 @@ from texlate.llm.protocol.sent_groups import (
     annotate_source_sentences,
     parse_sentence_groups,
     strip_sentence_markers,
-    valid_sent_groups,
 )
 from texlate.llm.types import ChunkResult, PipelineConfig
 from texlate.llm.validate import pair_feedback
@@ -152,11 +152,11 @@ class TestSentGroups:
         assert strip_sentence_markers(raw_zh) == clean
         assert "⟨" not in clean
 
-    def test_valid_sent_groups_enforces_monotonicity(self) -> None:
-        assert valid_sent_groups([[0, 5, 0, 2], [6, 12, 3, 7]]) is True
-        assert valid_sent_groups([[10, 20, 0, 5], [5, 15, 5, 10]]) is False
-        assert valid_sent_groups([[0, 5, 5, 10], [5, 10, 0, 5]]) is False
-        assert valid_sent_groups([[0, 5, 0, 2], [4, 10, 2, 6]]) is False
+    def test_normalize_sent_groups_enforces_monotonicity(self) -> None:
+        assert normalize_sent_groups([[0, 5, 0, 2], [6, 12, 3, 7]]) is not None
+        assert normalize_sent_groups([[10, 20, 0, 5], [5, 15, 5, 10]]) is None
+        assert normalize_sent_groups([[0, 5, 5, 10], [5, 10, 0, 5]]) is None
+        assert normalize_sent_groups([[0, 5, 0, 2], [4, 10, 2, 6]]) is None
 
     def test_parse_preserves_literal_angle_bracket_when_unannotated(self) -> None:
         src = "Inner product ⟨1⟩ stays literal."
@@ -1120,9 +1120,17 @@ class TestResolveChunkTlxsGroups:
 
     def test_build_tlxs_sent_groups_empty_ok_and_nested_chunk_sync(self) -> None:
         from texlate.latex.gullet import ScopeMacroTable  # noqa: PLC0415
-        from texlate.latex.model import Chunk, Piece, PieceKind, ScanResult, Span  # noqa: PLC0415
+        from texlate.latex.model import (  # noqa: PLC0415
+            Chunk,
+            Piece,
+            PieceKind,
+            ScanResult,
+            Span,
+        )
         from texlate.pipeline.config import chunk_db_id  # noqa: PLC0415
-        from texlate.pipeline.tex.artifacts import _build_tlxs_sent_groups  # noqa: PLC0415
+        from texlate.pipeline.tex.artifacts import (  # noqa: PLC0415 -- 避免测试收集期循环/重导入
+            _build_tlxs_sent_groups,
+        )
 
         # 1) status=="ok" 但 translation=="" 与 core.py 同口径按原文回退发射原子 SB/SE
         tex = (
@@ -1217,7 +1225,9 @@ class TestResolveChunkTlxsGroups:
 
     def test_zh_pos_and_artifacts_are_100pct_same_source(self) -> None:
         from texlate.pipeline.config import chunk_db_id  # noqa: PLC0415
-        from texlate.pipeline.tex.artifacts import _build_tlxs_sent_groups  # noqa: PLC0415
+        from texlate.pipeline.tex.artifacts import (  # noqa: PLC0415 -- 避免测试收集期循环/重导入
+            _build_tlxs_sent_groups,
+        )
 
         tex = (
             "\\documentclass{article}\n"

@@ -478,7 +478,7 @@ def _scan_group_body(  # noqa: PLR0913 -- 共享组体平衡扫描
     other_delim: bool = False,
 ) -> tuple[Tok, list[Tok], Tok, list[Tok]] | None:
     open_t = stream.next()
-    assert open_t is not None  # noqa: S101
+    assert open_t is not None  # noqa: S101 -- 调用方已通过 _match_group_open 校验开定界符
     inner: list[Tok] = []
     level, g_depth = 1, 0
     opens: list[tuple[tuple[int, int, int], int]] = [(open_t.pos, open_t.gen)]
@@ -653,7 +653,7 @@ def _read_delimited(  # noqa: C901 -- clean brace-shielded delimited scan
         if t.kind == "lbrace":
             if strict:
                 hit = read_grouping(stream, "{", "}", strict=True, skip_ws=False)
-                assert hit is not None  # noqa: S101
+                assert hit is not None  # noqa: S101 -- strict=True 时未匹配必抛 ArgMismatch
                 op_t, grp, cl_t, _ = hit
                 out.append(op_t)
                 out.extend(grp)
@@ -711,7 +711,7 @@ def _read_undelimited_strict(stream: ArgStream) -> list[Tok]:
         raise ArgMismatch
     if t.kind == "lbrace":
         hit = read_grouping(stream, "{", "}", strict=True, skip_ws=False)
-        assert hit is not None  # noqa: S101
+        assert hit is not None  # noqa: S101 -- strict=True 时未匹配必抛 ArgMismatch
         return hit[1]
     stream.next()
     if t.kind == "mathshift":

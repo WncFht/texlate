@@ -5,6 +5,7 @@
 
 import type { DualChunk, DualJson } from "../../api/client";
 import { splitEn, splitZh } from "../align/sentSeg";
+import { canonCiteKey } from "./citations";
 import { classifyLtxEl, type CiteKind } from "../logic/paneUtils";
 import {
     braceGroups,
@@ -16,7 +17,7 @@ import {
 // ================================================================ 语境句抽取
 
 const SKIP_RX = "annotation,script,style,noscript,template";
-export const BLOCK_RX = "p, li, td, th, figcaption, .ltx_p, .ltx_note";
+const BLOCK_RX = "p, li, td, th, figcaption, .ltx_p, .ltx_note";
 const CJK_RX = /[\u3400-\u9fff。！？]/;
 
 interface CleanMap {
@@ -256,10 +257,7 @@ export function formatTargetLabel(
 ): string {
     if (kind === "bib") {
         const clean = rawNum?.trim();
-        return (
-            clean ||
-            (destName.startsWith("cite.") ? destName.slice(5) : destName)
-        );
+        return clean || canonCiteKey(destName) || destName;
     }
     let num: string | null = null;
     let isAppendix = /^appendix\./i.test(destName);
@@ -502,6 +500,13 @@ export interface UsageDest {
     id: string;
     ord?: number;
     chunkOrd?: number;
+}
+
+export function totalUsageHits(entry: UsageEntry | undefined): number {
+    if (!entry) return 0;
+    let total = 0;
+    for (const s of entry.sites) total += s.anchors.length;
+    return total;
 }
 
 export function usageDestOf(site: UsageSite): UsageDest {

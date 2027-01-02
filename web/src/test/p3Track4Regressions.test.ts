@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-// Phase 3 Track 4 回归测试：
-//   - P0 #17: mergeRichTask 保护富 TaskSnapshot 不被稀疏 /api/tasks 洗掉
-//   - P0 #18: taskStats 格式化 / by_stage 表格 / 告警标签解析与折叠 / TaskRow published_engine 徽章
-//   - P0 #19: PDF 视图 markedContent & seqIndex 命中 + chunk.retx 命令解锁 + PDF ?seq=N 深链
+// 阅读器统计、命令、通道选择与 i18n 回归测试：
+//   - taskStore 隔离：保护富 TaskSnapshot 不被稀疏 /api/tasks 洗掉
+//   - taskStats 格式化 / by_stage 表格 / 告警标签解析与折叠 / TaskRow published_engine 徽章
+//   - PDF 视图 markedContent & seqIndex 命中 + chunk.retx 命令解锁 + PDF ?seq=N 深链
 //   - Channels: FetchModelsModal 默认不选、搜索过滤、上限计数与 cap 守卫
 //   - i18n: 中英文标点助手 parity
 
@@ -100,7 +100,7 @@ function makeSnap(over: Partial<TaskSnapshot> = {}): TaskSnapshot {
     };
 }
 
-// P0 #17 (Phase 2 upgrade): replaced mergeRichTask with three-slot taskStore isolation
+// 三槽 taskStore 隔离替代了早期 mergeRichTask
 // (tested directly in storeAndReaderPerf.test.ts & phase2Contracts.test.ts).
 
 describe("P0 #18: taskStats formatting, by_stage table, warnings & TaskRow engine badge", () => {
