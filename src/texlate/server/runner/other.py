@@ -263,6 +263,7 @@ async def run_doc_task(  # noqa: PLR0915 -- 文档插译完整生命周期
                     "status": PIPE_TO_DB.get(r.status, "failed"),
                 }
             ],
+            progress=pct,
             breakdown=breakdown,
         )
 

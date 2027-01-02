@@ -349,116 +349,137 @@ const tp = createTransport({
     onDrop: dropTask,
     pollListWanted: () => refreshList(true),
     clearChunkLive: (taskId) => {
+        setState("live", taskId, "stage", undefined);
         setState("live", taskId, "chunk", undefined);
         setState("live", taskId, "chunkItems", []);
     },
-    frameHandlers: (taskId) => ({
-        snapshot: (s) => {
-            if (!applySnapshot(s)) return;
-            if (isTerminal(s.status)) {
-                convergeTerminal(taskId, s);
-                tp.rebalance();
-            }
-        },
-        stage: (e) => {
-            batch(() => {
-                setState("live", taskId, "stage", e);
-                setState("live", taskId, "stages", (ss) => [...ss, e]);
-                patchCore(taskId, {
-                    status: e.stage,
-                    stage: e.stage,
-                    progress: e.progress,
-                    message: e.message,
+    frameHandlers: (taskId) => {
+        const coreSeq = (): number =>
+            Math.max(
+                state.details[taskId]?.last_seq ?? 0,
+                state.summaries[taskId]?.last_seq ?? 0,
+            );
+        const isReplay = (seq?: number): boolean =>
+            seq !== undefined && seq > 0 && seq <= coreSeq();
+        return {
+            snapshot: (s) => {
+                if (!applySnapshot(s)) return;
+                if (isTerminal(s.status)) {
+                    convergeTerminal(taskId, s);
+                    tp.rebalance();
+                }
+            },
+            stage: (e, seq) => {
+                batch(() => {
+                    setState("live", taskId, "stages", (ss) => [...ss, e]);
+                    if (isReplay(seq)) return;
+                    setState("live", taskId, "stage", e);
+                    patchCore(taskId, {
+                        status: e.stage,
+                        stage: e.stage,
+                        progress: e.progress,
+                        message: e.message,
+                        ...(seq ? { last_seq: seq } : {}),
+                    });
                 });
-            });
-        },
-        chunk: (e) => {
-            batch(() => {
-                setState("live", taskId, "chunk", e);
-                const cap = chunkCap(e.total);
+            },
+            chunk: (e, seq) => {
+                batch(() => {
+                    const cap = chunkCap(e.total);
+                    setState(
+                        "live",
+                        taskId,
+                        "chunkItems",
+                        produce((items: ChunkItem[]) =>
+                            mergeChunkItemsInto(items, e.items, cap),
+                        ),
+                    );
+                    if (isReplay(seq)) return;
+                    setState("live", taskId, "chunk", e);
+                    const prev =
+                        state.details[taskId]?.counters ??
+                        state.summaries[taskId]?.counters;
+                    const frameTokens =
+                        e.tokens ??
+                        (e.prompt_tokens !== undefined ||
+                        e.completion_tokens !== undefined
+                            ? (e.prompt_tokens ?? 0) +
+                              (e.completion_tokens ?? 0)
+                            : undefined);
+                    patchCore(taskId, {
+                        counters: {
+                            done: e.done,
+                            total: e.total,
+                            cached: e.cached,
+                            failed: e.failed,
+                            tokens: frameTokens ?? prev?.tokens ?? 0,
+                        },
+                        ...(e.progress !== undefined
+                            ? { progress: e.progress }
+                            : {}),
+                        ...(seq ? { last_seq: seq } : {}),
+                    });
+                });
+            },
+            log: (e) => {
+                const len = state.live[taskId]?.logs.length ?? 0;
+                if (len >= 600) {
+                    setState("live", taskId, "logs", (ls) => [
+                        ...ls.slice(-499),
+                        e,
+                    ]);
+                } else {
+                    setState("live", taskId, "logs", len, e);
+                }
+            },
+            warning: (e) =>
+                setState("live", taskId, "warnings", (ws) => [...ws, e]),
+            error: (e) => setState("live", taskId, "error", e),
+            fixloop: (e) =>
                 setState(
                     "live",
                     taskId,
-                    "chunkItems",
-                    produce((items: ChunkItem[]) =>
-                        mergeChunkItemsInto(items, e.items, cap),
-                    ),
-                );
-                const prev =
-                    state.details[taskId]?.counters ??
-                    state.summaries[taskId]?.counters;
-                const frameTokens =
-                    e.tokens ??
-                    (e.prompt_tokens !== undefined ||
-                    e.completion_tokens !== undefined
-                        ? (e.prompt_tokens ?? 0) + (e.completion_tokens ?? 0)
-                        : undefined);
-                patchCore(taskId, {
-                    counters: {
-                        done: e.done,
-                        total: e.total,
-                        cached: e.cached,
-                        failed: e.failed,
-                        tokens: frameTokens ?? prev?.tokens ?? 0,
-                    },
-                });
-            });
-        },
-        log: (e) => {
-            const len = state.live[taskId]?.logs.length ?? 0;
-            if (len >= 600) {
-                setState("live", taskId, "logs", (ls) => [
-                    ...ls.slice(-499),
-                    e,
-                ]);
-            } else {
-                setState("live", taskId, "logs", len, e);
-            }
-        },
-        warning: (e) =>
-            setState("live", taskId, "warnings", (ws) => [...ws, e]),
-        error: (e) => setState("live", taskId, "error", e),
-        fixloop: (e) =>
-            setState(
-                "live",
-                taskId,
-                "fixloop",
-                foldFixloop(state.live[taskId]?.fixloop, e),
-            ),
-        logfix: (e) => setState("live", taskId, "logfix", normalizeLogfix(e)),
-        done: (e) => {
-            if (e.status === "deleted") {
-                dropTask(taskId);
-                tp.rebalance();
-                return;
-            }
-            const status = e.status;
-            const hadDone = state.live[taskId]?.done !== undefined;
-            batch(() => {
-                setState("live", taskId, "done", e);
-                patchCore(taskId, {
-                    status,
-                    progress: 100,
-                    readable: isReadableArtifacts(e.artifacts),
-                });
-                if (state.details[taskId]) {
-                    setState(
-                        "details",
-                        taskId,
-                        "artifacts",
-                        reconcile({ ...e.artifacts }),
-                    );
+                    "fixloop",
+                    foldFixloop(state.live[taskId]?.fixloop, e),
+                ),
+            logfix: (e) =>
+                setState("live", taskId, "logfix", normalizeLogfix(e)),
+            done: (e, seq) => {
+                if (e.status === "deleted") {
+                    dropTask(taskId);
+                    tp.rebalance();
+                    return;
                 }
-                settleLive(taskId);
-            });
-            tp.unwant(taskId);
-            tp.rebalance();
-            if (!hadDone) {
-                const row = state.details[taskId] ?? state.summaries[taskId];
-                if (row) notifyDone(row);
-            }
-        },
-    }),
+                const status = e.status;
+                const hadDone = state.live[taskId]?.done !== undefined;
+                batch(() => {
+                    setState("live", taskId, "done", e);
+                    patchCore(taskId, {
+                        status,
+                        progress: 100,
+                        readable: isReadableArtifacts(e.artifacts),
+                        ...(seq ? { last_seq: seq } : {}),
+                    });
+                    if (state.details[taskId]) {
+                        setState(
+                            "details",
+                            taskId,
+                            "artifacts",
+                            reconcile({ ...e.artifacts }),
+                        );
+                    }
+                    settleLive(taskId);
+                });
+                tp.unwant(taskId);
+                tp.rebalance();
+                if (!hadDone) {
+                    const row =
+                        state.details[taskId] ?? state.summaries[taskId];
+                    if (row) notifyDone(row);
+                }
+            },
+        };
+    },
 });
 
 const FAILURE_BACKOFF_MS = 3_000;

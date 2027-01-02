@@ -121,6 +121,7 @@ export interface components {
       done: number;
       failed: number;
       items: components["schemas"]["ChunkEventItem"][];
+      progress?: number;
       prompt_tokens?: number;
       tokens?: number;
       total: number;

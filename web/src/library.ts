@@ -61,10 +61,10 @@ export function refViewOf(
         };
     }
     const st = row.status;
-    const stage = live?.stage?.stage ?? row.stage ?? undefined;
+    const stage = row.stage ?? live?.stage?.stage ?? undefined;
     const failedChunks =
-        live?.chunk?.failed ??
         live?.done?.stats?.chunks_failed ??
+        live?.chunk?.failed ??
         row.counters?.failed ??
         0;
     const base = {

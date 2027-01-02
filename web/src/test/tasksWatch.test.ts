@@ -234,4 +234,81 @@ describe("taskStore ensureFresh / patch", () => {
         expect(taskStore.summary("ghost")).toBeUndefined();
         expect(taskStore.tasks()).toHaveLength(1);
     });
+
+    it("SSE 回放旧帧补齐历史明细但不倒退进度与计数；实时 chunk 推进 progress", async () => {
+        const id = "rep1";
+        mocks.tasks.mockResolvedValue([
+            {
+                ...snap(id, "translating"),
+                progress: 57,
+                last_seq: 23,
+                counters: {
+                    done: 285,
+                    total: 523,
+                    cached: 0,
+                    failed: 0,
+                    tokens: 900,
+                },
+            },
+        ]);
+        used.push(id);
+        taskStore.watch(id);
+        await taskStore.refresh();
+
+        const h = handlersOf(mocks, 0);
+        // 回放 seq <= last_seq：补齐 stages 与 chunkItems，不覆盖核心状态和 live 当前指针
+        h.stage?.(
+            { stage: "translating", progress: 25, message: "old", at: 1 },
+            8,
+        );
+        expect(taskStore.summary(id)!.progress).toBe(57);
+        expect(taskStore.live(id)!.stages).toHaveLength(1);
+        expect(taskStore.live(id)!.stage).toBeUndefined();
+
+        h.chunk?.(
+            {
+                done: 1,
+                total: 523,
+                cached: 0,
+                failed: 0,
+                progress: 25,
+                items: [{ seq: 0, status: "ok" }],
+            },
+            9,
+        );
+        expect(taskStore.summary(id)!.progress).toBe(57);
+        expect(taskStore.summary(id)!.counters?.done).toBe(285);
+        expect(taskStore.live(id)!.chunkItems[0]?.status).toBe("ok");
+
+        // 实时帧 seq > last_seq：推进 progress、counters 与 last_seq
+        h.chunk?.(
+            {
+                done: 443,
+                total: 523,
+                cached: 0,
+                failed: 1,
+                progress: 75,
+                items: [{ seq: 1, status: "ok" }],
+            },
+            24,
+        );
+        expect(taskStore.summary(id)!.progress).toBe(75);
+        expect(taskStore.summary(id)!.counters?.done).toBe(443);
+        expect(taskStore.summary(id)!.last_seq).toBe(24);
+
+        // 不带 progress 的 chunk 帧（如终态单块重译）绝不覆盖已有 progress
+        h.stage?.({ stage: "compiling", progress: 90, message: "", at: 2 }, 25);
+        h.chunk?.(
+            {
+                done: 523,
+                total: 523,
+                cached: 0,
+                failed: 0,
+                items: [],
+            },
+            26,
+        );
+        expect(taskStore.summary(id)!.progress).toBe(90);
+        expect(taskStore.summary(id)!.last_seq).toBe(26);
+    });
 });

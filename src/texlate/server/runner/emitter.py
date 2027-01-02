@@ -87,6 +87,7 @@ class ChunkEventEmitter:
         cached: int,
         failed: int,
         items: list[dict[str, Any]],
+        progress: int | None = None,
         breakdown: TokenBreakdown | None = None,
     ) -> None:
         """发射 ``chunk`` SSE 帧。"""
@@ -98,6 +99,8 @@ class ChunkEventEmitter:
             "failed": failed,
             "items": items,
         }
+        if progress is not None:
+            payload["progress"] = progress
         if tb.sse_tokens is not None:
             payload["tokens"] = tb.sse_tokens
         if not self.is_mock and (tb.prompt_tokens > 0 or tb.completion_tokens > 0):

@@ -32,6 +32,7 @@ from texlate.server.runner.state import (
     SegmentCache,
     flush_chunk_updates,
     make_segment_cache,
+    translate_progress,
 )
 from texlate.server.runner.translators import (
     aclose_translator,
@@ -335,6 +336,7 @@ async def run_translate_stage(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917
                 cached=c["cached"],
                 failed=c["failed"],
                 items=items_now,
+                progress=c.get("progress", translate_progress(c["done"], c["total"])),
                 breakdown=breakdown,
             )
 

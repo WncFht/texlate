@@ -34,12 +34,12 @@ export type CloseReason = "local" | "remote";
 /** 严格对齐 schema.gen.ts TaskEventFrame 的 10 个具名事件 */
 export interface TaskEventHandlers {
     snapshot?: (s: TaskSnapshot) => void;
-    stage?: (e: StageEvent) => void;
-    chunk?: (e: ChunkEvent) => void;
+    stage?: (e: StageEvent, seq?: number) => void;
+    chunk?: (e: ChunkEvent, seq?: number) => void;
     log?: (e: LogEvent) => void;
     warning?: (e: WarningEvent) => void;
     error?: (e: TaskErrorEvent) => void;
-    done?: (e: DoneEvent) => void;
+    done?: (e: DoneEvent, seq?: number) => void;
     resync?: (e?: ResyncEvent) => void;
     fixloop?: (e: FixloopEvent) => void;
     logfix?: (e: LogfixEvent) => void;
@@ -102,8 +102,8 @@ export function openTaskEvents(
         h.snapshot?.(s);
         if (isTerminal(s.status)) close("local");
     });
-    on("stage", (e: StageEvent) => h.stage?.(e));
-    on("chunk", (e: ChunkEvent) => h.chunk?.(e));
+    on("stage", (e: StageEvent, seq: number) => h.stage?.(e, seq));
+    on("chunk", (e: ChunkEvent, seq: number) => h.chunk?.(e, seq));
     on("log", (e: LogEvent) => h.log?.(e));
     on("warning", (e: WarningEvent) => h.warning?.(e));
     on("error", (e: TaskErrorEvent) => h.error?.(e));
@@ -111,8 +111,8 @@ export function openTaskEvents(
         seqWatermark.set(taskId, seq);
         h.resync?.(d);
     });
-    on("done", (e: DoneEvent) => {
-        h.done?.(e);
+    on("done", (e: DoneEvent, seq: number) => {
+        h.done?.(e, seq);
         close("local");
     });
     on("fixloop", (e: FixloopEvent) => h.fixloop?.(e));

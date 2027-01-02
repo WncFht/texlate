@@ -671,6 +671,10 @@
             "title": "Items",
             "type": "array"
           },
+          "progress": {
+            "title": "Progress",
+            "type": "integer"
+          },
           "prompt_tokens": {
             "title": "Prompt Tokens",
             "type": "integer"
