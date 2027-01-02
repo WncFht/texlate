@@ -6,8 +6,7 @@
  * - el 未挂载时返回 null，永不抛异常
  */
 
-import "pdfjs-dist/web/pdf_viewer.css";
-import "../../styles/pdfjs.css";
+import "../../styles/pdfjs-bundle.css";
 
 import {
     createEffect,

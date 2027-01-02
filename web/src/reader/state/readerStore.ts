@@ -335,10 +335,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
         try {
             const r = await reader;
-            if (!current()) {
-                pendingTouchReadAt = null;
-                return;
-            }
+            if (!current()) return;
             const prev = info();
             const reuse = preserveReading && prev && sameEdition(prev, r);
             const cached = !preserveReading ? readReadingCache(id) : undefined;
@@ -424,10 +421,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
             if (!awaitSnap) return;
             const freshSnap = await snapPromise;
-            if (!current()) {
-                pendingTouchReadAt = null;
-                return;
-            }
+            if (!current()) return;
             const freshRk = revKeyOf(freshSnap);
             if (freshSnap && !isTerminal(freshSnap.status)) {
                 pendingTouchReadAt = null;
@@ -534,6 +528,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 return;
             }
             if (inFlightEpoch === readerEpoch) {
+                pendingTouchReadAt = null;
                 loadEpoch++;
                 inFlightEpoch = 0;
                 inFlightRevKey = null;
@@ -556,6 +551,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 return;
             }
             if (inFlightEpoch === readerEpoch) {
+                pendingTouchReadAt = null;
                 loadEpoch++;
                 inFlightEpoch = 0;
                 inFlightRevKey = null;

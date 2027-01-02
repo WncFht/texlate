@@ -583,7 +583,7 @@
 .pane-divider:active,
 .pane-divider:focus-visible {
     background: color-mix(in srgb, var(--accent) 18%, transparent);
-    outline: none;
+    outline: 2px solid transparent;
 }
 
 .pane-divider:hover::after,

@@ -1,0 +1,3 @@
+/* PDF.js 基础样式归入 vendor 层，本地适配归入 pages 层，保证全站零未分层样式。 */
+@import "pdfjs-dist/web/pdf_viewer.css" layer(vendor);
+@import "./pdfjs.css" layer(pages);

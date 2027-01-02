@@ -175,6 +175,17 @@ function expectWcagAA(
             `${label} fg-on-accent on ${key}`,
         ).toBeGreaterThanOrEqual(4.5);
     }
+    if (scheme === "light") {
+        expect(
+            relLum(v["--accent-hover"]!),
+            `${label} accent-hover darker than accent`,
+        ).toBeLessThan(relLum(v["--accent"]!));
+    } else {
+        expect(
+            relLum(v["--accent-hover"]!),
+            `${label} accent-hover brighter than accent`,
+        ).toBeGreaterThan(relLum(v["--accent"]!));
+    }
 }
 
 afterEach(() => {
@@ -235,27 +246,37 @@ describe("成套界面配色", () => {
     }
 });
 describe("界面和阅读纸色相互独立", () => {
-    it("classic 明/暗态标题字体保持衬线，studio 明/暗态保持 UI 无衬线", () => {
+    it("classic 明/暗态标题字体保持衬线，studio 明/暗态保持 UI 无衬线，非 studio CTA 映射至强调色", () => {
         const root = document.documentElement;
         for (const scheme of ["light", "dark"] as const) {
             uiTheme.set(scheme);
             uiPalette.set("classic");
             applyInterfaceTheme(root);
+            const classicStyle = getComputedStyle(root);
             expect(
-                getComputedStyle(root)
-                    .getPropertyValue("--font-heading")
-                    .trim(),
+                classicStyle.getPropertyValue("--font-heading").trim(),
                 `classic/${scheme} --font-heading`,
             ).toBe("var(--font-serif)");
+            expect(
+                classicStyle.getPropertyValue("--tracking-heading").trim(),
+                `classic/${scheme} --tracking-heading`,
+            ).toBe("0.03em");
+            expect(
+                classicStyle.getPropertyValue("--bg-cta").trim(),
+                `classic/${scheme} --bg-cta`,
+            ).toBe("var(--accent)");
 
             uiPalette.set("studio");
             applyInterfaceTheme(root);
+            const studioStyle = getComputedStyle(root);
             expect(
-                getComputedStyle(root)
-                    .getPropertyValue("--font-heading")
-                    .trim(),
+                studioStyle.getPropertyValue("--font-heading").trim(),
                 `studio/${scheme} --font-heading`,
             ).toBe("var(--font-ui)");
+            expect(
+                studioStyle.getPropertyValue("--tracking-heading").trim(),
+                `studio/${scheme} --tracking-heading`,
+            ).toBe("-0.02em");
         }
     });
     for (const scheme of ["light", "dark"] as const) {

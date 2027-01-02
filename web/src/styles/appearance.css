@@ -61,7 +61,7 @@
         outline: 2px solid var(--accent);
         outline-offset: 3px;
     }
-    .palette-option > input:focus-visible {
+    .palette-option input:focus-visible {
         outline: none;
     }
     .palette-caption {

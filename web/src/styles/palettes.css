@@ -1,7 +1,7 @@
 /* 其余 7 套平等色板（默认 Studio 定义在 tokens.css）。
    出处与许可见 web/PALETTES.txt；所有色板严格满足表面单调、WCAG AA 及强调色区分度。 */
 
-:where([data-palette]:not([data-palette="studio"])) {
+[data-palette]:not([data-palette="studio"]) {
     --bg-cta: var(--accent);
     --bg-cta-hover: var(--accent-hover);
     --fg-on-cta: var(--fg-on-accent);
@@ -209,7 +209,7 @@
     --border: #403d52;
     --border-strong: #524f67;
     --accent: #ebbcba;
-    --accent-hover: #c4a7e7;
+    --accent-hover: #d9c5f2;
     --fg-on-accent: #191724;
     --success: #9ccfd8;
     --warning: #f6c177;
@@ -227,7 +227,7 @@
     --border: #dbdbdc;
     --border-strong: #b6b7bc;
     --accent: #2f5fc6;
-    --accent-hover: #3461c4;
+    --accent-hover: #254eab;
     --fg-on-accent: #ffffff;
     --success: #357034;
     --warning: #875c00;
