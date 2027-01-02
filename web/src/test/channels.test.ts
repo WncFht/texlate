@@ -353,7 +353,12 @@ describe("ChannelsPanel 卡面", () => {
 
     it("切换失败后保留已保存的选择和生效信息", async () => {
         mocks.getChannels.mockResolvedValue(
-            viewOf([channel()], undefined, "p1", "deepseek-chat"),
+            viewOf(
+                [channel(), channel({ id: "p2", name: "备用" })],
+                undefined,
+                "p1",
+                "deepseek-chat",
+            ),
         );
         mocks.setChannelRoute.mockRejectedValue(new Error("offline"));
         mountToBody(ChannelsPanel);
@@ -652,9 +657,12 @@ describe("编辑抽屉", () => {
         const url =
             drawer.querySelector<HTMLInputElement>('input[type="url"]')!;
         expect(url.value).toBe("https://api.deepseek.com");
-        const nameIn = [
-            ...drawer.querySelectorAll<HTMLInputElement>(".ch-sec input"),
-        ].find((i) => i.type === "text" || i.type === "");
+        const firstModel =
+            drawer.querySelector<HTMLInputElement>(".ch-first-model")!;
+        expect(firstModel.value).toBe("deepseek-chat");
+        const nameIn = drawer.querySelector<HTMLInputElement>(
+            ".ch-advanced input:not([type='number']):not([type='checkbox'])",
+        );
         expect(nameIn?.value).toBe("DeepSeek");
     });
 
@@ -994,6 +1002,7 @@ describe("Wave 2A 渠道回归修复", () => {
                         { ...modelOf("m-off"), enabled: false },
                     ],
                 }),
+                channel({ id: "p2", name: "Backup" }),
             ]),
         );
         mountToBody(ChannelsPanel);

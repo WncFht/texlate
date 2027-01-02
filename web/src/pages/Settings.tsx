@@ -28,7 +28,7 @@ export default function Settings() {
     const [targetLang, setTargetLang] = createSignal("zh-CN");
     const [glossary, setGlossary] = createSignal("");
     const [engine, setEngine] = createSignal("auto");
-    const [concurrency, setConcurrency] = createSignal("3");
+    const [concurrency, setConcurrency] = createSignal("10");
     const [guidance, setGuidance] = createSignal("on");
     const [msg, setMsg] = createSignal("");
     const [msgErr, setMsgErr] = createSignal(false);
@@ -65,7 +65,7 @@ export default function Settings() {
         setTargetLang(s.target_lang ?? "zh-CN");
         setGlossary(s.glossary ?? "");
         setEngine(s.engine ?? "auto");
-        setConcurrency(String(s.concurrency ?? 3));
+        setConcurrency(String(s.concurrency ?? 10));
         setGuidance(s.context_guidance === false ? "off" : "on");
     };
     onMount(() => void load());
@@ -99,7 +99,7 @@ export default function Settings() {
             targetLang() !== (s.target_lang ?? "zh-CN") ||
             glossary() !== (s.glossary ?? "") ||
             engine() !== (s.engine ?? "auto") ||
-            concurrency() !== String(s.concurrency ?? 3) ||
+            concurrency() !== String(s.concurrency ?? 10) ||
             guidance() !== (s.context_guidance === false ? "off" : "on")
         );
     };
@@ -147,7 +147,6 @@ export default function Settings() {
     return (
         <main class="settings">
             <h1>{t.settings.title}</h1>
-            <Appearance />
             {/* 渠道是唯一端点/凭据配置面，居首；等 settingsStore.refresh() 判别
                 local vs server 形态后再挂载，避免 server 形态直达 #/settings 仍发 403 */}
             <Show when={ready() && !settingsStore.serverMode()}>
@@ -392,6 +391,7 @@ export default function Settings() {
                     />
                 </div>
             </section>
+            <Appearance />
         </main>
     );
 }

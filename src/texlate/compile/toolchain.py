@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import io
 import logging
 import os
@@ -14,6 +15,7 @@ import tarfile
 import tempfile
 import zipfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -43,6 +45,9 @@ __all__ = [
     "install_tool",
     "installed_version",
     "is_outdated_version",
+    "platform_key",
+    "probe_pymupdf",
+    "probe_tex_packages",
     "resolve_tool",
     "tools_dir",
 ]
@@ -323,6 +328,42 @@ def ensure_tool(
         return None
     log.info("%s %s 已安装至 %s", spec.name, spec.version, path)
     return str(path)
+
+
+def platform_key() -> str:
+    """将当前运行平台归一为 ``linux`` / ``darwin`` / ``windows``。"""
+    if sys.platform == "darwin":
+        return "darwin"
+    if sys.platform == "win32":
+        return "windows"
+    return "linux"
+
+
+@lru_cache(maxsize=1)
+def probe_tex_packages() -> bool:
+    """进程内缓存探测基础 TeX 宏包（``article.cls`` 与 ``amsmath.sty``）。"""
+    kp = find_tool("kpsewhich")
+    if kp is None:
+        return False
+    try:
+        r = subprocess.run(  # noqa: S603 -- 执行 find_tool 解析的 kpsewhich
+            [kp, "article.cls", "amsmath.sty"],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    lines = [
+        ln for ln in r.stdout.decode("utf-8", "replace").splitlines() if ln.strip()
+    ]
+    return r.returncode == 0 and len(lines) >= 2  # noqa: PLR2004 -- 两项必检宏包
+
+
+@lru_cache(maxsize=1)
+def probe_pymupdf() -> bool:
+    """进程内缓存探测可选依赖 ``pymupdf``（``fitz``）是否已安装。"""
+    return importlib.util.find_spec("fitz") is not None
 
 
 def ensure_hjfy_pdflatex(

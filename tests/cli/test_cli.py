@@ -313,17 +313,28 @@ class TestWeb:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """起服路径装 server 日志：``uvicorn.run`` 前 ``<data_dir>/logs/texlate.log`` 就位。"""
+        from types import SimpleNamespace  # noqa: PLC0415
+
         import uvicorn  # noqa: PLC0415 -- 延迟导入同口径
 
         import texlate.server.app as sapp  # noqa: PLC0415
+        from texlate.llm.channels import ChannelStore  # noqa: PLC0415
 
         runs: list[tuple] = []
         monkeypatch.setattr(uvicorn, "run", lambda *a, **k: runs.append((a, k)))
-        monkeypatch.setattr(sapp, "create_app", object)
-        result = _RUNNER.invoke(app, ["web", "--data-dir", str(tmp_path)])
+        monkeypatch.setattr(
+            sapp,
+            "create_app",
+            lambda: SimpleNamespace(
+                state=SimpleNamespace(channels_store=ChannelStore(tmp_path))
+            ),
+        )
+        result = _RUNNER.invoke(app, ["web", "--data-dir", str(tmp_path), "--no-open"])
         assert result.exit_code == 0, result.output
         assert runs  # uvicorn.run 真被调
         assert (tmp_path / "logs" / "texlate.log").is_file()
+        assert "环境：" in result.stderr
+        assert "凭据：" in result.stderr
 
 
 class TestShareErrors:

@@ -124,7 +124,10 @@ export type ChannelPreset = S["ChannelPresetItem"];
 export type ChannelProbeReq =
     S["ChannelProbeByIdRequest"] | S["ChannelProbeBareRequest"];
 
-// ---------- Health ----------
+// ---------- Health & Tools ----------
+export type EnvOverrideStatus = S["EnvOverrideStatus"];
+export type ReadinessStatus = S["ReadinessStatus"];
+export type InstallToolResponse = S["InstallToolResponse"];
 export type Health = S["LocalHealthResponse"] | S["ServerHealthResponse"];
 
 // ---------- Discover & Refs ----------

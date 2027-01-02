@@ -1,7 +1,7 @@
 // 服务端任务策略、渠道配置以及本地阅读操作偏好。界面与纸色由 theme/preferences 管理。
 
 import { createSignal } from "solid-js";
-import { fetchHealthShared } from "../home/health";
+import { fetchHealthShared, health, refreshHealthNow } from "../home/health";
 import {
     api,
     ApiError,
@@ -102,18 +102,34 @@ export const settingsStore = {
         return next;
     },
 
+    /** local 模式下的完整健康快照（非 local 或尚未拉取返回 null） */
+    localHealth() {
+        const h = health();
+        return h?.mode === "local" ? h : null;
+    },
+
+    /** local 模式下的启动环境变量覆盖状态 */
+    envOverride() {
+        const h = health();
+        return h?.mode === "local" ? (h.env_override ?? null) : null;
+    },
+
     /** 渠道路由对下一请求决议出的上游线名（未加载/无决议 → ""） */
     routedModel() {
+        const ov = this.envOverride();
+        if (ov?.active) return ov.effective_model;
         return channels()?.active_model ?? "";
     },
 
     /**
      * 凭证门判据（cite-translate/Home 软提示共用）——`false` 才闸：
      * channels 未加载或 403（server 形态）→ undefined 放行，交给
-     * 401/needs_auth 回执面；active_id 空 = 无可路由渠道 → false。
+     * 401/needs_auth 回执面；env 覆盖时以 /api/health ready.credential 为准。
      */
     hasCredential(): boolean | undefined {
         if (channelsOff()) return undefined;
+        const lh = this.localHealth();
+        if (lh?.env_override?.active && lh.ready) return lh.ready.credential;
         const v = channels();
         if (!v) return undefined;
         return v.active_id !== "";
@@ -139,6 +155,7 @@ export const settingsStore = {
     async saveChannels(rows: ChannelWrite[], route?: ChannelRoute) {
         const v = await api.putChannels(rows, route);
         setChannels(v);
+        void refreshHealthNow();
         return v;
     },
 
@@ -146,6 +163,7 @@ export const settingsStore = {
     async setChannelRoute(route: ChannelRoute) {
         const v = await api.setChannelRoute(route);
         setChannels(v);
+        void refreshHealthNow();
         return v;
     },
 

@@ -178,8 +178,9 @@ def test_help() -> None:
 
 class TestDoctor:
     def test_all_ok(self, tmp_path: Path, doctor_env: pytest.MonkeyPatch) -> None:
-        """全绿基线：10 项全 ok（渠道档 + httpx 桩 200），exit 0。"""
+        """全绿基线：13 项全 ok（渠道档 + httpx 桩 200），exit 0。"""
         _write_channels(tmp_path / "data", _GW_URL, _GW_KEY)
+        doctor_env.setattr(toolchain, "probe_pymupdf", lambda: True)
         doctor_env.setattr(
             doctor_mod,
             "_probe_service",
@@ -207,8 +208,11 @@ class TestDoctor:
             "python",
             "hjfy-pdflatex",
             "xelatex",
+            "tex-packages",
             "cjk-fonts",
+            "ghostscript",
             "pdftotext",
+            "pymupdf",
             "gateway",
             "data-dir",
             "babeldoc",
@@ -268,7 +272,23 @@ class TestDoctor:
         assert "托管件 /data/tools/hjfy-pdflatex" in r.stdout
 
     def test_cjk_fonts_na(self, doctor_env: pytest.MonkeyPatch) -> None:
-        """kpsewhich/fc-list 双缺 → n/a。"""
+        """kpsewhich/fc-list 与 hjfy 字体槽全空 → n/a。"""
+        doctor_env.setattr(
+            doctor_mod,
+            "find_tool",
+            lambda n: None if n in ("kpsewhich", "fc-list") else f"/fake/{n}",
+        )
+        doctor_env.setattr(
+            doctor_mod, "_doc_hjfy_cjk_slots", lambda: (0, ["HJFY_CJK_SERIF"])
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        assert _statuses(r.stdout)["cjk-fonts"] == "n/a"
+
+    def test_cjk_fonts_macos_hjfy_slots_ok(
+        self, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """无 kpsewhich/fc-list（如原生 macOS）但 hjfy 6 槽命中 → ok。"""
         doctor_env.setattr(
             doctor_mod,
             "find_tool",
@@ -276,7 +296,26 @@ class TestDoctor:
         )
         r = _RUNNER.invoke(app, ["doctor"])
         assert r.exit_code == 0, r.output
-        assert _statuses(r.stdout)["cjk-fonts"] == "n/a"
+        assert _statuses(r.stdout)["cjk-fonts"] == "ok"
+        assert "hjfy 6/6 槽" in r.stdout
+
+    def test_doctor_fix_installs_missing_hjfy(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """``doctor --fix`` 仅修复托管项（创建数据目录 + 安装缺失的 hjfy-pdflatex）。"""
+        doctor_env.setattr(toolchain, "resolve_tool", lambda _n: None)
+        doctor_env.setattr(toolchain, "download_allowed", lambda: True)
+        seen: list[str] = []
+
+        def _fake_install(spec: toolchain.ToolSpec) -> Path:
+            seen.append(spec.name)
+            return tmp_path / "tools" / spec.name
+
+        doctor_env.setattr(toolchain, "install_tool", _fake_install)
+        r = _RUNNER.invoke(app, ["doctor", "--fix"])
+        assert "fix: 已安装 hjfy-pdflatex" in r.stdout
+        assert seen == ["hjfy-pdflatex"]
+        assert (tmp_path / "data").is_dir()
 
     def test_cjk_fonts_warn(self, doctor_env: pytest.MonkeyPatch) -> None:
         """可探但全空（kpsewhich 无 ctex/fandol + fc-list 无 zh）→ warn。"""

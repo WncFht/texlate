@@ -6,8 +6,11 @@ import json
 import re
 import subprocess
 import sys
+import tarfile
+import zipfile
 from dataclasses import dataclass
 from http import HTTPStatus
+from typing import Annotated
 
 import httpx
 import typer
@@ -139,18 +142,87 @@ def _doc_hjfy_cjk_slots() -> tuple[int, list[str]]:
     return len(_HJFY_CJK_SLOTS) - len(missing), missing
 
 
+def _tex_install_cmd() -> str:
+    """按当前平台返回一行可复制的最小依赖安装命令。"""
+    plat = toolchain.platform_key()
+    if plat == "darwin":
+        return (
+            "brew install --cask mactex-no-gui && "
+            "brew install poppler ghostscript && "
+            "sudo tlmgr install ctex fandol amsmath"
+        )
+    if plat == "windows":
+        return "推荐 Docker Desktop（docker run -p 127.0.0.1:8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest）或 WSL2"
+    return (
+        "sudo apt install -y texlive-latex-base texlive-latex-recommended "
+        "texlive-fonts-recommended texlive-science texlive-pictures "
+        "texlive-xetex texlive-lang-chinese fonts-noto-cjk ghostscript poppler-utils"
+    )
+
+
+def _doc_tex_packages() -> _Check:
+    """探测基础 TeX 宏包（``article.cls`` 与 ``amsmath.sty``）。"""
+    kp = find_tool("kpsewhich")
+    if kp is None:
+        return _Check(
+            "tex-packages",
+            "warn",
+            f"kpsewhich 不在 PATH——无法确认宏包树；安装：{_tex_install_cmd()}",
+        )
+    ok = _doc_kpsewhich(kp, "article.cls") and _doc_kpsewhich(kp, "amsmath.sty")
+    if ok:
+        return _Check("tex-packages", "ok", "article.cls、amsmath.sty 可用")
+    return _Check(
+        "tex-packages",
+        "warn",
+        f"缺少基础宏包（article.cls / amsmath.sty）；安装：{_tex_install_cmd()}",
+    )
+
+
+def _doc_pymupdf() -> _Check:
+    """探测可选依赖 ``pymupdf``（句级精准联动高亮）。"""
+    if toolchain.probe_pymupdf():
+        return _Check("pymupdf", "ok", "已安装（启用句级精准联动高亮）")
+    return _Check(
+        "pymupdf",
+        "n/a",
+        "未安装——当前为段落级对照（安装：uv tool install 'texlate[align]'）",
+    )
+
+
+def _doc_ghostscript() -> _Check:
+    """探测 Ghostscript（EPS/PS 图表预转换）。"""
+    gs = find_tool("gs") or find_tool("gswin64c")
+    if gs is None:
+        return _Check(
+            "ghostscript",
+            "warn",
+            f"不在 PATH——EPS/PS 图表无法预转 PDF（{_tex_install_cmd()}）",
+        )
+    ver = _doc_tool_version(gs) or "?"
+    return _Check("ghostscript", "ok", f"{ver} @ {gs}")
+
+
 def _doc_cjk_fonts() -> _Check:
-    """检查 TeX Live/系统 CJK 字体及 ``hjfy-pdflatex`` 6 槽中文字体。"""
+    """检查 TeX Live/系统 CJK 字体及 ``hjfy-pdflatex`` 6 槽中文字体（兼容无 fc-list 的 macOS）。"""
     kp = find_tool("kpsewhich")
     fc = find_tool("fc-list")
-    if kp is None and fc is None:
-        return _Check("cjk-fonts", "n/a", "kpsewhich/fc-list 均不在 PATH——无法探测")
     n_slots, missing_slots = _doc_hjfy_cjk_slots()
     hjfy_note = (
         f"hjfy {n_slots}/{len(_HJFY_CJK_SLOTS)} 槽"
         if not missing_slots
         else f"hjfy {n_slots}/{len(_HJFY_CJK_SLOTS)} 槽（缺 {','.join(missing_slots)}）"
     )
+    if kp is None and fc is None:
+        return (
+            _Check(
+                "cjk-fonts",
+                "warn" if missing_slots else "ok",
+                f"系统字体直探；{hjfy_note}",
+            )
+            if n_slots > 0
+            else _Check("cjk-fonts", "n/a", "kpsewhich/fc-list 均不在 PATH——无法探测")
+        )
     ctex = kp is not None and _doc_kpsewhich(kp, "ctex.sty")
     fandol = kp is not None and _doc_kpsewhich(kp, "FandolSong-Regular.otf")
     sys_zh = fc is not None and _doc_fc_list_zh(fc)
@@ -197,10 +269,15 @@ def _doc_pdftotext() -> _Check:
     """Poppler ``pdftotext``——judge CJK 核验主判据；缺席降级 log 判据（warn）。"""
     p = find_tool("pdftotext")
     if p is None:
+        hint = (
+            "brew install poppler"
+            if toolchain.platform_key() == "darwin"
+            else "安装 poppler-utils"
+        )
         return _Check(
             "pdftotext",
             "warn",
-            "不在 PATH——judge 中文核验降级为 log 判据（装 poppler-utils）",
+            f"不在 PATH——judge 中文核验降级为 log 判据（{hint}）",
         )
     ver = _doc_tool_version(p, "-v") or "?"
     return _Check("pdftotext", "ok", f"{ver} @ {p}")
@@ -311,7 +388,7 @@ def _doc_babeldoc() -> _Check:
         return _Check(
             "babeldoc",
             "n/a",
-            "可选件缺席——PDF 降级通路不可用（pipx install babeldoc）",
+            "可选件缺席——PDF 降级通路不可用（uv tool install babeldoc）",
         )
     ver = _doc_tool_version(p) or "?"
     return _Check("babeldoc", "ok", f"{ver} @ {p}")
@@ -379,24 +456,86 @@ def _doc_channels() -> _Check:
         if efforts:
             extras.append("effort=" + ",".join(efforts))
     extra_s = f"；{'，'.join(extras)}" if extras else ""
+    from texlate.core.config import (  # noqa: PLC0415 -- 延迟加载 env 读取
+        ENV_BASE_URL,
+        ENV_MODEL,
+    )
+
+    override = bool(env_raw(ENV_BASE_URL) or env_raw(ENV_MODEL))
+    override_s = "；环境变量 override 生效（网页渠道路由暂不介入）" if override else ""
     return _Check(
         "channels",
         "warn" if warn else "ok",
         f"{len(channels)} 条渠道（{enabled} 启用）"
         + (f"，路由钉 {route}" if route != "auto" else f"，活动={act or '无命中'}")
         + extra_s
+        + override_s
         + tail,
     )
 
 
+def _apply_managed_fixes() -> None:
+    """幂等修复 TeXlate 托管项：建数据目录、安装或升级托管 ``hjfy-pdflatex``。"""
+    root = toolchain.data_root()
+    try:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        typer.echo(f"fix: 数据目录已就绪 {root}")
+    except OSError as e:
+        typer.echo(f"fix: 数据目录创建失败 {root}：{e}", err=True)
+
+    spec = toolchain.HJFY_PDFLATEX_SPEC
+    resolved = toolchain.resolve_tool(spec.name)
+    managed = toolchain.find_managed(spec.name)
+    need_install = resolved is None or (
+        resolved == managed
+        and toolchain.is_outdated_version(
+            toolchain.installed_version(resolved), spec.version
+        )
+    )
+    if not need_install:
+        typer.echo(f"fix: hjfy-pdflatex 已就绪（{resolved}）")
+        return
+    if not toolchain.download_allowed():
+        typer.echo(
+            "fix: 自动下载已关闭（TEXLATE_NO_DOWNLOAD / CI），跳过安装", err=True
+        )
+        return
+    try:
+        path = toolchain.install_tool(spec)
+    except (
+        OSError,
+        RuntimeError,
+        tarfile.TarError,
+        zipfile.BadZipFile,
+        httpx.HTTPError,
+    ) as e:
+        typer.echo(f"fix: hjfy-pdflatex 安装失败：{e}", err=True)
+        return
+    typer.echo(f"fix: 已安装 hjfy-pdflatex {spec.version} → {path}")
+
+
 @app.command()
-def doctor() -> None:
+def doctor(
+    *,
+    fix: Annotated[
+        bool,
+        typer.Option(
+            "--fix",
+            help="幂等修复托管项（建数据目录、安装/升级 hjfy-pdflatex）；不执行系统包管理器",
+        ),
+    ] = False,
+) -> None:
     """环境自检，逐项输出 ``ok``/``warn``/``fail``/``n/a``（任一 ``fail`` 退出 1）。"""
+    if fix:
+        _apply_managed_fixes()
     checks = [
         _doc_python(),
         *_doc_engines(),
+        _doc_tex_packages(),
         _doc_cjk_fonts(),
+        _doc_ghostscript(),
         _doc_pdftotext(),
+        _doc_pymupdf(),
         _doc_gateway(),
         _doc_data_dir(),
         _doc_babeldoc(),

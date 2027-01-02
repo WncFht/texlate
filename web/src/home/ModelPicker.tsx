@@ -19,9 +19,17 @@ export default function ModelPicker(props: {
     opts: HomeOptions;
     busy: boolean;
 }) {
+    const envOverride = () =>
+        props.opts.optKey().trim() ? null : settingsStore.envOverride();
     const view = () =>
         props.opts.optKey().trim() ? null : settingsStore.channels();
     const routed = () => {
+        const ov = envOverride();
+        if (ov?.active) {
+            return [ov.effective_model, t.home.envOverrideTag]
+                .filter(Boolean)
+                .join(" · ");
+        }
         const v = view();
         const c = v?.channels.find((ch) => ch.id === v.active_id);
         if (!v || !c) return props.opts.optKey().trim() ? t.home.optKey : "";

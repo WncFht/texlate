@@ -263,14 +263,31 @@ class TestRoute:
         assert r.exit_code == 2  # noqa: PLR2004 -- 用法错 Exit(2)
         assert "渠道不存在" in (r.stderr or r.output)
 
-    def test_pin_keeps_model_when_omitted(self, ch_env: Path) -> None:
-        """``route <id>`` 不给 model → 承旧 model 不清空。"""
+    def test_pin_clears_old_model_when_omitted(self, ch_env: Path) -> None:
+        """``route <id>`` 不给 model → 不继承旧渠道模型，清空为该渠道首选模型。"""
         _write_channels(
             ch_env,
             [_channel(id="ch-a"), _channel(id="ch-b")],
-            route={"channel_id": "auto", "model": "deepseek-chat"},
+            route={"channel_id": "ch-a", "model": "deepseek-chat"},
         )
         r = _RUNNER.invoke(app, ["channels", "route", "ch-b"])
         assert r.exit_code == 0, r.output
         data = json.loads((ch_env / "channels.json").read_text(encoding="utf-8"))
-        assert data["route"] == {"channel_id": "ch-b", "model": "deepseek-chat"}
+        assert data["route"] == {"channel_id": "ch-b", "model": ""}
+
+
+class TestAdd:
+    def test_add_with_preset_and_auto_route(self, ch_env: Path) -> None:
+        """``channels add --preset deepseek --api-key ...`` 自动预填并设首条为默认路由。"""
+        r = _RUNNER.invoke(
+            app,
+            ["channels", "add", "--preset", "deepseek", "--api-key", "sk-new-secret"],
+        )
+        assert r.exit_code == 0, r.output
+        assert "sk-new-secret" not in r.output
+        data = json.loads((ch_env / "channels.json").read_text(encoding="utf-8"))
+        assert len(data["channels"]) == 1
+        ch = data["channels"][0]
+        assert ch["base_url"] == "https://api.deepseek.com"
+        assert ch["models"][0]["model"] == "deepseek-chat"
+        assert data["route"] == {"channel_id": ch["id"], "model": "deepseek-chat"}

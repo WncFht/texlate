@@ -94,7 +94,9 @@ def export(
 
 
 def _export_translator(model: str | None, *, mock: bool) -> Translator:
-    """按 env/key 构造网关翻译器；未配置 key 且未强指定 gateway 时回落 Mock。"""
+    """按环境变量或 ``channels.json`` 构造网关翻译器；缺凭据且未强指定 gateway 时回落 Mock。"""
+    from texlate.core.fs import data_root  # noqa: PLC0415 -- 重依赖延迟导入
+    from texlate.llm.channels import ChannelStore  # noqa: PLC0415 -- 同上延迟导入
     from texlate.llm.gateway.client import (  # noqa: PLC0415 -- 重依赖延迟导入
         DEFAULT_BASE_URL,
         DEFAULT_MODEL,
@@ -116,25 +118,37 @@ def _export_translator(model: str | None, *, mock: bool) -> Translator:
             err=True,
         )
         raise typer.Exit(2)
+
+    base_url = env_url
+    eff_model = model or env_model
+    dialect = env_dialect
+    if not api_key and not env_url and not env_model:
+        routed = ChannelStore(data_root()).resolve_route()
+        if routed is not None and routed.api_key:
+            base_url = routed.channel.base_url
+            api_key = routed.api_key
+            eff_model = model or routed.wire_model
+            dialect = env_dialect or routed.channel.protocol or "auto"
+
     if force == "gateway" and not api_key:
         typer.echo(
-            f"{ENV_TRANSLATOR}=gateway 需要 TEXLATE_API_KEY（缺 key 的网关翻译必败）",
+            f"{ENV_TRANSLATOR}=gateway 需要 TEXLATE_API_KEY 或已配置 channels.json（缺 key 的网关翻译必败）",
             err=True,
         )
         raise typer.Exit(2)
     if not api_key:
         typer.echo(
-            "未配置 TEXLATE_API_KEY——按 MockTranslator 干跑（占位译文、不触网）",
+            "未配置 TEXLATE_API_KEY 或可用渠道——按 MockTranslator 干跑（占位译文、不触网）",
             err=True,
         )
         return MockTranslator()
     return GatewayTranslator(
         ChatClient(
-            env_url or DEFAULT_BASE_URL,
+            base_url or DEFAULT_BASE_URL,
             api_key,
-            dialect=env_dialect,
+            dialect=dialect,
         ),
-        model or env_model or DEFAULT_MODEL,
+        eff_model or DEFAULT_MODEL,
     )
 
 

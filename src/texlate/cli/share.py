@@ -7,7 +7,6 @@ import shutil
 import sqlite3
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
-from urllib.parse import quote
 
 import typer
 
@@ -89,7 +88,7 @@ def _share_db(task_dir: Path, data_dir: Path | None) -> Path | None:
 def _share_row(db: Path, task_id: str) -> dict[str, Any] | None:
     """只读打开 ``texlate.db`` 查询任务行（避免 ``Store.open()`` 触发 DDL 写副作用）。"""
     try:
-        conn = sqlite3.connect(f"file:{quote(str(db), safe='/')}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
         try:
             conn.row_factory = sqlite3.Row
             row = conn.execute(
@@ -204,7 +203,7 @@ def _share_file_paths(db: Path, task_id: str, task_dir: Path) -> dict[str, Path]
     out: dict[str, Path] = {}
     root_r = task_dir.resolve()
     try:
-        conn = sqlite3.connect(f"file:{quote(str(db), safe='/')}?mode=ro", uri=True)
+        conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
         try:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(

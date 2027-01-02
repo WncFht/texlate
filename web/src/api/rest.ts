@@ -19,6 +19,7 @@ import {
     type FileKind,
     type FileManifest,
     type Health,
+    type InstallToolResponse,
     type KeptRef,
     type KeptRefsResponse,
     type LatexCutRequest,
@@ -232,6 +233,11 @@ const encodeArxivPath = (id: string) =>
 
 export const api = {
     health: () => request<Health>("/health"),
+    installHjfy: () =>
+        request<InstallToolResponse>("/tools/install-hjfy", {
+            method: "POST",
+            signal: AbortSignal.timeout?.(120_000) ?? null,
+        }),
     /**
      * 任务列表全量拉取——服务端 ``limit`` 默认 100（上限 1000），裸调
      * 会静默截断长列表；按 ``{tasks,total}`` 信封 offset 翻页收全。

@@ -39,7 +39,7 @@ def _check_upload_route(route: str, babeldoc: str | None, filename: str) -> None
     if route == "upload_pdf" and babeldoc is None:
         raise ApiError(
             501,
-            "babeldoc 未安装：pipx install babeldoc / uv tool install babeldoc",
+            "babeldoc 未安装：uv tool install babeldoc",
             "unsupported_format",
         )
 

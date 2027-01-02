@@ -33,7 +33,14 @@ export default function HealthLine(props: { hh: HomeHealth }) {
             <Show when={!props.hh.healthPending() && props.hh.health()?.ok}>
                 <Show when={local()}>
                     {(lh) => (
-                        <span class="muted">
+                        <span
+                            class="muted"
+                            title={
+                                lh().compilers.pymupdf
+                                    ? t.home.alignSentence
+                                    : t.home.alignParagraph
+                            }
+                        >
                             v{lh().version} · {t.home.compilers}{" "}
                             {props.hh.compilersStat()}
                         </span>

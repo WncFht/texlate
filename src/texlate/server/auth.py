@@ -303,3 +303,38 @@ def pinned_auth(
         msg = "请选择已启用的渠道和该渠道的线上模型"
         raise ValueError(msg)
     return routed_auth(route, settings=settings, pinned=True)
+
+
+def local_readiness_state(
+    channels_store: ChannelStore,
+) -> tuple[dict[str, Any], bool]:
+    """计算 local 模式的环境变量覆盖态与凭据就绪态（与 ``AppDeps.auth`` 严格同源）。"""
+    has_env_url = bool(env_base_url())
+    raw_env_model = env_raw(ENV_MODEL)
+    has_env_model = bool(raw_env_model)
+    active = has_env_url or has_env_model
+    routed: RoutedChannel | None = None
+    try:
+        auth: AuthContext | None = resolve_auth(
+            {}, mode="local", key_env_lookup=channels_store.key_env_for
+        )
+    except ValueError:
+        auth = None
+    if not active:
+        routed = channels_store.resolve_route()
+        if routed is not None:
+            auth = routed_auth(routed, mode="local")
+    if active:
+        effective_model = auth.model if auth is not None else raw_env_model
+    else:
+        effective_model = (
+            auth.model if (auth is not None and routed is not None) else ""
+        )
+    env_override: dict[str, Any] = {
+        "active": active,
+        "base_url": has_env_url,
+        "model": has_env_model,
+        "effective_model": effective_model,
+    }
+    credential = auth is not None and auth.source != "none"
+    return env_override, credential

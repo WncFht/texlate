@@ -18,6 +18,7 @@ from texlate.compile.engine import (
 )
 from texlate.compile.fix.fixloop import FixOutcome, precheck_pass, run_fixloop
 from texlate.compile.log.judge import Verdict, judge
+from texlate.compile.toolchain import download_allowed, ensure_hjfy_pdflatex
 from texlate.core.config import (
     ENV_NO_SEQ_MARKS,
     env_flag,
@@ -317,6 +318,22 @@ async def build_candidate_once(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 首�
     callbacks.check_cancelled()
     zh_dir = build_dir / "zh"
     eng = _make_engine(config, engine_name)
+    if (
+        config.engine_factory is None
+        and engine_name == "hjfy-pdflatex"
+        and eng.detect() is None
+        and download_allowed()
+    ):
+        callbacks.log("正在按需下载编译引擎 hjfy-pdflatex…")
+        callbacks.sink_event(
+            "stage",
+            {
+                "stage": "compile",
+                "engine": engine_name,
+                "message": "正在下载编译引擎 hjfy-pdflatex…",
+            },
+        )
+        await asyncio.to_thread(ensure_hjfy_pdflatex)
     seq_marks = seq_marks_enabled(config)
     cur_trans = dict(translations)
     sg_by_cid = _sent_groups_by_cid(chunk_rows)

@@ -96,6 +96,8 @@ ErrorCode = Literal[
     "share_pack_rejected",
     "share_verify",
     "share_miss",
+    "download_disabled",
+    "install_failed",
 ]
 ChunkStatus = Literal["pending", "ok", "fallback_orig", "failed"]
 SseEventType = Literal[

@@ -75,10 +75,11 @@ class TestExport:
     def test_no_flag_no_key_uses_mock(
         self,
         tmp_path: Path,
-        clean_env: pytest.MonkeyPatch,  # noqa: ARG002 -- fixture 副作用（env 清洗）
+        clean_env: pytest.MonkeyPatch,
     ) -> None:
-        """无 --mock 且无 TEXLATE_API_KEY → 缺省 MockTranslator（零触网仍成跑），
+        """无 --mock 且无环境变量/渠道 key → 缺省 MockTranslator（零触网仍成跑），
         隐式回落打 stderr 提示——占位译文不当真译文。"""
+        clean_env.setenv("TEXLATE_DATA_DIR", str(tmp_path / "data"))
         src = _write_epub(tmp_path, _epub(_CH1, ncx=False))
         result = _RUNNER.invoke(app, ["export", str(src)])
 
@@ -103,7 +104,8 @@ class TestExport:
         tmp_path: Path,
         clean_env: pytest.MonkeyPatch,
     ) -> None:
-        """``TEXLATE_TRANSLATOR=gateway`` 无 key → exit 2 显式拒（必败不静默）。"""
+        """``TEXLATE_TRANSLATOR=gateway`` 无 env 与渠道 key → exit 2 显式拒（必败不静默）。"""
+        clean_env.setenv("TEXLATE_DATA_DIR", str(tmp_path / "data"))
         clean_env.setenv("TEXLATE_TRANSLATOR", "gateway")
         clean_env.delenv("TEXLATE_API_KEY", raising=False)
         src = _write_epub(tmp_path, _epub(_CH1, ncx=False))
@@ -112,6 +114,35 @@ class TestExport:
         assert result.exit_code == 2  # noqa: PLR2004 -- 用法错（配置自相矛盾）
         assert "TEXLATE_API_KEY" in result.stderr
         assert not (tmp_path / "book_bilingual.epub").exists()
+
+    def test_export_reuses_channels_store_when_no_env(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,
+    ) -> None:
+        """未设环境变量时 ``_export_translator`` 复用 ``channels.json`` 生效渠道凭据。"""
+        from texlate.cli.export import _export_translator  # noqa: PLC0415
+        from texlate.llm.channels import ChannelInput, ChannelStore, ModelEntry  # noqa: PLC0415
+        from texlate.llm.translator import GatewayTranslator  # noqa: PLC0415
+
+        data = tmp_path / "data"
+        clean_env.setenv("TEXLATE_DATA_DIR", str(data))
+        cstore = ChannelStore(data)
+        cstore.save(
+            [
+                ChannelInput(
+                    name="DeepSeek",
+                    preset="deepseek",
+                    base_url="https://api.deepseek.com",
+                    protocol="openai",
+                    models=[ModelEntry(model="deepseek-chat")],
+                    api_key="sk-ch-secret",
+                )
+            ]
+        )
+        tr = _export_translator(None, mock=False)
+        assert isinstance(tr, GatewayTranslator)
+        assert tr.model == "deepseek-chat"
 
     def test_suffix_ignored_content_sniffed(self, tmp_path: Path) -> None:
         """epub 字节命名 ``.bin`` → 内容嗅探照走（help 承诺「不看后缀」）。"""

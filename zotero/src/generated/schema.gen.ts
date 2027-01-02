@@ -36,7 +36,7 @@ export interface components {
       translated: components["schemas"]["RegionCoord"];
     };
     ApiErrorBody: {
-      code?: "arxiv_fetch" | "arxiv_not_found" | "arxiv_upstream" | "invalid_arxiv_id" | "invalid_request" | "invalid_state" | "invalid_transition" | "forbidden" | "method_not_allowed" | "no_latex_source" | "no_html_source" | "no_source" | "not_found" | "duplicate_active" | "channel_changed" | "discover_upstream" | "quota_exceeded" | "revision_unavailable" | "version_mismatch" | "parse" | "translate" | "provider_auth" | "provider_rate" | "provider_timeout" | "provider_error" | "validate" | "placeholder_mismatch" | "compile" | "inject_reject" | "route_reject" | "fixloop_exhausted" | "fixloop_reject" | "internal" | "auth_required" | "body_too_large" | "unsupported_format" | "unsupported_media_type" | "upload_too_large" | "timeout" | "scanned_pdf" | "babeldoc_translate" | "zero_tokens" | "degraded" | "env_judge" | "logfix_reverted" | "share_invalid" | "share_pack_artifacts" | "share_pack_failed" | "share_pack_rejected" | "share_verify" | "share_miss";
+      code?: "arxiv_fetch" | "arxiv_not_found" | "arxiv_upstream" | "invalid_arxiv_id" | "invalid_request" | "invalid_state" | "invalid_transition" | "forbidden" | "method_not_allowed" | "no_latex_source" | "no_html_source" | "no_source" | "not_found" | "duplicate_active" | "channel_changed" | "discover_upstream" | "quota_exceeded" | "revision_unavailable" | "version_mismatch" | "parse" | "translate" | "provider_auth" | "provider_rate" | "provider_timeout" | "provider_error" | "validate" | "placeholder_mismatch" | "compile" | "inject_reject" | "route_reject" | "fixloop_exhausted" | "fixloop_reject" | "internal" | "auth_required" | "body_too_large" | "unsupported_format" | "unsupported_media_type" | "upload_too_large" | "timeout" | "scanned_pdf" | "babeldoc_translate" | "zero_tokens" | "degraded" | "env_judge" | "logfix_reverted" | "share_invalid" | "share_pack_artifacts" | "share_pack_failed" | "share_pack_rejected" | "share_verify" | "share_miss" | "download_disabled" | "install_failed";
       detail: string;
       task_id?: string;
       [key: string]: unknown;
@@ -138,6 +138,8 @@ export interface components {
     CompilerAvailability: {
       babeldoc: boolean;
       "hjfy-pdflatex": boolean;
+      pymupdf: boolean;
+      tex_packages: boolean;
       xelatex: boolean;
     };
     DiscoverFeedResponse: {
@@ -221,6 +223,12 @@ export interface components {
       documents: components["schemas"]["DualDocuments"];
       version: number;
     };
+    EnvOverrideStatus: {
+      active: boolean;
+      base_url: boolean;
+      effective_model: string;
+      model: boolean;
+    };
     ErrorEventData: {
       chunk_seq?: number | null;
       code: string;
@@ -294,6 +302,11 @@ export interface components {
     HTTPValidationError: {
       detail?: components["schemas"]["ValidationError"][];
     };
+    InstallToolResponse: {
+      ok: boolean;
+      path: string;
+      version: string;
+    };
     KeptRef: {
       arxivId?: string;
       doi?: string;
@@ -331,8 +344,11 @@ export interface components {
       commit: string;
       compilers: components["schemas"]["CompilerAvailability"];
       data_dir: string;
+      env_override: components["schemas"]["EnvOverrideStatus"];
       mode: "local";
       ok: boolean;
+      platform: string;
+      ready: components["schemas"]["ReadinessStatus"];
       started_at: string;
       version: string;
     };
@@ -434,6 +450,10 @@ export interface components {
       sentmap_url?: string;
       seqpos?: Record<string, components["schemas"]["SeqPosEntry"]>;
       view: "pdf" | "html" | "dom";
+    };
+    ReadinessStatus: {
+      compiler: boolean;
+      credential: boolean;
     };
     ReadingPositions: {
       original?: components["schemas"]["Pos"];
@@ -613,7 +633,7 @@ export interface components {
       task_id: string;
     };
     TaskError: {
-      code: "arxiv_fetch" | "arxiv_not_found" | "arxiv_upstream" | "invalid_arxiv_id" | "invalid_request" | "invalid_state" | "invalid_transition" | "forbidden" | "method_not_allowed" | "no_latex_source" | "no_html_source" | "no_source" | "not_found" | "duplicate_active" | "channel_changed" | "discover_upstream" | "quota_exceeded" | "revision_unavailable" | "version_mismatch" | "parse" | "translate" | "provider_auth" | "provider_rate" | "provider_timeout" | "provider_error" | "validate" | "placeholder_mismatch" | "compile" | "inject_reject" | "route_reject" | "fixloop_exhausted" | "fixloop_reject" | "internal" | "auth_required" | "body_too_large" | "unsupported_format" | "unsupported_media_type" | "upload_too_large" | "timeout" | "scanned_pdf" | "babeldoc_translate" | "zero_tokens" | "degraded" | "env_judge" | "logfix_reverted" | "share_invalid" | "share_pack_artifacts" | "share_pack_failed" | "share_pack_rejected" | "share_verify" | "share_miss";
+      code: "arxiv_fetch" | "arxiv_not_found" | "arxiv_upstream" | "invalid_arxiv_id" | "invalid_request" | "invalid_state" | "invalid_transition" | "forbidden" | "method_not_allowed" | "no_latex_source" | "no_html_source" | "no_source" | "not_found" | "duplicate_active" | "channel_changed" | "discover_upstream" | "quota_exceeded" | "revision_unavailable" | "version_mismatch" | "parse" | "translate" | "provider_auth" | "provider_rate" | "provider_timeout" | "provider_error" | "validate" | "placeholder_mismatch" | "compile" | "inject_reject" | "route_reject" | "fixloop_exhausted" | "fixloop_reject" | "internal" | "auth_required" | "body_too_large" | "unsupported_format" | "unsupported_media_type" | "upload_too_large" | "timeout" | "scanned_pdf" | "babeldoc_translate" | "zero_tokens" | "degraded" | "env_judge" | "logfix_reverted" | "share_invalid" | "share_pack_artifacts" | "share_pack_failed" | "share_pack_rejected" | "share_verify" | "share_miss" | "download_disabled" | "install_failed";
       message: string;
       reject_at?: string;
       retryable?: boolean;

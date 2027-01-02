@@ -153,10 +153,99 @@ def channels_test(cid: str) -> None:
     raise typer.Exit(1)
 
 
+@channels_app.command("add")
+def channels_add(  # noqa: PLR0913 -- CLI 渠道创建选项面
+    *,
+    preset: Annotated[
+        str,
+        typer.Option(
+            "--preset",
+            help="服务商预设 id（deepseek/openai/anthropic/qwen/openrouter/gateway/custom）",
+        ),
+    ] = "custom",
+    name: Annotated[str, typer.Option("--name", help="渠道显示名")] = "",
+    base_url: Annotated[str, typer.Option("--base-url", help="服务地址")] = "",
+    model: Annotated[
+        str, typer.Option("--model", help="模型名（缺省取预设推荐）")
+    ] = "",
+    api_key: Annotated[
+        str, typer.Option("--api-key", help="API Key（0600 落盘）")
+    ] = "",
+    key_env: Annotated[str, typer.Option("--key-env", help="环境变量名")] = "",
+    protocol: Annotated[
+        str, typer.Option("--protocol", help="协议：auto|openai|anthropic|responses")
+    ] = "",
+    priority: Annotated[
+        int | None, typer.Option("--priority", help="路由优先级（缺省置于首位）")
+    ] = None,
+    set_route: Annotated[
+        bool | None, typer.Option("--route/--no-route", help="设为默认路由")
+    ] = None,
+) -> None:
+    """新增一条渠道到 ``channels.json``（支持服务商预设自动预填）。"""
+    from texlate.llm.channels import (  # noqa: PLC0415 -- 延迟导入保冷启动
+        CHANNEL_PRESETS,
+        PRIORITY_STEP,
+        ChannelInput,
+        ModelEntry,
+    )
+
+    channels, route, cstore = _view()
+    preset_id = preset.strip().lower() or "custom"
+    preset_map = {str(p["id"]): p for p in CHANNEL_PRESETS}
+    spec = preset_map.get(preset_id)
+    if spec is None:
+        typer.echo(
+            f"未知预设：{preset_id}（可选：{', '.join(sorted(preset_map))}）", err=True
+        )
+        raise typer.Exit(2)
+    eff_url = base_url.strip() or str(spec["base_url"])
+    eff_model = model.strip() or (str(spec["models"][0]) if spec["models"] else "")
+    eff_name = name.strip() or str(spec["name"])
+    eff_protocol = protocol.strip() or str(spec["protocol"])
+    eff_priority = (
+        priority
+        if priority is not None
+        else max((c.priority for c in channels), default=0) + PRIORITY_STEP
+    )
+    models = [ModelEntry(model=eff_model)] if eff_model else []
+    try:
+        inp = ChannelInput(
+            name=eff_name,
+            preset=preset_id,
+            base_url=eff_url,
+            protocol=eff_protocol,
+            models=models,
+            priority=eff_priority,
+            api_key=api_key.strip(),
+            key_env=key_env.strip() if not api_key.strip() else "",
+        )
+        next_route = (
+            {"channel_id": "auto", "model": ""}
+            if not (set_route or (set_route is None and not channels))
+            else None
+        )
+        saved = cstore.save(
+            [*channels, inp], route=route if next_route is not None else None
+        )
+    except (TypeError, ValueError) as e:
+        typer.echo(f"添加渠道失败：{e}", err=True)
+        raise typer.Exit(1) from None
+    created = saved.channels[-1]
+    if set_route or (set_route is None and len(saved.channels) == 1):
+        saved = cstore.update_route({"channel_id": created.id, "model": eff_model})
+    typer.echo(
+        f"已添加渠道 {created.id}（{created.name} · {created.base_url} · "
+        f"model={eff_model or '未设'}）"
+    )
+
+
 @channels_app.command("route")
 def channels_route(
     cid: Annotated[str, typer.Argument(help="渠道 id 或 auto")] = "",
-    model: Annotated[str, typer.Argument(help="模型本地名（缺省承旧）")] = "",
+    model: Annotated[
+        str, typer.Argument(help="模型本地名（缺省用目标渠道首个模型）")
+    ] = "",
 ) -> None:
     """查看或更新路由选择：``route auto`` 或 ``route <channel_id> [model]``。"""
     channels, route, cstore = _view()
@@ -169,7 +258,7 @@ def channels_route(
         typer.echo(f"渠道不存在：{cid}", err=True)
         raise typer.Exit(2)
     try:
-        saved = cstore.update_route({"channel_id": cid, "model": model or route.model})
+        saved = cstore.update_route({"channel_id": cid, "model": model})
     except (TypeError, ValueError) as e:
         typer.echo(f"路由失败：{e}", err=True)
         raise typer.Exit(1) from None
