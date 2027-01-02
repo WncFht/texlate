@@ -1,11 +1,11 @@
 // state/overlayHost —— 阅读器唯一浮层宿主与 EscStack（Strict DAG 第 2 层：readerStore → overlayHost → navController → commandBus / alignController）。
-// 严格三槽正交分离：
-//   1. lightbox（强模态独立槽，独享 Tab 焦点环与 Ctrl+F 拦截）
-//   2. activeCard（互斥气泡卡片槽：cite | usages | latex | arxiv | share | stats）
-//   3. panels（面板槽：find / refs / sidebar / help）
+// 单一状态源驱动：
+//   - 统一单 pointerdown 塌单层（card/share/stats 优先于 sidebar）+ 只读 isClickSuppressed()；
+//   - 统一单 capture scroll 关闭（显式 scrollEl + graceMs）；
+//   - 卡片原子替换（onDismiss 纯通知无重入）+ prevFocus 继承 + consumeRestoredFocus 防 :focus-visible 死循环；
+//   - 抑制通道与 topModal 直接由 LAYER_SPEC 单源派生。
 
-import { createSignal } from "solid-js";
-import type { BibEntry } from "../cite/citations";
+import { createSignal, getOwner, onCleanup } from "solid-js";
 import type { MathTex } from "../cite/copyLatex";
 import type { UsageEntry, UsageSite } from "../cite/usages";
 import type { RectLike } from "../cards/PopoverCard";
@@ -13,7 +13,33 @@ import type { LightboxPdfPage } from "../panes/FigureLightbox";
 import type { FigBox } from "../pdf/pdfFigureDetect";
 import type { Mode } from "../chrome/Toolbar";
 import type { DocId } from "../logic/alignment";
-import { EscStack } from "../cmd/keymap";
+import {
+    EscStack,
+    LAYER_SPEC,
+    type EscLayer,
+    type OverlayChannel,
+} from "../cmd/keymap";
+
+export type { OverlayChannel };
+
+export const HOVER_SCROLL_GRACE = 600;
+
+export type CardVia = "hover" | "tap" | "focus" | "cmd";
+
+export interface CardMeta {
+    token?: number;
+    side?: DocId;
+    via?: CardVia;
+    triggerEl?: Element | null;
+    /** 仅用于 Esc 关闭时的兜底焦点恢复（不豁免外部 pointerdown 关闭） */
+    returnFocusEl?: Element | null;
+    /** 显式传入才响应容器及其后代滚动关闭；share/stats 省略即免疫窗格滚动 */
+    scrollEl?: Element | null;
+    /** 滚动宽限毫秒数（hover/focus 默认 600ms，其余 0） */
+    graceMs?: number;
+    /** 纯通知型卸载/替换回调（仅用于外部清定时器/本地 token，严禁重入调用 closeCard） */
+    onDismiss?(): void;
+}
 
 export interface LightboxOverlayState {
     side: DocId;
@@ -24,56 +50,50 @@ export interface LightboxOverlayState {
     fallbackFocus?: () => HTMLElement | null;
 }
 
-export interface CiteOverlayCard {
+export interface CiteOverlayCard extends CardMeta {
     readonly kind: "cite";
-    token?: number;
-    side?: DocId;
     rect: RectLike;
-    dest?: string;
-    entry?: BibEntry;
-    clone?: HTMLElement;
-    loading?: boolean;
-    notFound?: boolean;
-    keepKey?: string;
+    refKey: string;
     onJump(): void;
     onShowUsages?(): void;
-    usagesCount?: number;
+    usagesCount?: () => number | undefined;
     onCardEnter?(): void;
     onCardLeave?(): void;
-    onClose?(restoreFocus: boolean): void;
 }
 
-export interface UsagesOverlayCard {
+export interface UsagesOverlayCard extends CardMeta {
     readonly kind: "usages";
-    token?: number;
-    side?: DocId;
     rect: RectLike;
     entry: UsageEntry;
+    loading?: boolean;
     onJump(site: UsageSite): void;
     onJumpTarget(): void;
     onCardEnter?(): void;
     onCardLeave?(): void;
-    onClose?(restoreFocus: boolean): void;
 }
 
-export interface LatexOverlayCard {
+export interface LatexOverlayCard extends CardMeta {
     readonly kind: "latex";
-    token?: number;
     rect: RectLike;
     tex: MathTex | null;
     load?(): Promise<MathTex | null>;
     inline: boolean;
-    onClose?(restoreFocus: boolean): void;
 }
 
-export interface ArxivOverlayCard {
+export interface ArxivOverlayCard extends CardMeta {
     readonly kind: "arxiv";
-    token?: number;
     rect: RectLike;
     id: string;
     onCardEnter?(): void;
     onCardLeave?(): void;
-    onClose?(restoreFocus: boolean): void;
+}
+
+export interface ShareOverlayCard extends CardMeta {
+    readonly kind: "share";
+}
+
+export interface StatsOverlayCard extends CardMeta {
+    readonly kind: "stats";
 }
 
 export type OverlayCard =
@@ -81,121 +101,186 @@ export type OverlayCard =
     | UsagesOverlayCard
     | LatexOverlayCard
     | ArxivOverlayCard
-    | {
-          readonly kind: "share";
-          token?: number;
-          onClose?(restoreFocus: boolean): void;
-      }
-    | {
-          readonly kind: "stats";
-          token?: number;
-          onClose?(restoreFocus: boolean): void;
-      };
+    | ShareOverlayCard
+    | StatsOverlayCard;
+
+type InternalOverlayCard = OverlayCard & {
+    prevFocus: HTMLElement | null;
+    graceUntil: number;
+};
 
 export interface OverlayHostDeps {
     onOpenRefs?(): void;
     onCloseFind?(): void;
     shareBtnEl?(): HTMLButtonElement | undefined;
     statsBtnEl?(): HTMLButtonElement | undefined;
+    doc?: Document;
 }
+
+const MODAL_SURFACE_SEL =
+    ".fig-lightbox, .kbd-help, .refs-panel, .refs-backdrop, dialog[open]";
+const SIDEBAR_KEEP_SEL = ".findbar, .tb-menu, .floatbar, dialog[open]";
+const CARD_SURFACE_SEL = ".reader-pop, .share-pop, .stats-pop";
+
+export type TriggerMatcher = (target: Element, isTouch: boolean) => boolean;
 
 export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
     let deps: OverlayHostDeps = { ...initialDeps };
+    const doc = deps.doc ?? document;
+    const win = doc.defaultView ?? window;
+
     const setHooks = (next: Partial<OverlayHostDeps>) => {
         deps = { ...deps, ...next };
     };
 
     // 1. 强模态独立槽
-    const [lightbox, setLightbox] = createSignal<LightboxOverlayState | null>(
-        null,
-    );
+    const [lightbox, setRawLightbox] =
+        createSignal<LightboxOverlayState | null>(null);
 
     // 2. 互斥气泡卡片槽
-    const [activeCard, setActiveCard] = createSignal<OverlayCard | null>(null);
+    const [activeCard, setActiveCard] =
+        createSignal<InternalOverlayCard | null>(null);
 
     // 3. 面板槽
     const [findOpen, setFindOpen] = createSignal(false);
     const [refsOpen, setRawRefsOpen] = createSignal(false);
     const [sidebarOpen, setSidebarOpen] = createSignal(false);
-    const [helpOpen, setHelpOpen] = createSignal(false);
+    const [helpOpen, setRawHelpOpen] = createSignal(false);
 
     let refsDismiss: (() => void) | null = null;
+    let sidebarEl: HTMLElement | undefined;
     let sidebarTriggerEl: (() => HTMLElement | undefined) | null = null;
+    let shareEl: HTMLElement | undefined;
+    let statsEl: HTMLElement | undefined;
     let nextCardToken = 0;
-    let lastDismissEvent: Event | null = null;
 
-    const markDismissed = (ev?: Event) => {
-        if (!ev) return;
-        lastDismissEvent = ev;
-        queueMicrotask(() => {
-            if (lastDismissEvent === ev) lastDismissEvent = null;
-        });
+    let clickSuppressed = false;
+    let clickClearTimer = 0;
+    let restoredFocusEl: HTMLElement | null = null;
+    const triggerMatchers = new Set<TriggerMatcher>();
+
+    const clearClickTimer = () => {
+        if (clickClearTimer) {
+            win.clearTimeout(clickClearTimer);
+            clickClearTimer = 0;
+        }
     };
 
-    const setRefsOpen = (v: boolean | ((prev: boolean) => boolean)) => {
-        const next = typeof v === "function" ? v(refsOpen()) : v;
-        if (next) deps.onOpenRefs?.();
-        setRawRefsOpen(next);
+    const resetClickSuppressed = () => {
+        clearClickTimer();
+        clickSuppressed = false;
+    };
+
+    const scheduleClickClear = () => {
+        clearClickTimer();
+        clickClearTimer = win.setTimeout(() => {
+            clickClearTimer = 0;
+            clickSuppressed = false;
+        }, 0);
+    };
+
+    const suppressClickOnce = () => {
+        clearClickTimer();
+        clickSuppressed = true;
+    };
+
+    const isClickSuppressed = () => clickSuppressed;
+
+    const matchesTrigger = (target: Element, isTouch: boolean): boolean => {
+        for (const fn of triggerMatchers) {
+            if (fn(target, isTouch)) return true;
+        }
+        return false;
+    };
+
+    const registerTriggerMatch = (fn: TriggerMatcher): (() => void) => {
+        triggerMatchers.add(fn);
+        return () => triggerMatchers.delete(fn);
+    };
+
+    const consumeRestoredFocus = (el: Element | null): boolean => {
+        if (!restoredFocusEl || !el || el !== restoredFocusEl) return false;
+        restoredFocusEl = null;
+        return true;
     };
 
     const closeCard = (restoreFocus = false) => {
         const cur = activeCard();
         if (!cur) return;
+        const pf = cur.prevFocus;
+        const trig =
+            cur.kind === "share"
+                ? deps.shareBtnEl?.()
+                : cur.kind === "stats"
+                  ? deps.statsBtnEl?.()
+                  : cur.triggerEl;
         setActiveCard(null);
-        cur.onClose?.(restoreFocus);
+        cur.onDismiss?.();
+        if (!restoreFocus) return;
+        const ae = doc.activeElement;
+        const insideOrBody =
+            !ae ||
+            ae === doc.body ||
+            (ae instanceof Element && ae.closest(CARD_SURFACE_SEL) != null);
+        if (!insideOrBody) return;
+        const target =
+            cur.kind === "share" || cur.kind === "stats"
+                ? trig
+                : pf && pf.isConnected && pf !== doc.body
+                  ? pf
+                  : (cur.returnFocusEl ?? cur.triggerEl);
+        if (target instanceof HTMLElement && target.isConnected) {
+            restoredFocusEl = target;
+            target.focus({ preventScroll: true });
+            queueMicrotask(() => {
+                if (restoredFocusEl === target) restoredFocusEl = null;
+            });
+        }
     };
 
     const closeCardIf = (kind: OverlayCard["kind"], restoreFocus = false) => {
-        const cur = activeCard();
-        if (cur?.kind !== kind) return;
-        setActiveCard(null);
-        cur.onClose?.(restoreFocus);
+        if (activeCard()?.kind !== kind) return;
+        closeCard(restoreFocus);
     };
 
     const closeCardByToken = (token: number, restoreFocus = false) => {
         const cur = activeCard();
         if (!cur || cur.token !== token) return;
-        setActiveCard(null);
-        cur.onClose?.(restoreFocus);
+        closeCard(restoreFocus);
     };
 
     const setCard = (next: OverlayCard | null): number => {
         const prev = activeCard();
         if (!next) {
-            if (prev) {
-                setActiveCard(null);
-                prev.onClose?.(false);
-            }
+            if (prev) closeCard(false);
             return 0;
         }
         const token = ++nextCardToken;
-        setActiveCard({ ...next, token });
-        prev?.onClose?.(false);
+        const ae =
+            doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
+        const prevFocus =
+            prev && ae && ae.closest(CARD_SURFACE_SEL) != null
+                ? prev.prevFocus
+                : ae;
+        const graceMs =
+            next.graceMs ??
+            (next.via === "hover" || next.via === "focus"
+                ? HOVER_SCROLL_GRACE
+                : 0);
+        const graceUntil = graceMs > 0 ? performance.now() + graceMs : 0;
+        setActiveCard({ ...next, token, prevFocus, graceUntil });
+        prev?.onDismiss?.();
         return token;
     };
 
     const closeCardForSide = (side: DocId) => {
         const cur = activeCard();
-        if (cur && "side" in cur && cur.side === side) {
-            setActiveCard(null);
-            cur.onClose?.(false);
-        }
-    };
-
-    const updateCiteCard = (
-        token: number,
-        patch: Partial<Pick<CiteOverlayCard, "entry" | "loading" | "notFound">>,
-    ) => {
-        setActiveCard((cur) =>
-            cur?.kind === "cite" && cur.token === token
-                ? { ...cur, ...patch }
-                : cur,
-        );
+        if (cur && cur.side === side) closeCard(false);
     };
 
     const updateUsagesCard = (
         token: number,
-        patch: Partial<Pick<UsagesOverlayCard, "entry">>,
+        patch: Partial<Pick<UsagesOverlayCard, "entry" | "loading">>,
     ) => {
         setActiveCard((cur) =>
             cur?.kind === "usages" && cur.token === token
@@ -204,9 +289,28 @@ export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
         );
     };
 
+    const openLightbox = (next: LightboxOverlayState | null) => {
+        if (next) closeCard(false);
+        setRawLightbox(next);
+    };
+
+    const setRefsOpen = (v: boolean | ((prev: boolean) => boolean)) => {
+        const next = typeof v === "function" ? v(refsOpen()) : v;
+        if (next) {
+            closeCard(false);
+            deps.onOpenRefs?.();
+        }
+        setRawRefsOpen(next);
+    };
+
+    const setHelpOpen = (v: boolean | ((prev: boolean) => boolean)) => {
+        const next = typeof v === "function" ? v(helpOpen()) : v;
+        if (next) closeCard(false);
+        setRawHelpOpen(next);
+    };
+
     const toggleShare = () => {
-        const cur = activeCard();
-        if (cur?.kind === "share") {
+        if (activeCard()?.kind === "share") {
             closeCard(false);
             return;
         }
@@ -214,22 +318,21 @@ export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
     };
 
     const toggleStats = () => {
-        const cur = activeCard();
-        if (cur?.kind === "stats") {
+        if (activeCard()?.kind === "stats") {
             closeCard(false);
             return;
         }
         setCard({ kind: "stats" });
     };
 
-    const closeLightbox = () => setLightbox(null);
+    const closeLightbox = () => setRawLightbox(null);
 
     const closeLightboxForSide = (side: DocId) => {
-        if (lightbox()?.side === side) setLightbox(null);
+        if (lightbox()?.side === side) setRawLightbox(null);
     };
 
     const resetAll = () => {
-        setLightbox(null);
+        setRawLightbox(null);
         closeCard(false);
         if (findOpen()) {
             if (deps.onCloseFind) deps.onCloseFind();
@@ -237,13 +340,14 @@ export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
         }
         setRawRefsOpen(false);
         setSidebarOpen(false);
-        setHelpOpen(false);
+        setRawHelpOpen(false);
+        resetClickSuppressed();
     };
 
     /** 切换视图模式时收起将被隐藏的浮层（无循环依赖：navController 单向调用 overlayHost）。 */
     const closeHiddenOverlays = (next: Mode) => {
         if (next === "guide") {
-            setLightbox(null);
+            setRawLightbox(null);
             const cur = activeCard();
             if (cur && cur.kind !== "share" && cur.kind !== "stats") {
                 closeCard(false);
@@ -257,42 +361,39 @@ export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
         }
         if (next === "split") return;
         const lb = lightbox();
-        if (lb && lb.side !== next) setLightbox(null);
+        if (lb && lb.side !== next) setRawLightbox(null);
         const cur = activeCard();
-        if (cur && "side" in cur && cur.side && cur.side !== next) {
+        if (cur && cur.side && cur.side !== next) {
             closeCard(false);
         }
     };
 
-    // 统一 EscStack：lightbox > card > find > refs > sidebar > help > sel > sent
+    // 统一 EscStack：顺序由 LAYER_SPEC 单源定义
     const escStack = new EscStack();
     escStack.bind("lightbox", {
         isOpen: () => lightbox() != null,
         close: closeLightbox,
     });
-    escStack.bind("card", {
-        isOpen: () => activeCard() != null,
-        close: () => {
-            const cur = activeCard();
-            if (!cur) return;
-            setActiveCard(null);
-            if (cur.kind === "share") deps.shareBtnEl?.()?.focus();
-            else if (cur.kind === "stats") deps.statsBtnEl?.()?.focus();
-            else cur.onClose?.(true);
-        },
-    });
-    escStack.bind("find", {
-        isOpen: () => findOpen(),
-        close: () => {
-            if (deps.onCloseFind) deps.onCloseFind();
-            else setFindOpen(false);
-        },
+    escStack.bind("help", {
+        isOpen: () => helpOpen(),
+        close: () => setRawHelpOpen(false),
     });
     escStack.bind("refs", {
         isOpen: () => refsOpen(),
         close: () => {
             if (refsDismiss) refsDismiss();
             else setRawRefsOpen(false);
+        },
+    });
+    escStack.bind("card", {
+        isOpen: () => activeCard() != null,
+        close: () => closeCard(true),
+    });
+    escStack.bind("find", {
+        isOpen: () => findOpen(),
+        close: () => {
+            if (deps.onCloseFind) deps.onCloseFind();
+            else setFindOpen(false);
         },
     });
     escStack.bind("sidebar", {
@@ -302,44 +403,142 @@ export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
             sidebarTriggerEl?.()?.focus();
         },
     });
-    escStack.bind("help", {
-        isOpen: () => helpOpen(),
-        close: () => setHelpOpen(false),
-    });
 
-    const EXTERNAL_OVERLAY_SEL =
-        ".findbar, .tb-menu, .floatbar, dialog[open], .reader-pop";
-
-    const shouldBlockSidebarDismiss = (target?: Node | null, ev?: Event) => {
-        if (ev && ev === lastDismissEvent) return true;
-        if (
-            escStack.isOpen("lightbox") ||
-            escStack.isOpen("refs") ||
-            escStack.isOpen("help")
-        ) {
-            return true;
-        }
-        return (
-            target instanceof Element &&
-            target.closest(EXTERNAL_OVERLAY_SEL) != null
+    const isSuppressed = (channel: OverlayChannel): boolean =>
+        LAYER_SPEC.some(
+            (s) => s.suppresses.includes(channel) && escStack.isOpen(s.id),
         );
-    };
+
+    const topModal = (): EscLayer | null =>
+        LAYER_SPEC.find((s) => s.modal && escStack.isOpen(s.id))?.id ?? null;
 
     const hasBlockingLayer = () =>
         escStack.isOpen("lightbox") ||
+        escStack.isOpen("help") ||
+        escStack.isOpen("refs") ||
         escStack.isOpen("card") ||
         escStack.isOpen("find") ||
-        escStack.isOpen("refs") ||
-        escStack.isOpen("sidebar") ||
-        escStack.isOpen("help");
+        escStack.isOpen("sidebar");
+
+    const cardContains = (cur: InternalOverlayCard, target: Node): boolean => {
+        if (cur.kind === "share") return !!shareEl?.contains(target);
+        if (cur.kind === "stats") return !!statsEl?.contains(target);
+        return (
+            target instanceof Element && target.closest(".reader-pop") != null
+        );
+    };
+
+    const cardTriggerContains = (
+        cur: InternalOverlayCard,
+        target: Node,
+    ): boolean => {
+        const trig =
+            cur.kind === "share"
+                ? deps.shareBtnEl?.()
+                : cur.kind === "stats"
+                  ? deps.statsBtnEl?.()
+                  : cur.triggerEl;
+        return !!trig?.contains(target);
+    };
+
+    // capture 阶段重置 clickSuppressed：与 bubble 阶段任何 dismiss（含 Toolbar bindMenuDismiss）严格顺序无关
+    const onPointerDownCapture = () => {
+        resetClickSuppressed();
+    };
+
+    const onPointerDownBubble = (e: Event) => {
+        const target = e.target;
+        if (!(target instanceof Node)) return;
+        const cur = activeCard();
+        if (!cur && !sidebarOpen()) return;
+        if (target instanceof Element && target.closest(MODAL_SURFACE_SEL)) {
+            return;
+        }
+        const isTouch =
+            (e as PointerEvent).pointerType === "touch";
+        if (cur) {
+            if (cardContains(cur, target)) return;
+            if (cardTriggerContains(cur, target)) return;
+            if (target instanceof Element && matchesTrigger(target, isTouch)) {
+                return;
+            }
+            closeCard(false);
+            suppressClickOnce();
+            return;
+        }
+        if (sidebarOpen()) {
+            if (lightbox() || helpOpen() || refsOpen()) return;
+            if (sidebarEl?.contains(target)) return;
+            if (sidebarTriggerEl?.()?.contains(target)) return;
+            if (target instanceof Element && target.closest(SIDEBAR_KEEP_SEL)) {
+                return;
+            }
+            setSidebarOpen(false);
+            suppressClickOnce();
+        }
+    };
+
+    const onScrollCapture = (e: Event) => {
+        const cur = activeCard();
+        if (!cur || !cur.scrollEl) return;
+        if (performance.now() < cur.graceUntil) return;
+        const target = e.target;
+        if (!(target instanceof Node)) return;
+        if (cardContains(cur, target)) return;
+        if (!cur.scrollEl.contains(target)) return;
+        closeCard(false);
+    };
+
+    const onPointerCancel = () => {
+        resetClickSuppressed();
+    };
+
+    const onWinBlur = () => {
+        resetClickSuppressed();
+    };
+
+    const onWinClickBubble = () => {
+        if (clickSuppressed) scheduleClickClear();
+    };
+
+    doc.addEventListener("pointerdown", onPointerDownCapture, true);
+    doc.addEventListener("pointerdown", onPointerDownBubble);
+    doc.addEventListener("scroll", onScrollCapture, {
+        capture: true,
+        passive: true,
+    });
+    doc.addEventListener("pointercancel", onPointerCancel);
+    win.addEventListener("blur", onWinBlur);
+    win.addEventListener("click", onWinClickBubble);
+
+    const dispose = () => {
+        clearClickTimer();
+        doc.removeEventListener("pointerdown", onPointerDownCapture, true);
+        doc.removeEventListener("pointerdown", onPointerDownBubble);
+        doc.removeEventListener("scroll", onScrollCapture, { capture: true });
+        doc.removeEventListener("pointercancel", onPointerCancel);
+        win.removeEventListener("blur", onWinBlur);
+        win.removeEventListener("click", onWinClickBubble);
+    };
+    if (getOwner()) onCleanup(dispose);
 
     return {
         escStack,
         setHooks,
-        markDismissed,
+        dispose,
+        // 点击抑制与悬停触发协调
+        isClickSuppressed,
+        suppressClickOnce,
+        matchesTrigger,
+        consumeRestoredFocus,
+        registerTriggerMatch,
+        // 策略查询（LAYER_SPEC 单源派生）
+        isSuppressed,
+        topModal,
+        hasBlockingLayer,
         // lightbox 槽
         lightbox,
-        openLightbox: setLightbox,
+        openLightbox,
         closeLightbox,
         closeLightboxForSide,
         // activeCard 槽
@@ -350,10 +549,15 @@ export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
         closeCardIf,
         closeCardByToken,
         closeCardForSide,
-        updateCiteCard,
         updateUsagesCard,
         shareOpen: () => activeCard()?.kind === "share",
         statsOpen: () => activeCard()?.kind === "stats",
+        setShareEl: (el: HTMLElement | undefined) => {
+            shareEl = el;
+        },
+        setStatsEl: (el: HTMLElement | undefined) => {
+            statsEl = el;
+        },
         toggleShare,
         toggleStats,
         // panels 槽
@@ -366,6 +570,9 @@ export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
         },
         sidebarOpen,
         setSidebarOpen,
+        setSidebarEl: (el: HTMLElement | undefined) => {
+            sidebarEl = el;
+        },
         setSidebarTriggerEl: (fn: (() => HTMLElement | undefined) | null) => {
             sidebarTriggerEl = fn;
         },
@@ -374,8 +581,6 @@ export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
         // 协作方法
         closeHiddenOverlays,
         resetAll,
-        shouldBlockSidebarDismiss,
-        hasBlockingLayer,
     };
 }
 

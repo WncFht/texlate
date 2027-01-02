@@ -70,13 +70,13 @@
     --reader-bar-h: 46px;
     --shell-max: 1120px;
 
-    /* 统一 z-index 层级表（全站单源） */
+    /* 统一 z-index 层级表（全站单源，与 LAYER_SPEC 单调对齐） */
     --z-sticky: 10;
     --z-menu: 20;
+    --z-float: 25;
     --z-card: 30;
-    --z-float: 35;
-    --z-modal: 40;
-    --z-drawer: 45;
+    --z-drawer: 40;
+    --z-modal: 45;
     --z-modal-top: 50;
     --z-toast: 60;
     --z-overlay: 90;

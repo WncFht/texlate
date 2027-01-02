@@ -58,7 +58,7 @@ beforeEach(() => {
     mocks.snapshot.mockReset();
     mocks.reader.mockReset();
     mocks.files.mockReset().mockResolvedValue({ artifacts: {} });
-    mocks.refsKept.mockReset().mockResolvedValue({ kept: {} });
+    mocks.refsKept.mockReset().mockResolvedValue({ keys: [] });
     mocks.refsLookup.mockReset().mockResolvedValue({ meta: {} });
     mocks.putPosition.mockReset().mockResolvedValue(undefined);
 });

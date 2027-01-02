@@ -1,12 +1,7 @@
-// pdfDestIndex —— 3 级懒加载 PDF 普通命名目标与 /TLXC seqPage 索引（已退役 tlxs.* 双轨）。
-// Tier 1 (scanWindow)：翻页仅扫 [currentPage-2, currentPage+2]；Tier 2 (resolveDest)：单 dest 按需解析并缓存；
-// Tier 3 (ensureAllPages / ensureAllDestPoints)：仅在 UsagesCard、seqPage 缺失或 Inspect 武装时触发。
+// pdfDestIndex —— 3 级懒加载 PDF 普通命名目标与 /TLXC seqPage 索引。
+// 持有 PdfDocLike / PdfPageLike / DestPoint / destPointOf 单源，消除 pdf/* → cite/ 反向依赖。
 
-import {
-    destPointOf,
-    type PdfDocLike,
-    type PdfPageLike,
-} from "../cite/citations";
+import { createSignal } from "solid-js";
 import { seqOfTextItem } from "./pdfSeq";
 import {
     buildTextAtoms,
@@ -17,6 +12,57 @@ import {
 } from "./pdfTextContext";
 
 export type { SiteContext };
+
+export interface PdfDocLike {
+    getDestination(name: string): Promise<unknown[] | null>;
+    /** pdf.js v6 返回命名目标映射表（含 name-tree 锚） */
+    getDestinations?(): Promise<Map<string, unknown[]>>;
+    getPageIndex(ref: unknown): Promise<number>;
+    getPage(n: number): Promise<PdfPageLike>;
+}
+
+export interface PdfPageLike {
+    getViewport(o: { scale: number }): {
+        height: number;
+        width: number;
+        convertToViewportPoint?: (x: number, y: number) => number[];
+    };
+    getTextContent(): Promise<{
+        items: readonly unknown[];
+    }>;
+}
+
+export interface DestPoint {
+    /** 页引用（getPageIndex 直喂） */
+    ref: unknown;
+    /** pdf 用户空间 y（bottom-up）；Fit/FitV/XYZ-null 等整页锚为 null */
+    y: number | null;
+    /** pdf 用户空间 x（仅 XYZ 携带）；缺席 null */
+    x: number | null;
+}
+
+const numOrNull = (v: unknown): number | null => {
+    if (v == null) return null;
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+};
+
+/** named/explicit dest 数组 → 落点（XYZ/FitH/FitBH/FitR 统一解析）。 */
+export function destPointOf(dest: unknown): DestPoint | null {
+    if (!Array.isArray(dest) || dest.length < 2) return null;
+    const kind = (dest[1] as { name?: string } | undefined)?.name ?? "";
+    let x: number | null = null;
+    let y: number | null = null;
+    if (kind === "XYZ") {
+        x = numOrNull(dest[2]);
+        y = numOrNull(dest[3]);
+    } else if (kind === "FitH" || kind === "FitBH") {
+        y = numOrNull(dest[2]);
+    } else if (kind === "FitR") {
+        y = numOrNull(dest[5]);
+    }
+    return { ref: dest[0], x, y };
+}
 
 const ANNOT_FLAG_HIDDEN = 2;
 const ANNOT_FLAG_NOVIEW = 32;
@@ -62,6 +108,10 @@ export interface PdfDestIndex {
     readonly destPos: Map<number, DestPosRow[]>;
     readonly destPoint: Map<string, DestPointRow>;
     readonly seqPageMap: Map<number, SeqPageRow>;
+    /** 每批注释页提交后递增的响应式版本号 */
+    readonly version: () => number;
+    /** 全部页面注释是否已完成扫描 */
+    readonly allAnnotScanned: () => boolean;
     /** Tier 1：扫描 [centerPage - 2, centerPage + 2] 视口窗的引用站点（默认跳过 getTextContent） */
     scanWindow(centerPage: number): void;
     /** 扫描单页（已扫/在扫去重；默认 needSeq=false 跳过 getTextContent） */
@@ -93,6 +143,8 @@ export function createPdfDestIndex(deps: {
 
     const annotScannedPages = new Set<number>();
     const seqScannedPages = new Set<number>();
+    const [version, setVersion] = createSignal(0);
+    const [allAnnotDone, setAllAnnotDone] = createSignal(false);
     const inflightPages = new Map<
         number,
         { needSeq: boolean; promise: Promise<void> }
@@ -279,6 +331,11 @@ export function createPdfDestIndex(deps: {
                 if (needAnnot) {
                     commitAnnots(page, pg, annots);
                     annotScannedPages.add(page);
+                    const totalNow = deps.numPages();
+                    if (totalNow > 0 && annotScannedPages.size >= totalNow) {
+                        setAllAnnotDone(true);
+                    }
+                    setVersion((v) => v + 1);
                 }
                 if (wantSeq) {
                     commitSeq(page, tc?.items);
@@ -404,6 +461,10 @@ export function createPdfDestIndex(deps: {
             const step = async () => {
                 while (oi < order.length && doneSet.has(order[oi]!)) oi++;
                 if (aborted || oi >= order.length) {
+                    if (!aborted && !needSeq) {
+                        setAllAnnotDone(true);
+                        setVersion((v) => v + 1);
+                    }
                     resolve();
                     return;
                 }
@@ -533,6 +594,14 @@ export function createPdfDestIndex(deps: {
         destPos,
         destPoint,
         seqPageMap,
+        version,
+        allAnnotScanned: () => {
+            const total = deps.numPages();
+            return (
+                allAnnotDone() ||
+                (total > 0 && annotScannedPages.size >= total)
+            );
+        },
         scanWindow,
         scanPage,
         resolveDest,

@@ -124,24 +124,28 @@ export function attachPinchGesture(
             if (source === "wheel") finish(false);
             return;
         }
-        e.preventDefault();
-        if (e.deltaY === 0) return;
+        if (e.deltaY === 0) {
+            if (e.ctrlKey || source === "wheel") e.preventDefault();
+            return;
+        }
         if (
             source === "gesture" ||
             source === "touch" ||
             performance.now() - gestureEndAt < GESTURE_TAIL_MS
         ) {
+            e.preventDefault();
             return;
         }
+        if (source === null) {
+            if (cb.onStart?.(e.clientX, e.clientY) === false) return;
+            source = "wheel";
+        }
+        e.preventDefault();
         const dy =
             e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1);
         const factor = e.ctrlKey
             ? Math.exp(-clamp(dy, -20, 20) * 0.01)
             : Math.exp(-clamp(dy, -120, 120) * 0.0022);
-        if (source === null) {
-            if (cb.onStart?.(e.clientX, e.clientY) === false) return;
-            source = "wheel";
-        }
         cb.onChange(factor, e.clientX, e.clientY, 0, 0);
         clearWheelTimer();
         wheelTimer = win.setTimeout(() => {
@@ -151,11 +155,14 @@ export function attachPinchGesture(
     };
 
     const onGestureStart = (e: Event) => {
-        e.preventDefault();
-        if (source === "touch") return;
+        if (source === "touch") {
+            e.preventDefault();
+            return;
+        }
         const ge = e as GestureEventLike;
-        lastGScale = ge.scale && ge.scale > 0 ? ge.scale : 1;
         if (source === "wheel") {
+            e.preventDefault();
+            lastGScale = ge.scale && ge.scale > 0 ? ge.scale : 1;
             clearWheelTimer();
             source = "gesture";
             return;
@@ -163,11 +170,14 @@ export function attachPinchGesture(
         if (source === null) {
             if (cb.onStart?.(ge.clientX ?? 0, ge.clientY ?? 0) === false)
                 return;
+            e.preventDefault();
+            lastGScale = ge.scale && ge.scale > 0 ? ge.scale : 1;
             source = "gesture";
         }
     };
 
     const onGestureChange = (e: Event) => {
+        if (source === null) return;
         e.preventDefault();
         if (source !== "gesture") return;
         const ge = e as GestureEventLike;
@@ -178,6 +188,7 @@ export function attachPinchGesture(
     };
 
     const onGestureEnd = (e: Event) => {
+        if (source === null) return;
         e.preventDefault();
         if (source !== "gesture") return;
         gestureEndAt = performance.now();
@@ -189,11 +200,7 @@ export function attachPinchGesture(
             if (source === "touch") finish(false);
             return;
         }
-        e.preventDefault();
         const { dist, mx, my } = touchMetrics(e.touches);
-        lastDist = dist;
-        lastX = mx;
-        lastY = my;
         if (source === "wheel") {
             finish(false);
         }
@@ -201,6 +208,10 @@ export function attachPinchGesture(
             if (cb.onStart?.(mx, my) === false) return;
             source = "touch";
         }
+        e.preventDefault();
+        lastDist = dist;
+        lastX = mx;
+        lastY = my;
     };
 
     const onTouchMove = (e: TouchEvent) => {

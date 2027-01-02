@@ -1,4 +1,4 @@
-// selEscstack —— Esc 层栈单塌语义（统一 8 层：lightbox > card > find > refs > sidebar > help > sel > sent）。
+// selEscstack —— Esc 层栈单塌语义（统一 8 层：lightbox > help > refs > card > find > sidebar > sel > sent）。
 
 import { describe, expect, it } from "vitest";
 import { EscStack, ESC_ORDER, type EscLayer } from "../reader/cmd/keymap";
@@ -31,31 +31,34 @@ describe("EscStack single-collapse", () => {
         openFlag("sidebar");
         openFlag("help");
         expect(stack.collapseTop()).toEqual({
+            layer: "help",
+            consumed: true,
+        });
+        expect(closed).toEqual(["help"]);
+        expect(stack.collapseTop()).toEqual({
             layer: "sidebar",
             consumed: true,
         });
-        expect(closed).toEqual(["sidebar"]);
-        expect(stack.collapseTop()).toEqual({ layer: "help", consumed: true });
         expect(stack.collapseTop()).toBeNull();
-        expect(closed).toEqual(["sidebar", "help"]);
+        expect(closed).toEqual(["help", "sidebar"]);
     });
-    it("priority order beats open order (card opened before help)", () => {
+    it("priority order beats open order (help opened after card)", () => {
         const { stack, closed, openFlag } = mk();
-        openFlag("help");
         openFlag("card");
-        expect(stack.top()).toBe("card");
-        stack.collapseTop();
-        expect(closed).toEqual(["card"]);
+        openFlag("help");
         expect(stack.top()).toBe("help");
+        stack.collapseTop();
+        expect(closed).toEqual(["help"]);
+        expect(stack.top()).toBe("card");
     });
-    it("card+help → [[card],[help]]", () => {
+    it("card+help → [[help],[card]]", () => {
         const { stack, openQuery } = mk();
         openQuery("card");
         openQuery("help");
         expect([
             stack.collapseTop()?.layer,
             stack.collapseTop()?.layer,
-        ]).toEqual(["card", "help"]);
+        ]).toEqual(["help", "card"]);
     });
     it("find+refs+sidebar+help collapse strictly top-down", () => {
         const { stack, openQuery } = mk();
@@ -68,7 +71,7 @@ describe("EscStack single-collapse", () => {
             stack.collapseTop()?.layer,
             stack.collapseTop()?.layer,
             stack.collapseTop()?.layer,
-        ]).toEqual(["find", "refs", "sidebar", "help"]);
+        ]).toEqual(["help", "refs", "find", "sidebar"]);
     });
     it("card+find → [[card],[find]]", () => {
         const { stack, openQuery } = mk();
@@ -105,11 +108,11 @@ describe("EscStack single-collapse", () => {
     it("ESC_ORDER exposes the canonical priority", () => {
         expect([...ESC_ORDER]).toEqual([
             "lightbox",
+            "help",
+            "refs",
             "card",
             "find",
-            "refs",
             "sidebar",
-            "help",
             "sel",
             "sent",
         ]);

@@ -1,4 +1,4 @@
-// CiteCard —— 引用悬浮卡（基于统一 PopoverCard，Esc 由单一 EscStack 统一塌层）。
+// CiteCard —— 引用悬浮卡（基于统一 PopoverCard，外部关闭与 Esc 统一归 overlayHost）。
 
 import { Show, type JSX } from "solid-js";
 
@@ -12,7 +12,7 @@ import { fmt, t } from "../../i18n";
 
 interface CardProps {
     rect: RectLike;
-    onClose?(): void;
+    token?: number;
     onCardEnter?(): void;
     onCardLeave?(): void;
     children: JSX.Element;
@@ -22,10 +22,10 @@ export default function CiteCard(props: CardProps) {
     return (
         <PopoverCard
             rect={props.rect}
+            token={props.token}
             class="cite-card"
             ariaLabel={t.cite.cardAria}
             width={380}
-            onClose={props.onClose}
             onCardEnter={props.onCardEnter}
             onCardLeave={props.onCardLeave}
         >
@@ -35,9 +35,10 @@ export default function CiteCard(props: CardProps) {
 }
 
 interface BodyProps {
-    entry?: Pick<BibEntry, "label" | "text" | "arxivId" | "doi">;
-    meta?: () => RefMeta | undefined;
+    entry?: Partial<BibEntry> & Partial<RefMeta>;
     loading?: boolean;
+    error?: boolean;
+    onRetry?(): void;
     notFound?: boolean;
     onJump(): void;
     onShowUsages?(): void;
@@ -47,71 +48,127 @@ interface BodyProps {
     onTranslate?(): void | Promise<unknown>;
     onTranslateAuth?(taskId: string): void;
     refTask?(arxivId: string): TaskRow | undefined;
-    children?: JSX.Element;
 }
 
 export function CiteCardBody(props: BodyProps) {
     const e = () => props.entry;
-    const meta = () => props.meta?.();
-    const metaShown = () => {
-        const m = meta();
-        if (!m) return undefined;
-        if (
-            !m.title &&
-            !m.tldr &&
-            m.citationCount == null &&
-            !m.venue &&
-            !m.year &&
-            !m.authors?.length
-        )
-            return undefined;
-        return m;
+    const hasStructHeader = () => {
+        const cur = e();
+        if (!cur) return false;
+        return Boolean(
+            cur.title ||
+                cur.tldr ||
+                cur.citationCount != null ||
+                cur.venue ||
+                cur.year ||
+                cur.authors?.length,
+        );
     };
+    const subLine = () => {
+        const cur = e();
+        if (!cur) return "";
+        const authors = cur.authors ?? [];
+        const authStr =
+            authors.length > 0
+                ? `${authors.slice(0, 3).join(", ")}${authors.length > 3 ? " et al." : ""}`
+                : "";
+        return [
+            authStr,
+            cur.venue,
+            cur.year ? String(cur.year) : "",
+            cur.citationCount != null
+                ? fmt(t.cite.citedBy, { n: cur.citationCount })
+                : "",
+        ]
+            .filter(Boolean)
+            .join(" · ");
+    };
+    const hasExtLinks = () => Boolean(e()?.arxivId || e()?.doi || e()?.url);
+    const usagesLabel = () =>
+        props.usagesCount != null
+            ? fmt(t.usages.gotoUsages, { n: props.usagesCount })
+            : t.usages.gotoUsagesPlain;
+
     return (
         <div class="cite-card-inner">
             <Show when={e()?.label}>
                 <div class="cite-card-label">{e()?.label}</div>
             </Show>
-            <Show when={metaShown()}>
-                {(m) => (
-                    <div class="cite-card-meta">
-                        <Show when={m().title}>
-                            <div class="cite-card-title">{m().title}</div>
-                        </Show>
-                        <div class="cite-card-sub">
-                            {[
-                                (m().authors ?? []).slice(0, 3).join(", ") +
-                                    ((m().authors?.length ?? 0) > 3
-                                        ? " et al."
-                                        : ""),
-                                m().venue,
-                                m().year ? String(m().year) : "",
-                                m().citationCount != null
-                                    ? fmt(t.cite.citedBy, {
-                                          n: m().citationCount!,
-                                      })
-                                    : "",
-                            ]
-                                .filter(Boolean)
-                                .join(" · ")}
-                        </div>
-                        <Show when={m().tldr}>
-                            <div class="cite-card-tldr">{m().tldr}</div>
-                        </Show>
-                    </div>
-                )}
+            <Show when={hasStructHeader()}>
+                <div class="cite-card-meta">
+                    <Show when={e()?.title}>
+                        <div class="cite-card-title">{e()?.title}</div>
+                    </Show>
+                    <Show when={subLine()}>
+                        <div class="cite-card-sub">{subLine()}</div>
+                    </Show>
+                    <Show when={e()?.tldr}>
+                        <div class="cite-card-tldr">{e()?.tldr}</div>
+                    </Show>
+                </div>
             </Show>
-            <Show when={props.children}>
-                <div class="cite-card-clone">{props.children}</div>
-            </Show>
-            <Show when={!props.children && e()?.text}>
+            <Show when={!e()?.title && e()?.text}>
                 <div class="cite-card-text">{e()?.text}</div>
             </Show>
             <Show when={props.loading}>
                 <div class="cite-card-text muted">{t.cite.loading}</div>
             </Show>
+            <Show when={props.error}>
+                <div class="cite-card-text muted cite-card-err">
+                    <span>{t.cite.loadError}</span>
+                    <Show when={props.onRetry}>
+                        <button
+                            type="button"
+                            class="cite-card-copy"
+                            onClick={() => props.onRetry?.()}
+                        >
+                            {t.cite.retryRef}
+                        </button>
+                    </Show>
+                </div>
+            </Show>
             <Show when={props.notFound}>
                 <div class="cite-card-text muted">{t.cite.notFound}</div>
+            </Show>
+            <Show when={hasExtLinks()}>
+                <div class="cite-card-ext-row">
+                    <Show when={e()?.arxivId}>
+                        {(id) => (
+                            <a
+                                class="cite-card-ext"
+                                href={`https://arxiv.org/abs/${id()}`}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                arXiv ↗
+                            </a>
+                        )}
+                    </Show>
+                    <Show when={e()?.doi}>
+                        {(d) => (
+                            <a
+                                class="cite-card-ext"
+                                href={`https://doi.org/${d()}`}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                DOI ↗
+                            </a>
+                        )}
+                    </Show>
+                    <Show when={e()?.url}>
+                        {(u) => (
+                            <a
+                                class="cite-card-ext"
+                                href={u()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                            >
+                                URL ↗
+                            </a>
+                        )}
+                    </Show>
+                </div>
             </Show>
             <div class="cite-card-foot">
                 <button
@@ -144,34 +201,8 @@ export function CiteCardBody(props: BodyProps) {
                         class="cite-card-usages"
                         onClick={() => props.onShowUsages?.()}
                     >
-                        {fmt(t.usages.gotoUsages, {
-                            n: props.usagesCount ?? 0,
-                        })}
+                        {usagesLabel()}
                     </button>
-                </Show>
-                <Show when={meta()?.arxivId ?? e()?.arxivId}>
-                    {(id) => (
-                        <a
-                            class="cite-card-ext"
-                            href={`https://arxiv.org/abs/${id()}`}
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            arXiv ↗
-                        </a>
-                    )}
-                </Show>
-                <Show when={meta()?.doi ?? e()?.doi}>
-                    {(d) => (
-                        <a
-                            class="cite-card-ext"
-                            href={`https://doi.org/${d()}`}
-                            target="_blank"
-                            rel="noreferrer"
-                        >
-                            DOI ↗
-                        </a>
-                    )}
                 </Show>
                 <Show when={props.onToggleKeep}>
                     <button
@@ -188,7 +219,7 @@ export function CiteCardBody(props: BodyProps) {
                         {props.kept ? t.cite.kept : t.cite.keep}
                     </button>
                 </Show>
-                <Show when={meta()?.arxivId ?? e()?.arxivId}>
+                <Show when={e()?.arxivId}>
                     {(id) => (
                         <RefTaskChip
                             arxivId={id()}

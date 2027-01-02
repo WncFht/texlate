@@ -182,14 +182,14 @@ describe("Phase 2: overlayHost 三槽正交分离与完整 8 层 Esc 塌陷序",
         });
     });
 
-    it("ESC_ORDER 全 8 层按 lightbox > card > find > refs > sidebar > help > sel > sent 逐层塌陷", () => {
+    it("ESC_ORDER 全 8 层按 lightbox > help > refs > card > find > sidebar > sel > sent 逐层塌陷", () => {
         expect(ESC_ORDER).toEqual([
             "lightbox",
+            "help",
+            "refs",
             "card",
             "find",
-            "refs",
             "sidebar",
-            "help",
             "sel",
             "sent",
         ]);
@@ -222,11 +222,11 @@ describe("Phase 2: overlayHost 三槽正交分离与完整 8 层 Esc 塌陷序",
                 pageNum: 1,
                 figLabel: "Fig. 1",
             });
-            ov.setCard({ kind: "share" });
             ov.setFindOpen(true);
             ov.setRefsOpen(true);
             ov.setSidebarOpen(true);
             ov.setHelpOpen(true);
+            ov.setCard({ kind: "share" });
 
             const closed: string[] = [];
             while (true) {
@@ -431,7 +431,7 @@ describe("Phase 2 Neon Review 回归：三槽失效 / 全局 token / onClose 语
         vi.unstubAllGlobals();
     });
 
-    it("P0-4 / P0-5 / P1-2 / P1-3: 全局唯一 token、onClose(restoreFocus)、closeCardIf、lightbox 侧清理、resetAll、sidebar 防双塌与 hasBlockingLayer", async () => {
+    it("P0-4 / P0-5 / P1-2 / P1-3: 全局唯一 token、onDismiss 纯通知、closeCardIf、lightbox 侧清理、resetAll、单 pointerdown 防双塌与 isClickSuppressed", async () => {
         let dispose!: () => void;
         let ov!: ReturnType<typeof createOverlayHost>;
         createRoot((d) => {
@@ -439,38 +439,41 @@ describe("Phase 2 Neon Review 回归：三槽失效 / 全局 token / onClose 语
             ov = createOverlayHost();
         });
         try {
-            const closedA: boolean[] = [];
-            const closedB: boolean[] = [];
+            let dismissedA = 0;
+            let dismissedB = 0;
 
             const t1 = ov.setCard({
                 kind: "cite",
                 side: "original",
                 rect: dummyRect,
+                refKey: "k1",
                 onJump: vi.fn(),
-                onClose: (rf) => closedA.push(rf),
+                onDismiss: () => {
+                    dismissedA++;
+                },
             });
             const t2 = ov.setCard({
                 kind: "cite",
                 side: "translated",
                 rect: dummyRect,
+                refKey: "k2",
                 onJump: vi.fn(),
-                onClose: (rf) => closedB.push(rf),
+                onDismiss: () => {
+                    dismissedB++;
+                },
             });
             expect(t2).toBeGreaterThan(t1);
-            // 旧卡被替换时 restoreFocus = false
-            expect(closedA).toEqual([false]);
+            // 旧卡被原子替换时触发 onDismiss
+            expect(dismissedA).toBe(1);
             // closeCardIf("latex") 不误关当前 cite 卡
             ov.closeCardIf("latex");
             expect(ov.activeCard()?.kind).toBe("cite");
-            // 过期 token updateCiteCard 不会写穿新卡
-            ov.updateCiteCard(t1, { notFound: true });
-            const cur = ov.activeCard();
-            expect(
-                cur?.kind === "cite" ? cur.notFound : undefined,
-            ).toBeUndefined();
-            // Escape 关闭时 restoreFocus = true
+            // 过期 token closeCardByToken 不会关掉新卡
+            ov.closeCardByToken(t1, false);
+            expect(ov.activeCard()?.token).toBe(t2);
+            // Escape 关闭触发 onDismiss
             ov.escStack.collapseTop();
-            expect(closedB).toEqual([true]);
+            expect(dismissedB).toBe(1);
 
             // lightbox 按 side 清理 & guide 清理侧栏/灯箱/无 side 卡片
             ov.openLightbox({
@@ -518,20 +521,24 @@ describe("Phase 2 Neon Review 回归：三槽失效 / 全局 token / onClose 语
             expect(ov.sidebarOpen()).toBe(false);
             expect(ov.helpOpen()).toBe(false);
 
-            // hasBlockingLayer 覆盖 sidebar；markDismissed 防同一 pointerdown 双塌
+            // hasBlockingLayer 覆盖 sidebar；单次外部 pointerdown 先关 card、保留 sidebar 并置只读 clickSuppressed
             ov.setSidebarOpen(true);
+            ov.setCard({ kind: "cite", rect: dummyRect, refKey: "k3", onJump: vi.fn() });
             expect(ov.hasBlockingLayer()).toBe(true);
-            const ev = new Event("pointerdown");
-            expect(ov.shouldBlockSidebarDismiss(document.body, ev)).toBe(false);
-            ov.markDismissed(ev);
-            expect(ov.shouldBlockSidebarDismiss(document.body, ev)).toBe(true);
-            await Promise.resolve();
-            expect(ov.shouldBlockSidebarDismiss(document.body, ev)).toBe(false);
+            document.body.dispatchEvent(
+                new Event("pointerdown", { bubbles: true }),
+            );
+            expect(ov.activeCard()).toBeNull();
+            expect(ov.sidebarOpen()).toBe(true);
+            expect(ov.isClickSuppressed()).toBe(true);
 
-            // 非模态 .findbar 内点击阻止误关侧栏
+            // 新一轮 pointerdown capture 先复位 clickSuppressed
             const fb = document.createElement("div");
             fb.className = "findbar";
-            expect(ov.shouldBlockSidebarDismiss(fb)).toBe(true);
+            document.body.appendChild(fb);
+            fb.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+            expect(ov.isClickSuppressed()).toBe(false);
+            expect(ov.sidebarOpen()).toBe(true);
         } finally {
             dispose();
         }

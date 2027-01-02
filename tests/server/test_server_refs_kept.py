@@ -1,13 +1,10 @@
-"""M4：kept_refs CRUD/CASCADE/租户隔离 + refs.bib 三臂导出端点验收。
-
-端点面（misc-pack 实现文档 §M4）：``GET/PUT/DELETE /api/task/{id}/refs/kept``
-与 ``GET /api/task/{id}/refs.bib?keys=&all=1&download=1``；远端臂全部经
-``refs._client`` 注入的 httpx client——测试用 ``MockTransport`` 桩死，
-远端失败断言自动降级 ``@misc`` + ``X-Refs-Degraded`` 头，绝不 502。
-"""
+"""Unified bibliography endpoints: ``GET /bib``, ``GET /refs/meta``, ``GET/PUT /refs/kept``, ``GET /refs.bib``."""
 
 from __future__ import annotations
 
+import io
+import json
+import zipfile
 from functools import partial
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -22,11 +19,12 @@ from conftest import (
     store_call,
 )
 
+from texlate.core.fs import sha256_file
+from texlate.server.reader import bibexport
 from texlate.server.routers import refs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     import pytest
     from starlette.testclient import TestClient
@@ -35,10 +33,11 @@ ARXIV = "2401.00004"
 
 _BIB = r"""
 @string{jmlr = {Journal of Machine Learning Research}}
+@string{jmlr_alias = jmlr # " (Online)"}
 @article{Alpha2024,
-  title   = {Alpha Paper},
+  title   = {Alpha {Nested {Title}}},
   author  = {Doe, Jane},
-  journal = jmlr,
+  journal = jmlr_alias,
   year    = {2024},
 }
 @misc{Beta2024, title = {Beta Paper}, year = {2023}}
@@ -53,161 +52,34 @@ _BBL = r"""
 
 
 def _mk_task(client: TestClient, **kw: object) -> str:
-    """store 层建行（绕 HTTP 提交面——M1 keyless 闸与本件正交）。"""
     store = client.app.state.store
     row = store_call(client, partial(mk_task_row, store, **kw))
     return str(row["id"])
 
 
 def _mk_src_task(client: TestClient) -> str:
-    """建行 + 登记含 .bib/.bbl 的 src.tar 产物。"""
     tid = _mk_task(client)
     blob = make_targz({"refs.bib": _BIB, "main.bbl": _BBL})
     reg_artifact(client, tid, "src_tar", "src.tar", blob)
     return tid
 
 
+def _mk_zip_bytes(members: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, text in members.items():
+            zf.writestr(name, text.encode("utf-8"))
+    return buf.getvalue()
+
+
 def _mock_client(
     handler: Callable[[httpx.Request], httpx.Response],
 ) -> httpx.AsyncClient:
-    """``MockTransport`` 包出的 AsyncClient（替换 ``refs._client`` 面）。"""
     return httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=5.0)
 
 
 def _fail_all(_req: httpx.Request) -> httpx.Response:
     return httpx.Response(502, text="upstream down")
-
-
-# ------------------------------------------------------------ kept CRUD
-
-
-class TestKeptCrud:
-    def test_put_get_overwrite(self, client: TestClient) -> None:
-        tid = _mk_task(client)
-        r = client.put(
-            f"/api/task/{tid}/refs/kept",
-            json={
-                "key": "Alpha2024",
-                "payload": {"text": "Doe 2024", "meta": {"title": "Alpha"}},
-            },
-        )
-        assert r.status_code == HTTPStatus.OK
-        assert r.json() == {"kept": True}
-        got = client.get(f"/api/task/{tid}/refs/kept").json()["kept"]
-        assert got["Alpha2024"]["meta"]["title"] == "Alpha"
-        # 同 key 覆盖
-        client.put(
-            f"/api/task/{tid}/refs/kept",
-            json={"key": "Alpha2024", "payload": {"text": "v2"}},
-        )
-        got = client.get(f"/api/task/{tid}/refs/kept").json()["kept"]
-        assert got["Alpha2024"]["text"] == "v2"
-
-    def test_unkeep_and_delete(self, client: TestClient) -> None:
-        tid = _mk_task(client)
-        client.put(
-            f"/api/task/{tid}/refs/kept",
-            json={"key": "k1", "payload": {"text": "t"}},
-        )
-        # payload:null = unkeep（幂等）
-        r = client.put(
-            f"/api/task/{tid}/refs/kept", json={"key": "k1", "payload": None}
-        )
-        assert r.json() == {"kept": False}
-        assert client.get(f"/api/task/{tid}/refs/kept").json()["kept"] == {}
-        # 再 unkeep 仍 200（幂等）
-        assert (
-            client.put(
-                f"/api/task/{tid}/refs/kept",
-                json={"key": "k1", "payload": None},
-            ).status_code
-            == HTTPStatus.OK
-        )
-        # DELETE 未命中 → 404
-        assert (
-            client.delete(f"/api/task/{tid}/refs/kept/k1").status_code
-            == HTTPStatus.NOT_FOUND
-        )
-        client.put(
-            f"/api/task/{tid}/refs/kept",
-            json={"key": "k2", "payload": {"text": "t"}},
-        )
-        r = client.delete(f"/api/task/{tid}/refs/kept/k2")
-        assert r.status_code == HTTPStatus.OK
-        assert client.get(f"/api/task/{tid}/refs/kept").json()["kept"] == {}
-
-    def test_validation(self, client: TestClient) -> None:
-        tid = _mk_task(client)
-        base = f"/api/task/{tid}/refs/kept"
-        assert (
-            client.put(base, json={"payload": {}}).status_code == HTTPStatus.BAD_REQUEST
-        )
-        assert (
-            client.put(base, json={"key": "x" * 161, "payload": {}}).status_code
-            == HTTPStatus.BAD_REQUEST
-        )
-        assert (
-            client.put(base, json={"key": "k", "payload": ["not", "dict"]}).status_code
-            == HTTPStatus.BAD_REQUEST
-        )
-        # 64KB 闸（序列化后超限 → StoreError → 400）
-        assert (
-            client.put(
-                base,
-                json={"key": "k", "payload": {"text": "x" * 70000}},
-            ).status_code
-            == HTTPStatus.BAD_REQUEST
-        )
-        # 未知任务 → 404（租户闸同径）
-        assert (
-            client.get("/api/task/t_deadbeefdeadbeef/refs/kept").status_code
-            == HTTPStatus.NOT_FOUND
-        )
-
-    def test_cascade_on_task_delete(self, client: TestClient) -> None:
-        """任务删行 → kept_refs ON DELETE CASCADE 殉葬。"""
-        tid = _mk_task(client)
-        client.put(
-            f"/api/task/{tid}/refs/kept",
-            json={"key": "k1", "payload": {"text": "t"}},
-        )
-        force_status(client, tid, "done")
-        assert client.delete(f"/api/task/{tid}").status_code == HTTPStatus.OK
-        store = client.app.state.store
-        assert store_call(client, store.kept.kept_list, tid) == {}
-
-
-class TestKeptTenant:
-    def test_cross_tenant_404(self, server_client: TestClient) -> None:
-        """BYOK 换租户 → kept 面不可见（与任务同 blast radius）。"""
-        tid = mk_api_task(
-            server_client, ARXIV, model="m", headers={"X-Texlate-Key": "k-A"}
-        )
-        ha, hb = {"X-Texlate-Key": "k-A"}, {"X-Texlate-Key": "k-B"}
-        assert (
-            server_client.put(
-                f"/api/task/{tid}/refs/kept",
-                json={"key": "k1", "payload": {"text": "t"}},
-                headers=ha,
-            ).status_code
-            == HTTPStatus.OK
-        )
-        for method, url in (
-            ("GET", f"/api/task/{tid}/refs/kept"),
-            ("PUT", f"/api/task/{tid}/refs/kept"),
-            ("DELETE", f"/api/task/{tid}/refs/kept/k1"),
-            ("GET", f"/api/task/{tid}/refs.bib"),
-        ):
-            r = server_client.request(
-                method,
-                url,
-                headers=hb,
-                json={"key": "x", "payload": {}} if method == "PUT" else None,
-            )
-            assert r.status_code == HTTPStatus.NOT_FOUND, (method, url)
-
-
-# ------------------------------------------------------------ refs.bib
 
 
 def _install_refs_client(
@@ -220,11 +92,361 @@ def _install_refs_client(
     monkeypatch.setattr(pool, "_factory", lambda: _mock_client(handler))
 
 
-class TestRefsBib:
-    def test_lane_a_verbatim(
+# ------------------------------------------------------------ GET /bib & /reader bib_url
+
+
+class TestBibEndpoint:
+    def test_lazy_build_from_zh_src_zip_and_immutable_version(
+        self, client: TestClient
+    ) -> None:
+        tid = _mk_task(client)
+        bdir = client.app.state.data_dir / "tasks" / tid / "builds" / "rev-1"
+        bdir.mkdir(parents=True, exist_ok=True)
+        dual_bytes = json.dumps(
+            {"version": 1, "documents": {}, "chunks": []}
+        ).encode("utf-8")
+        reg_artifact(client, tid, "dual_json", "builds/rev-1/dual.json", dual_bytes)
+        zip_bytes = _mk_zip_bytes({"main.bbl": _BBL, "refs.bib": _BIB})
+        reg_artifact(client, tid, "zh_src_zip", "builds/rev-1/zh-src.zip", zip_bytes)
+
+        # Cold legacy task: /reader advertises unversioned /bib without extracting archives
+        r0 = client.get(f"/api/task/{tid}/reader")
+        assert r0.status_code == HTTPStatus.OK
+        assert r0.json()["bib_url"] == f"/api/task/{tid}/bib"
+
+        r1 = client.get(f"/api/task/{tid}/bib")
+        assert r1.status_code == HTTPStatus.OK
+        doc = r1.json()
+        assert doc["v"] == 1
+        assert doc["source"] == "bbl"
+        assert doc["has_bib_src"] is True
+        assert [e["key"] for e in doc["entries"]] == ["Gamma2023", "Delta2022"]
+
+        bib_path = bdir / "bib.json"
+        sha = sha256_file(bib_path)
+        r_ver = client.get(f"/api/task/{tid}/bib?version={sha}")
+        assert r_ver.status_code == HTTPStatus.OK
+        assert "immutable" in r_ver.headers["Cache-Control"]
+
+        r_bad = client.get(f"/api/task/{tid}/bib?version=deadbeef")
+        assert r_bad.status_code == HTTPStatus.CONFLICT
+
+        # Warm /reader emits versioned bib_url
+        r2 = client.get(f"/api/task/{tid}/reader")
+        assert r2.json()["bib_url"] == f"/api/task/{tid}/bib?version={sha}"
+
+    def test_empty_bib_omits_bib_url_in_reader(self, client: TestClient) -> None:
+        tid = _mk_task(client)
+        dual_bytes = json.dumps(
+            {"version": 1, "documents": {}, "chunks": []}
+        ).encode("utf-8")
+        reg_artifact(client, tid, "dual_json", "builds/rev-1/dual.json", dual_bytes)
+        r1 = client.get(f"/api/task/{tid}/bib")
+        assert r1.status_code == HTTPStatus.OK
+        assert r1.json()["source"] == "none"
+        assert r1.json()["entries"] == []
+
+        r_reader = client.get(f"/api/task/{tid}/reader")
+        assert r_reader.status_code == HTTPStatus.OK
+        assert "bib_url" not in r_reader.json()
+
+    def test_corrupt_zip_falls_through_cleanly(self, client: TestClient) -> None:
+        tid = _mk_task(client)
+        reg_artifact(client, tid, "zh_src_zip", "zh-src.zip", b"not-a-valid-zip")
+        reg_artifact(
+            client, tid, "src_tar", "src.tar", make_targz({"main.bbl": _BBL})
+        )
+        r = client.get(f"/api/task/{tid}/bib")
+        assert r.status_code == HTTPStatus.OK
+        assert r.json()["source"] == "bbl"
+
+
+# ------------------------------------------------------------ GET /refs/meta cache guarantees
+
+
+class TestRefsMetaCaching:
+    def test_arxiv_neg_cache_never_masks_doi_crossref_hit(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """.bib 命中 → verbatim 直出 + @STRING defs 闭包置顶。"""
+        """Bug 1: ARXIV:<base> neg-cache must never mask DOI:<doi> Crossref hit."""
+        tid = _mk_task(client)
+        bbl = (
+            r"\begin{thebibliography}{1}"
+            r"\bibitem{DualKey} Author. Paper. arXiv:2401.12345. "
+            r"doi:10.1000/dual-test."
+            r"\end{thebibliography}"
+        )
+        reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": bbl}))
+        s2_calls = 0
+        cr_calls = 0
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            nonlocal s2_calls, cr_calls
+            if "semanticscholar.org" in req.url.host:
+                s2_calls += 1
+                return httpx.Response(200, json=[None])
+            if "crossref.org" in req.url.host:
+                cr_calls += 1
+                return httpx.Response(
+                    200,
+                    json={
+                        "message": {
+                            "title": ["Dual Hit Paper"],
+                            "DOI": "10.1000/dual-test",
+                        }
+                    },
+                )
+            return httpx.Response(404)
+
+        _install_refs_client(client, monkeypatch, handler)
+        r1 = client.get(f"/api/task/{tid}/refs/meta")
+        assert r1.status_code == HTTPStatus.OK
+        assert r1.json()["meta"]["DualKey"]["title"] == "Dual Hit Paper"
+        assert s2_calls == 1
+        assert cr_calls == 1
+
+        # Second read must still return the cached DOI hit despite ARXIV: being neg-cached
+        r2 = client.get(f"/api/task/{tid}/refs/meta")
+        assert r2.status_code == HTTPStatus.OK
+        assert r2.json()["meta"]["DualKey"]["title"] == "Dual Hit Paper"
+        assert cr_calls == 1
+
+    def test_crossref_transient_error_not_neg_cached(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Bug 2: Crossref 429/5xx must NOT poison refs_neg_cache (only 404/410 may)."""
+        tid = _mk_task(client)
+        bbl = (
+            r"\begin{thebibliography}{1}"
+            r"\bibitem{RetryDoi} Author. Paper. doi:10.1000/transient-doi."
+            r"\end{thebibliography}"
+        )
+        reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": bbl}))
+        mode = {"cr": 429}
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            if "semanticscholar.org" in req.url.host:
+                return httpx.Response(200, json=[None])
+            if "crossref.org" in req.url.host:
+                if mode["cr"] == HTTPStatus.TOO_MANY_REQUESTS:
+                    return httpx.Response(429, text="rate limited")
+                return httpx.Response(
+                    200,
+                    json={"message": {"title": ["Recovered Title"], "DOI": "10.1000/transient-doi"}},
+                )
+            return httpx.Response(404)
+
+        _install_refs_client(client, monkeypatch, handler)
+        r1 = client.get(f"/api/task/{tid}/refs/meta")
+        assert r1.json()["degraded"] is True
+        assert client.app.state.deps.refs_neg_cache.get("DOI:10.1000/transient-doi") is None
+
+        mode["cr"] = 200
+        r2 = client.get(f"/api/task/{tid}/refs/meta")
+        assert r2.json()["meta"]["RetryDoi"]["title"] == "Recovered Title"
+
+    def test_crossref_404_is_neg_cached(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tid = _mk_task(client)
+        bbl = (
+            r"\begin{thebibliography}{1}"
+            r"\bibitem{MissingDoi} Author. Paper. doi:10.1000/gone-doi."
+            r"\end{thebibliography}"
+        )
+        reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": bbl}))
+        cr_calls = 0
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            nonlocal cr_calls
+            if "semanticscholar.org" in req.url.host:
+                return httpx.Response(200, json=[None])
+            if "crossref.org" in req.url.host:
+                cr_calls += 1
+                return httpx.Response(404)
+            return httpx.Response(404)
+
+        _install_refs_client(client, monkeypatch, handler)
+        client.get(f"/api/task/{tid}/refs/meta")
+        assert cr_calls == 1
+        assert client.app.state.deps.refs_neg_cache.get("DOI:10.1000/gone-doi") == {}
+        client.get(f"/api/task/{tid}/refs/meta")
+        assert cr_calls == 1
+
+    def test_s2_miss_beyond_cr_cap_never_neg_caches_doi(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Bug 3: items beyond _CR_FALLBACK_MAX=24 must NOT be poisoned in refs_neg_cache."""
+        tid = _mk_task(client)
+        items = [
+            rf"\bibitem{{k{i}}} Author {i}. Paper. doi:10.1000/cap-{i}."
+            for i in range(30)
+        ]
+        bbl = "\\begin{thebibliography}{30}\n" + "\n".join(items) + "\n\\end{thebibliography}"
+        reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": bbl}))
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            if "semanticscholar.org" in req.url.host:
+                body = json.loads(req.content)
+                return httpx.Response(200, json=[None] * len(body["ids"]))
+            if "crossref.org" in req.url.host:
+                return httpx.Response(404)
+            return httpx.Response(404)
+
+        _install_refs_client(client, monkeypatch, handler)
+        r = client.get(f"/api/task/{tid}/refs/meta")
+        assert r.json()["degraded"] is True
+        neg = client.app.state.deps.refs_neg_cache
+        # First 24 were queried on Crossref and returned 404 -> neg-cached
+        assert neg.get("DOI:10.1000/cap-0") == {}
+        # Remaining 6 were never queried on Crossref -> MUST NOT be neg-cached
+        for i in range(24, 30):
+            assert neg.get(f"DOI:10.1000/cap-{i}") is None
+
+    def test_batches_over_450_without_422(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        tid = _mk_task(client)
+        n_items = 460
+        items = [
+            rf"\bibitem{{b{i}}} A. P. arXiv:2401.{10000 + i}."
+            for i in range(n_items)
+        ]
+        bbl = "\\begin{thebibliography}{460}\n" + "\n".join(items) + "\n\\end{thebibliography}"
+        reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": bbl}))
+        batch_sizes: list[int] = []
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            if "semanticscholar.org" in req.url.host:
+                ids = json.loads(req.content)["ids"]
+                batch_sizes.append(len(ids))
+                return httpx.Response(
+                    200,
+                    json=[{"title": f"T-{sid}"} for sid in ids],
+                )
+            return httpx.Response(404)
+
+        _install_refs_client(client, monkeypatch, handler)
+        r = client.get(f"/api/task/{tid}/refs/meta")
+        assert r.status_code == HTTPStatus.OK
+        assert batch_sizes == [450, 10]
+        assert len(r.json()["meta"]) == n_items
+
+
+# ------------------------------------------------------------ kept CRUD
+
+
+class TestKeptCrud:
+    def test_put_get_idempotent_and_legacy_alias_mapping(
+        self, client: TestClient
+    ) -> None:
+        tid = _mk_task(client)
+        bbl = r"\begin{thebibliography}{1}\bibitem{bib20} Entry 20.\end{thebibliography}"
+        reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": bbl}))
+        client.get(f"/api/task/{tid}/bib")
+
+        r = client.put(
+            f"/api/task/{tid}/refs/kept",
+            json={"key": "Alpha2024", "kept": True},
+        )
+        assert r.status_code == HTTPStatus.OK
+        assert r.json() == {"kept": True}
+        assert client.get(f"/api/task/{tid}/refs/kept").json() == {"keys": ["Alpha2024"]}
+
+        # Legacy prefixed row in SQLite maps cleanly to canonical key
+        store = client.app.state.store
+        store_call(client, store.kept.kept_put, tid, "bib.bib20", {"label": "old"})
+        keys = client.get(f"/api/task/{tid}/refs/kept").json()["keys"]
+        assert "bib20" in keys
+        assert "bib.bib20" not in keys
+
+        # Unkeeping canonical key removes legacy prefixed alias too
+        r_del = client.put(
+            f"/api/task/{tid}/refs/kept",
+            json={"key": "bib20", "kept": False},
+        )
+        assert r_del.status_code == HTTPStatus.OK
+        assert r_del.json() == {"kept": False}
+        assert "bib20" not in client.get(f"/api/task/{tid}/refs/kept").json()["keys"]
+
+        # Old DELETE route and POST /api/refs/lookup are gone
+        assert client.delete(f"/api/task/{tid}/refs/kept/Alpha2024").status_code in (
+            HTTPStatus.NOT_FOUND,
+            HTTPStatus.METHOD_NOT_ALLOWED,
+        )
+        assert client.post("/api/refs/lookup", json={"refs": []}).status_code in (
+            HTTPStatus.NOT_FOUND,
+            HTTPStatus.METHOD_NOT_ALLOWED,
+        )
+
+    def test_validation(self, client: TestClient) -> None:
+        tid = _mk_task(client)
+        base = f"/api/task/{tid}/refs/kept"
+        assert (
+            client.put(base, json={"kept": True}).status_code == HTTPStatus.BAD_REQUEST
+        )
+        assert (
+            client.put(base, json={"key": "x" * 161, "kept": True}).status_code
+            == HTTPStatus.BAD_REQUEST
+        )
+        assert (
+            client.put(base, json={"key": "k", "kept": "yes"}).status_code
+            == HTTPStatus.BAD_REQUEST
+        )
+        assert (
+            client.get("/api/task/t_deadbeefdeadbeef/refs/kept").status_code
+            == HTTPStatus.NOT_FOUND
+        )
+
+    def test_cascade_on_task_delete(self, client: TestClient) -> None:
+        tid = _mk_task(client)
+        client.put(
+            f"/api/task/{tid}/refs/kept",
+            json={"key": "k1", "kept": True},
+        )
+        force_status(client, tid, "done")
+        assert client.delete(f"/api/task/{tid}").status_code == HTTPStatus.OK
+        store = client.app.state.store
+        assert store_call(client, store.kept.kept_list, tid) == {}
+
+
+class TestKeptTenant:
+    def test_cross_tenant_404(self, server_client: TestClient) -> None:
+        tid = mk_api_task(
+            server_client, ARXIV, model="m", headers={"X-Texlate-Key": "k-A"}
+        )
+        ha, hb = {"X-Texlate-Key": "k-A"}, {"X-Texlate-Key": "k-B"}
+        assert (
+            server_client.put(
+                f"/api/task/{tid}/refs/kept",
+                json={"key": "k1", "kept": True},
+                headers=ha,
+            ).status_code
+            == HTTPStatus.OK
+        )
+        for method, url in (
+            ("GET", f"/api/task/{tid}/bib"),
+            ("GET", f"/api/task/{tid}/refs/meta"),
+            ("GET", f"/api/task/{tid}/refs/kept"),
+            ("PUT", f"/api/task/{tid}/refs/kept"),
+            ("GET", f"/api/task/{tid}/refs.bib"),
+        ):
+            r = server_client.request(
+                method,
+                url,
+                headers=hb,
+                json={"key": "x", "kept": True} if method == "PUT" else None,
+            )
+            assert r.status_code == HTTPStatus.NOT_FOUND, (method, url)
+
+
+# ------------------------------------------------------------ refs.bib
+
+
+class TestRefsBib:
+    def test_lane_a_verbatim_and_transitive_strings(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         tid = _mk_src_task(client)
         _install_refs_client(client, monkeypatch, _fail_all)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=Alpha2024")
@@ -233,13 +455,13 @@ class TestRefsBib:
         assert r.headers["X-Refs-Degraded"] == "0"
         body = r.text
         assert "@article{Alpha2024," in body
-        assert "journal = jmlr" in body  # verbatim 不展开宏
-        assert "@string{jmlr" in body  # defs 闭包随行
+        assert "journal = jmlr_alias" in body
+        assert "@string{jmlr_alias" in body
+        assert "@string{jmlr =" in body
 
-    def test_remote_hit_rewrites_key(
+    def test_remote_hit_rewrites_key_safely(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Lane B：bibitem 抽 arXiv id → DataCite bibtex → key 改写文档键。"""
         tid = _mk_src_task(client)
 
         def handler(req: httpx.Request) -> httpx.Response:
@@ -247,32 +469,38 @@ class TestRefsBib:
             return httpx.Response(
                 200,
                 text="@article{datacite_key,\n"
-                "  title = {Gamma Paper},\n  year = {2023}\n}",
+                "  title = {Gamma {Paper}},\n  year = {2023}\n}",
             )
 
         _install_refs_client(client, monkeypatch, handler)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=Gamma2023")
         assert r.headers["X-Refs-Degraded"] == "0"
         assert "@article{Gamma2023," in r.text
-        assert "datacite_key" not in r.text  # key 已改写
+        assert "datacite_key" not in r.text
 
-    def test_remote_failure_degrades(
+        # Backslash in key must never break re.sub
+        rewritten = bibexport.rewrite_key("@misc{old, title={T}}", r"foo\1bar")
+        assert rewritten.startswith("@misc{foo_1bar,")
+        assert (
+            bibexport.bibtex_title("@article{k, title = {A {Nested} Title}, year={2024}}")
+            == "A Nested Title"
+        )
+
+    def test_remote_failure_degrades_with_structured_ids(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """远端臂全挂 → 自动退 ``@misc{note={text}}`` + degraded 头/注释。"""
         tid = _mk_src_task(client)
         _install_refs_client(client, monkeypatch, _fail_all)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=Gamma2023")
-        assert r.status_code == HTTPStatus.OK  # 绝不 502
+        assert r.status_code == HTTPStatus.OK
         assert r.headers["X-Refs-Degraded"] == "1"
-        body = r.text
-        assert "% degraded" in body
-        assert "Gamma2023" in body.split("\n")[1]
-        assert "@misc{Gamma2023," in body
-        assert "note = {" in body
+        assert "@misc{Gamma2023," in r.text
+        assert "eprint = {2301.12345}" in r.text
+
+        r_delta = client.get(f"/api/task/{tid}/refs.bib?keys=Delta2022")
+        assert "note = {" in r_delta.text
 
     def test_no_id_no_text_shell(self, client: TestClient) -> None:
-        """无线索 key → ``@misc{key}`` 壳，不计 degraded（远端无从尝）。"""
         tid = _mk_task(client)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=GhostKey")
         assert r.headers["X-Refs-Degraded"] == "0"
@@ -281,30 +509,19 @@ class TestRefsBib:
     def test_kept_default_and_all(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """keys 缺省=kept 全集；``all=1``=全可解 key；kept meta 合成字段。"""
         tid = _mk_src_task(client)
         _install_refs_client(client, monkeypatch, _fail_all)
         client.put(
             f"/api/task/{tid}/refs/kept",
-            json={
-                "key": "KeptOnly",
-                "payload": {
-                    "text": "Kept text",
-                    "meta": {"title": "Kept Title", "year": 2025},
-                },
-            },
+            json={"key": "Alpha2024", "kept": True},
         )
-        # 缺省 → 只出 kept
         r = client.get(f"/api/task/{tid}/refs.bib")
-        body = r.text
-        assert "KeptOnly" in body
-        assert "Alpha2024" not in body
-        assert "title = {Kept Title}" in body
-        # all=1 → universe（.bib ∪ bibitem ∪ kept）
-        r = client.get(f"/api/task/{tid}/refs.bib?all=1")
-        body = r.text
-        for k in ("Alpha2024", "Beta2024", "Gamma2023", "Delta2022", "KeptOnly"):
-            assert k in body, k
+        assert "Alpha2024" in r.text
+        assert "Gamma2023" not in r.text
+
+        r_all = client.get(f"/api/task/{tid}/refs.bib?all=1")
+        for k in ("Gamma2023", "Delta2022", "Alpha2024"):
+            assert k in r_all.text, k
 
     def test_download_and_truncation(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
@@ -315,74 +532,27 @@ class TestRefsBib:
         cd = r.headers["Content-Disposition"]
         assert cd.startswith('attachment; filename="texlate-')
         assert cd.endswith('-refs.bib"')
-        # 超 _MAX_REFS 截短 + X-Refs-Truncated
+
         many = ",".join(f"k{i}" for i in range(refs._MAX_REFS + 5))  # noqa: SLF001
-        r = client.get(f"/api/task/{tid}/refs.bib?keys={many}")
-        assert r.headers["X-Refs-Truncated"] == "1"
-        assert "truncated" in r.text.split("\n")[1]
+        r_trunc = client.get(f"/api/task/{tid}/refs.bib?keys={many}")
+        assert r_trunc.headers["X-Refs-Truncated"] == "1"
+        assert "truncated" in r_trunc.text.split("\n")[1]
 
     def test_crossref_gate_rejects_low_overlap(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Crossref 末臂 title-overlap<0.5 → 拒收降级（不门控=毒导出）。"""
         tid = _mk_src_task(client)
-        calls = {"n": 0}
 
         def handler(req: httpx.Request) -> httpx.Response:
-            calls["n"] += 1
             if "crossref.org" in req.url.host:
                 return httpx.Response(
                     200,
                     json={"message": {"items": [{"DOI": "10.1/unrelated"}]}},
                 )
-            # doi.org 回一个标题零重叠的 bibtex → 门控应拒
             return httpx.Response(200, text="@article{x,\n title = {Quantum Zebra},\n}")
 
         _install_refs_client(client, monkeypatch, handler)
         r = client.get(f"/api/task/{tid}/refs.bib?keys=Delta2022")
         assert r.headers["X-Refs-Degraded"] == "1"
-        assert "Quantum Zebra" not in r.text  # 门控拒收
+        assert "Quantum Zebra" not in r.text
         assert "@misc{Delta2022," in r.text
-
-    def test_src_index_cache_hit_and_invalidation(
-        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """``/refs.bib`` 缓存 ``SrcIndex``，源包替换或删除后自动失效。"""
-        tid = _mk_src_task(client)
-        _install_refs_client(client, monkeypatch, _fail_all)
-        real_loader = refs.bibexport.load_src_index
-        calls = 0
-
-        def counting_loader(path: Path | None) -> refs.bibexport.SrcIndex:
-            nonlocal calls
-            calls += 1
-            return real_loader(path)
-
-        monkeypatch.setattr(refs.bibexport, "load_src_index", counting_loader)
-
-        r1 = client.get(f"/api/task/{tid}/refs.bib?keys=Alpha2024")
-        r2 = client.get(f"/api/task/{tid}/refs.bib?keys=Alpha2024")
-        assert r1.status_code == HTTPStatus.OK
-        assert r2.status_code == HTTPStatus.OK
-        assert "@article{Alpha2024," in r1.text
-        assert "@article{Alpha2024," in r2.text
-        assert calls == 1
-
-        # 替换 src.tar 内容后缓存键变化，须重新加载。
-        before_update = calls
-        updated_bib = "@article{Updated2025, title = {Updated Paper}, year = {2025}}\n"
-        blob = make_targz({"refs.bib": updated_bib})
-        reg_artifact(client, tid, "src_tar", "src.tar", blob)
-        r3 = client.get(f"/api/task/{tid}/refs.bib?keys=Updated2025")
-        assert r3.status_code == HTTPStatus.OK
-        assert "@article{Updated2025," in r3.text
-        assert calls == before_update + 1
-
-        # 源文件删除后不得命中旧缓存。
-        before_delete = calls
-        src_path = client.app.state.data_dir / "tasks" / tid / "src.tar"
-        src_path.unlink()
-        r4 = client.get(f"/api/task/{tid}/refs.bib?keys=Updated2025")
-        assert r4.status_code == HTTPStatus.OK
-        assert "@misc{Updated2025}" in r4.text
-        assert calls == before_delete

@@ -6,14 +6,14 @@ import { createEffect, onCleanup } from "solid-js";
 import { colOf, COL_X_SPLIT, type DocId, type Pos } from "../logic/alignment";
 import { capturePos, type NavJumpSource } from "../logic/sync";
 import { classifyDestName } from "../logic/paneUtils";
+import { canonCiteKey, type BibIndex } from "../cite/citations";
+import { pdfCiteDests } from "../cite/usages";
 import {
     destPointOf,
-    type CiteIndex,
+    type PdfDestIndex,
     type PdfDocLike,
     type PdfPageLike,
-} from "../cite/citations";
-import { pdfCiteDests } from "../cite/usages";
-import type { PdfDestIndex } from "./pdfDestIndex";
+} from "./pdfDestIndex";
 import type { PdfSession } from "./pdfSession";
 import type { PdfPaneHandle } from "../panes/handles";
 import { toNormPoint } from "./pdfTextContext";
@@ -41,7 +41,8 @@ export interface PdfPaneProps {
     scaleValue?: string;
     onZoom?(zoom: string): void;
     currentArxivId?: string | null;
-    citeIndex?: CiteIndex;
+    bibIndex?: BibIndex;
+    bibSource?: () => string | undefined;
     overlay?: OverlayHost;
     onReady?(h: PdfPaneHandle): void;
     onDispose?(h: PdfPaneHandle): void;
@@ -446,8 +447,9 @@ export const createPdfInspect = (deps: {
             const a = citeAnchorOf(t);
             if (a) {
                 const dest = destOf(a);
-                if (!dest || classifyDestName(dest) === "other") return false;
-                if (dest.startsWith("cite.")) {
+                const kind = dest ? classifyDestName(dest) : "other";
+                if (!dest || kind === "other") return false;
+                if (kind === "bib") {
                     deps.openCard(a);
                     return true;
                 }
@@ -568,10 +570,11 @@ export const createPdfNav = (deps: {
             (dest as { u?: unknown }).u === 1
         ) {
             const raw = String((dest as { id?: unknown }).id ?? "");
+            const bare = canonCiteKey(raw);
             const cand =
                 pdfCiteDests(deps.destNames, raw)[0] ??
-                (raw.startsWith("bib.")
-                    ? pdfCiteDests(deps.destNames, raw.slice(4))[0]
+                (bare && bare !== raw
+                    ? pdfCiteDests(deps.destNames, bare)[0]
                     : undefined);
             if (!cand) return null;
             dest = cand;

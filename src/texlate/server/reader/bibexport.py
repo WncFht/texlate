@@ -5,22 +5,22 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
-from texlate.arxiv.fetch import ARXIV_ID_FIND_RX, normalize_arxiv_id
-from texlate.core.archive import (
-    ARCHIVE_MEMBER_CAP,
-    ARCHIVE_TOTAL_CAP,
-    BlobArchive,
+from texlate.compile.bib import (
+    ParsedBib,
+    expand_bib_value,
+    parse_bib,
+    string_closure,
+    tex_to_plain,
 )
-from texlate.server.common import norm_doi
+from texlate.core.ids import norm_doi, normalize_arxiv_id
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
+    from collections.abc import Mapping, Sequence
 
     import httpx
 
@@ -32,155 +32,12 @@ CROSSREF_MIN_OVERLAP = 0.5
 CROSSREF_API = "https://api.crossref.org/works"
 _CROSSREF_API = CROSSREF_API
 _BIBTEX_ACCEPT = {"Accept": "application/x-bibtex"}
-_SRC_SUFFIXES = (".bib", ".bbl", ".tex")
-_ARCHIVE_MEMBER_CAP = ARCHIVE_MEMBER_CAP
-_ARCHIVE_TOTAL_CAP = ARCHIVE_TOTAL_CAP
-
-_BIB_ENTRY_RX = re.compile(r"@([A-Za-z]+)\s*[({]")
-_BIBITEM_RX = re.compile(
-    r"\\bibitem\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}(.*?)"
-    r"(?=\\bibitem|\\end\{thebibliography\}|\Z)",
-    re.DOTALL,
-)
-_ARXIV_CTX_RX = re.compile(
-    r"(?:arxiv\.org/(?:abs|pdf)/|arXiv[:\s])" + ARXIV_ID_FIND_RX.pattern,
-    re.IGNORECASE,
-)
-
-
-def parse_bib(src: str) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
-    """粗解析 ``.bib`` 返回 ``({key: (type, 原文)}, {@string lower: 原文})``（同 key 首现胜）。"""
-    entries: dict[str, tuple[str, str]] = {}
-    strings: dict[str, str] = {}
-    for m in _BIB_ENTRY_RX.finditer(src):
-        typ = m.group(1).lower()
-        i = m.end()
-        if typ == "string":
-            km = re.match(r"\s*([A-Za-z][\w-]*)\s*=", src[i:])
-        else:
-            km = re.match(r"\s*([^,\s}]+)\s*,", src[i:])
-        if not km:
-            continue
-        key = km.group(1)
-        body_start = i + km.end()
-        open_ch = src[m.end() - 1]
-        close_ch = "}" if open_ch == "{" else ")"
-        depth = 1
-        j = body_start
-        while j < len(src) and depth:
-            ch = src[j]
-            if ch == open_ch:
-                depth += 1
-            elif ch == close_ch:
-                depth -= 1
-            j += 1
-        raw = src[m.start() : j]
-        if typ == "string":
-            strings[key.lower()] = raw
-            continue
-        if typ in ("preamble", "comment"):
-            continue
-        entries.setdefault(key, (typ, raw))
-    return entries, strings
-
-
-def entry_uses_strings(raw: str, string_names: set[str]) -> set[str]:
-    """Entry 文本引用的 ``@string`` 名集（裸 token 值：``= name`` 不带括号/引号）。"""
-    hits: set[str] = set()
-    for m in re.finditer(r"=\s*([A-Za-z][\w-]*)\s*[,}]", raw):
-        tok = m.group(1).lower()
-        if tok in string_names:
-            hits.add(tok)
-    return hits
-
-
-def _iter_member_texts_path(src_path: Path, hint: str) -> Iterator[tuple[str, str]]:
-    """流式遍历磁盘源包 → ``(member 名, utf-8 文本)``，复用 ``core.archive.BlobArchive``。"""
-    with BlobArchive(src_path) as archive:
-        yield from archive.iter_texts(
-            _SRC_SUFFIXES,
-            member_cap=_ARCHIVE_MEMBER_CAP,
-            total_cap=_ARCHIVE_TOTAL_CAP,
-            raw_name=hint,
-        )
-
-
-def _bibitem_texts(src: str) -> Iterator[tuple[str, str]]:
-    r"""``.bbl``/inline ``.tex`` 的 ``\bibitem{key}`` → 到下一 bibitem/尾 的 body。"""
-    for m in _BIBITEM_RX.finditer(src):
-        yield m.group(1).strip(), m.group(2)
-
-
-def clean_bib_text(t: str) -> str:
-    """排版残件最小清理（citations.cleanBibText 粗对应物）。"""
-    t = re.sub(r"\\newblock\b", " ", t)
-    t = re.sub(r"\\(?:em|emph|textit|textbf|url|doi|href)\b", " ", t)
-    t = re.sub(r"\\[A-Za-z]+\s*", " ", t)
-    t = re.sub(r"[{}]", "", t)
-    t = re.sub(r"~", " ", t)
-    t = re.sub(r"\s{2,}", " ", t)
-    return t.strip()
-
-
-def extract_ids(text: str) -> tuple[str | None, str | None]:
-    """``citations.ts extractRefIds`` 的 python 移植：排版文本 → (arxiv, doi)。"""
-    arxiv = None
-    m = _ARXIV_CTX_RX.search(text) or ARXIV_ID_FIND_RX.search(text)
-    if m:
-        arxiv = m.group(1)
-    m2 = re.search(r"(?:doi\.org/|doi[:\s]+)(10\.\d{4,9}/\S+)", text, re.IGNORECASE)
-    doi = m2.group(1).rstrip(".,;)]}") if m2 else None
-    return arxiv, doi
-
-
-@dataclass(slots=True)
-class SrcIndex:
-    """src blob 扫出的引用物料面。"""
-
-    bib: dict[str, tuple[str, str]] = field(default_factory=dict)
-    bib_ci: dict[str, str] = field(default_factory=dict)  # lower -> 原 key
-    strings: dict[str, str] = field(default_factory=dict)
-    bibitems: dict[str, str] = field(default_factory=dict)  # key -> 清理后文本
-
-    def universe(self, kept: dict[str, Any]) -> list[str]:
-        """全可解 key：.bib ∪ bibitem ∪ kept（序稳定：src 序后 kept 补）。"""
-        seen: list[str] = []
-        known: set[str] = set()
-        for k in [*self.bib, *self.bibitems, *kept]:
-            if k not in known:
-                known.add(k)
-                seen.append(k)
-        return seen
-
-
-def load_src_index(src_path: Path | None) -> SrcIndex:
-    """Src blob → ``SrcIndex``（纯同步流式 I/O——调用方 ``to_thread`` 卸载）。"""
-    idx = SrcIndex()
-    if src_path is None:
-        return idx
-    try:
-        if not src_path.is_file():
-            return idx
-        for name, src in _iter_member_texts_path(src_path, src_path.name):
-            low = name.lower()
-            if low.endswith(".bib"):
-                entries, strings = parse_bib(src)
-                for k, v in entries.items():
-                    idx.bib.setdefault(k, v)
-                idx.strings.update(strings)
-            if low.endswith((".bbl", ".tex")):
-                for key, body in _bibitem_texts(src):
-                    idx.bibitems.setdefault(key, clean_bib_text(body))
-    except OSError:
-        return idx
-    finally:
-        idx.bib_ci = {k.lower(): k for k in idx.bib}
-    return idx
+_KEY_HEAD_RX = re.compile(r"(@[A-Za-z]+\s*[({])\s*[^,\s}]+")
 
 
 @dataclass(slots=True)
 class RefItem:
-    """一 key 的导出物料：verbatim 优先，ids/text 驱远端臂，meta 供合成。"""
+    """单条引用导出物料：verbatim ``.bib`` 优先，IDs/文本驱远端臂，meta 供合成。"""
 
     key: str
     verbatim: str | None = None
@@ -191,12 +48,11 @@ class RefItem:
 
     @property
     def remote_worthy(self) -> bool:
-        """远端臂有得解（id 线索或可检索文本）。"""
+        """远端臂是否有可查询线索（ID 或文本）。"""
         return bool(self.arxiv or self.doi or self.text)
 
 
 def _norm_arxiv(raw: object) -> str | None:
-    """kept/抽取面 arXiv id 归一 → canon base（剥版本——DataCite DOI 按 base 解）。"""
     if not isinstance(raw, str):
         return None
     base, _ver = normalize_arxiv_id(raw)
@@ -204,47 +60,67 @@ def _norm_arxiv(raw: object) -> str | None:
 
 
 def plan_items(
-    keys: list[str], idx: SrcIndex, kept: dict[str, dict[str, Any]]
+    keys: Sequence[str],
+    bib_entries: Mapping[str, Mapping[str, Any]],
+    raw_bib: ParsedBib | None,
+    meta_by_key: Mapping[str, Mapping[str, Any]],
 ) -> list[RefItem]:
-    """汇总各引用键的原文、ID 线索（kept 优先于文本抽取）与元数据快照。"""
+    """基于 ``bib.json`` 条目、原始 ``.bib``（仅当存在）与远端元数据规划导出项。"""
     items: list[RefItem] = []
     for key in keys:
-        kp = kept.get(key) or {}
-        ent = idx.bib.get(key)
-        if ent is None:
-            ci = idx.bib_ci.get(key.lower())
-            ent = idx.bib.get(ci) if ci else None
-        text = idx.bibitems.get(key, "")
-        if not text and isinstance(kp.get("text"), str):
-            text = clean_bib_text(kp["text"])
-        arxiv = _norm_arxiv(kp.get("arxivId"))
-        doi = norm_doi(kp.get("doi"))
-        if (not arxiv and not doi) and text:
-            ax, d = extract_ids(text)
-            arxiv, doi = _norm_arxiv(ax), norm_doi(d)
-        meta = kp.get("meta") if isinstance(kp.get("meta"), dict) else None
+        entry = bib_entries.get(key) or {}
+        verbatim: str | None = None
+        if raw_bib is not None and raw_bib.entries:
+            hit_key = (
+                key
+                if key in raw_bib.entries
+                else raw_bib.entries_ci.get(key.casefold())
+            )
+            if hit_key is not None:
+                verbatim = raw_bib.entries[hit_key].raw.strip()
+        remote_meta = dict(meta_by_key[key]) if key in meta_by_key else None
+        merged_meta: dict[str, Any] = {}
+        for field_name in ("title", "authors", "year", "venue", "arxivId", "doi"):
+            val = (remote_meta or {}).get(field_name) or entry.get(field_name)
+            if val:
+                merged_meta[field_name] = val
+        text = str(entry.get("text") or "")
+        arxiv = _norm_arxiv(merged_meta.get("arxivId"))
+        doi = norm_doi(merged_meta.get("doi"))
         items.append(
             RefItem(
                 key=key,
-                verbatim=ent[1].strip() if ent else None,
+                verbatim=verbatim,
                 text=text,
                 arxiv=arxiv,
                 doi=doi,
-                meta=meta,
+                meta=merged_meta or None,
             )
         )
     return items
 
 
+def norm_key(raw: str) -> str:
+    """Bibkey 白名单化（bibtex 保留字符→``_``）。"""
+    return re.sub(r"[^\w:.-]", "_", raw)
+
+
 def rewrite_key(bib: str, key: str) -> str:
-    """将远端 BibTeX 的首个条目键改写为文档内部的引用键。"""
-    return re.sub(r"(@[A-Za-z]+\s*[({])\s*[^,\s]+", r"\1" + key, bib, count=1)
+    """安全改写远端 BibTeX 首个条目键（回调替换防反斜杠/反向引用注入）。"""
+    safe = norm_key(key)
+    return _KEY_HEAD_RX.sub(lambda m: f"{m.group(1)}{safe}", bib, count=1)
 
 
 def bibtex_title(bib: str) -> str:
-    """提取 BibTeX 中的 ``title`` 字段值供重叠度门控比较。"""
-    m = re.search(r'title\s*=\s*[{"](.+?)[}"]\s*,', bib, re.DOTALL | re.IGNORECASE)
-    return re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
+    """复用 ``compile.bib.parse_bib`` 提取嵌套花括号/引号安全的 ``title`` 文本。"""
+    parsed = parse_bib(bib)
+    if not parsed.entries:
+        return ""
+    first = next(iter(parsed.entries.values()))
+    raw_title = first.fields.get("title", "")
+    if not raw_title:
+        return ""
+    return tex_to_plain(expand_bib_value(raw_title, parsed.string_vals))
 
 
 def token_overlap(a: str, b: str) -> float:
@@ -270,7 +146,7 @@ async def _crosscite(
             body = resp.text
             if body.lstrip().startswith("@"):
                 return rewrite_key(body.strip(), key)
-            return None  # 200 但非 bibtex——格式漂移不重试不炸
+            return None
         if resp.status_code in (HTTPStatus.NOT_FOUND, HTTPStatus.GONE):
             return None
         if attempt + 1 < tries:
@@ -283,24 +159,30 @@ async def crossref_get_message(
     url: str,
     *,
     params: dict[str, str] | None = None,
-) -> dict[str, Any] | None:
-    """请求 Crossref Works 端点并提取 JSON ``message`` 对象；失败或异常体返回 ``None``。"""
+) -> tuple[dict[str, Any] | None, bool]:
+    """请求 Crossref Works 端点，返回 ``(message, definitive_miss)``。
+
+    ``definitive_miss`` 仅在 HTTP ``404`` / ``410`` 时为 ``True``；``429`` / ``5xx`` / 超时 /
+    网络异常 / 畸形 JSON 均返回 ``(None, False)``，防止上游瞬态错误污染负缓存。
+    """
     try:
         resp = await client.get(url, params=params)
-    except Exception:  # noqa: BLE001 -- 网络/InvalidURL/关闭客户端皆按 miss 降级
-        return None
+    except Exception:  # noqa: BLE001 -- 网络/InvalidURL/关闭客户端属瞬态错误
+        return None, False
+    if resp.status_code in (HTTPStatus.NOT_FOUND, HTTPStatus.GONE):
+        return None, True
     if resp.status_code != HTTPStatus.OK:
-        return None
+        return None, False
     try:
         msg = resp.json().get("message")
-    except Exception:  # noqa: BLE001 -- 坏 JSON 视同 miss
-        return None
-    return msg if isinstance(msg, dict) else None
+    except Exception:  # noqa: BLE001 -- 坏 JSON 不入负缓存
+        return None, False
+    return (msg, False) if isinstance(msg, dict) else (None, False)
 
 
 async def _crossref_top_doi(client: httpx.AsyncClient, text: str) -> str | None:
-    """Crossref ``query.bibliographic`` rows=1 → 首条命中 DOI（无则 None）。"""
-    msg = await crossref_get_message(
+    """Crossref ``query.bibliographic`` rows=1 → 首条命中 DOI（无则 ``None``）。"""
+    msg, _miss = await crossref_get_message(
         client,
         _CROSSREF_API,
         params={
@@ -377,13 +259,8 @@ def _esc(s: str) -> str:
     return re.sub(r"(?<!\\)([%&#$])", r"\\\1", s)
 
 
-def norm_key(raw: str) -> str:
-    """Bibkey 白名单化（bibtex 保留字符→``_``）。"""
-    return re.sub(r"[^\w:.-]", "_", raw)
-
-
 def meta_to_bib(key: str, meta: dict[str, Any] | None, text: str = "") -> str:
-    """RefMeta 快照 → ``@misc`` 段；meta 全空 → ``note={text}``；双无 → 空壳。"""
+    """元数据快照 → ``@misc`` 段；meta 全空 → ``note={text}``；双无 → 空壳。"""
     k = norm_key(key)
     m = meta or {}
     fields: list[tuple[str, str]] = []
@@ -406,7 +283,7 @@ def meta_to_bib(key: str, meta: dict[str, Any] | None, text: str = "") -> str:
     if not fields:
         note = re.sub(r"\s{2,}", " ", text).strip()
         if not note:
-            return f"@misc{{{k}}}"  # 无可合成字段时退化为空条目
+            return f"@misc{{{k}}}"
         return f"@misc{{{k},\n  note = {{{_esc(note)}}}\n}}"
     body = ",\n".join(f"  {f} = {{{_esc(v)}}}" for f, v in fields)
     return f"@misc{{{k},\n{body}\n}}"
@@ -415,20 +292,20 @@ def meta_to_bib(key: str, meta: dict[str, Any] | None, text: str = "") -> str:
 def build_bib(
     items: list[RefItem],
     remote: dict[str, str],
-    strings: dict[str, str],
+    strings: Mapping[str, str],
     *,
     truncated: bool = False,
 ) -> tuple[str, list[str]]:
-    """按 verbatim > 远端 > 合成组装 ``refs.bib``（置顶所需 ``@STRING`` 闭包），返回 ``(文本, 降级键)``。"""
+    """按 verbatim > 远端 > 合成组装 ``refs.bib``（置顶传递 ``@STRING`` 闭包），返回 ``(文本, 降级键)``。"""
     header = ["% texlate refs.bib export"]
     if truncated:
         header.append("% WARNING: key list truncated to export cap")
-    need_strings: set[str] = set()
+    verbatim_raws: list[str] = []
     blocks: list[str] = []
     degraded: list[str] = []
     for it in items:
         if it.verbatim is not None:
-            need_strings |= entry_uses_strings(it.verbatim, set(strings))
+            verbatim_raws.append(it.verbatim)
             blocks.append(it.verbatim)
             continue
         bib = remote.get(it.key)
@@ -438,7 +315,7 @@ def build_bib(
         if it.remote_worthy:
             degraded.append(it.key)
         blocks.append(meta_to_bib(it.key, it.meta, it.text))
-    defs = [strings[n] for n in sorted(need_strings) if n in strings]
+    defs = string_closure(verbatim_raws, strings)
     if degraded:
         header.append(
             "% degraded (remote bibtex unavailable, fell back to @misc): "

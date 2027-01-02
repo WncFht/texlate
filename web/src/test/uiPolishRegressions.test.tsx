@@ -19,7 +19,7 @@ import Dialog from "../components/Dialog";
 import ChannelDrawer from "../channels/ChannelDrawer";
 import { blankDraft } from "../channels/model";
 import { createPdfDestIndex } from "../reader/pdf/pdfDestIndex";
-import type { PdfDocLike } from "../reader/cite/citations";
+import type { PdfDocLike } from "../reader/pdf/pdfDestIndex";
 
 const IS_MAC = /mac/i.test(
     (navigator as Navigator & { userAgentData?: { platform?: string } })

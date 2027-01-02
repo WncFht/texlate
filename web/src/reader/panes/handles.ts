@@ -23,6 +23,7 @@ export interface BasePaneHandle {
     gotoPage?(n: number): void;
     inspectAt?(x: number, y: number): boolean;
     inspectDestAt?(x: number, y: number): { dest: unknown } | null;
+    openCiteCard?(anchor: Element): boolean;
 }
 
 export interface PdfPaneHandle extends BasePaneHandle {

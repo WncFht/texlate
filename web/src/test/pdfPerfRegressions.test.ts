@@ -112,7 +112,7 @@ import { createPdfDestIndex } from "../reader/pdf/pdfDestIndex";
 import { usePdfCards } from "../reader/pdf/pdfCards";
 import { MCID_BASE } from "../reader/pdf/pdfSeq";
 import { paperTheme } from "../theme/preferences";
-import type { PdfDocLike } from "../reader/cite/citations";
+import type { PdfDocLike } from "../reader/pdf/pdfDestIndex";
 import PdfPane from "../reader/panes/PdfPane";
 
 afterEach(() => {
@@ -496,10 +496,12 @@ describe("Track 2A: pdfCards 使用 annotationlayerrendered 替代全局 Mutatio
                     ensureAllPages: async () => {},
                     ensureAllDestPoints: async () => {},
                     extractSiteContexts: async () => [],
+                    version: () => 0,
+                    allAnnotScanned: () => false,
                     abort: () => {},
                 },
                 pageDiv: () => undefined,
-                citeIndex: () => undefined,
+                bibIndex: () => undefined,
             });
         });
 

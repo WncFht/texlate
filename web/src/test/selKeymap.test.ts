@@ -269,16 +269,16 @@ describe("STACKS — Esc 层叠剧本（每 Esc 恰塌一层）", () => {
         return seq;
     };
 
-    it("card+help → [[card],[help]]", () => {
+    it("card+help → [[help],[card]]", () => {
         expect(escSeq(["card", "help"], { focusBody: true })).toEqual([
-            ["card"],
             ["help"],
+            ["card"],
         ]);
     });
-    it("refs+help → [[refs],[help]]", () => {
+    it("refs+help → [[help],[refs]]", () => {
         expect(escSeq(["refs", "help"], { focusBody: true })).toEqual([
-            ["refs"],
             ["help"],
+            ["refs"],
         ]);
     });
     it("card+find(focus body) → [[card],[find]]", () => {

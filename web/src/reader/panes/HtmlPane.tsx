@@ -22,17 +22,18 @@ import {
     type MdLibs,
 } from "../logic/markdown";
 import { forEachSliced } from "../logic/sync";
+import { attachHoverCard, type HoverCardCtl } from "../cards/PopoverCard";
+import { canonCiteKey } from "../cite/citations";
 import {
-    attachUsages,
     buildCiteUsageMap,
     usageDestOf,
     usageEntryFromCiteMap,
     type UsageDest,
     type UsageEntry,
     type UsageSite,
-    type UsagesCtl,
     type UsagesSource,
 } from "../cite/usages";
+import { clampRectToViewport } from "../cards/PopoverCard";
 import type { OverlayHost } from "../state/overlayHost";
 import type { HtmlPaneHandle } from "./handles";
 import { useChunkPaneHost } from "./useChunkPaneHost";
@@ -72,7 +73,18 @@ export default function HtmlPane(props: HtmlPaneProps) {
 
     let libs: MdLibs | null = null;
     let disposed = false;
-    let usagesCtl: UsagesCtl | null = null;
+    let hoverCtl: HoverCardCtl | null = null;
+    let usagesOpenSeq = 0;
+
+    const isSideCardOpen = () => {
+        const cur = props.overlay?.activeCard();
+        return cur != null && cur.side === props.side;
+    };
+
+    const closeCard = () => {
+        hoverCtl?.clearTimers();
+        if (isSideCardOpen()) props.overlay?.closeCardForSide(props.side);
+    };
 
     const renderedSnap = new Map<number, { zh?: string; status?: string }>();
     const retxButtons = new Map<
@@ -84,11 +96,116 @@ export default function HtmlPane(props: HtmlPaneProps) {
         buildCiteUsageMap({ chunks: props.chunks }),
     );
 
-    const bareKey = (id: string): string => id.replace(/^(?:cite|bib)\./, "");
+    const bareKey = (id: string): string => canonCiteKey(id);
     const bibAnchorEl = (key: string): HTMLElement | null =>
         host.bodyEl?.querySelector<HTMLElement>(
             `[data-bib-key="${key.replace(/(["\\])/g, "\\$1")}"]`,
         ) ?? null;
+
+    const firstCiteKey = (el: Element | null): string =>
+        (el?.getAttribute("data-key") ?? "")
+            .split(",")[0]
+            ?.trim() ?? "";
+
+    const openHtmlCiteCard = (
+        el: Element,
+        key: string,
+        via: "hover" | "tap" | "focus" | "cmd" = "tap",
+    ) => {
+        const ov = props.overlay;
+        if (!ov || !key) return;
+        const token = ov.setCard({
+            kind: "cite",
+            side: props.side,
+            via,
+            triggerEl: el,
+            scrollEl: host.scrollEl,
+            rect: el.getClientRects()[0] ?? el.getBoundingClientRect(),
+            refKey: key,
+            onCardEnter: () => hoverCtl?.cardEnter(),
+            onCardLeave: () => hoverCtl?.cardLeave(),
+            onDismiss: () => hoverCtl?.reset(),
+            onShowUsages: citeMap().byKey.has(bareKey(key))
+                ? () => openUsages(key, el)
+                : undefined,
+            usagesCount: () => citeMap().byKey.get(bareKey(key))?.length,
+            onJump: () => {
+                ov.closeCardByToken(token);
+                const anchor = bibAnchorEl(bareKey(key));
+                if (anchor) {
+                    const pair = host.capturePair(() => {
+                        props.onNavBegin?.();
+                        host.scrollToEl(anchor);
+                        host.flash(anchor);
+                    });
+                    props.onDestJump?.(key, pair.pre, pair.post);
+                } else {
+                    const at = citeMap().bibAt.get(bareKey(key));
+                    if (at) {
+                        jumpSeq(
+                            at.seq,
+                            at.enLen > 0 ? at.charOff / at.enLen : 0,
+                        );
+                    }
+                }
+            },
+        });
+        hoverCtl?.markOpened(el);
+    };
+
+    const openUsages = (
+        target: Element | string | null,
+        anchor?: Element | null,
+        via: "hover" | "tap" | "focus" | "cmd" = "tap",
+    ): boolean => {
+        const ov = props.overlay;
+        if (!ov || !citeMap().hasTokens) return false;
+        const entry =
+            typeof target === "string"
+                ? usageSrc.forId(target)
+                : usageSrc.forEl(target);
+        if (!entry) return false;
+        const hostEl = entry.target.el;
+        const a = anchor instanceof HTMLElement ? anchor : null;
+        const rect = a?.isConnected
+            ? clampRectToViewport(
+                  a.getClientRects()[0] ?? a.getBoundingClientRect(),
+              )
+            : hostEl?.isConnected
+              ? clampRectToViewport(hostEl.getBoundingClientRect())
+              : null;
+        if (!rect) return false;
+        const trig = a?.isConnected ? a : (hostEl ?? null);
+        const mySeq = ++usagesOpenSeq;
+        const token = ov.setCard({
+            kind: "usages",
+            side: props.side,
+            via,
+            triggerEl: trig,
+            scrollEl: host.scrollEl,
+            rect,
+            entry,
+            onCardEnter: () => hoverCtl?.cardEnter(),
+            onCardLeave: () => hoverCtl?.cardLeave(),
+            onDismiss: () => {
+                if (mySeq === usagesOpenSeq) hoverCtl?.reset();
+            },
+            onJump: (s) => jumpToUsage(s),
+            onJumpTarget: () => {
+                const tg = entry.target;
+                if (tg.el?.isConnected) {
+                    const pair = host.capturePair(() => {
+                        props.onNavBegin?.();
+                        ov.closeCardByToken(token);
+                        host.scrollToEl(tg.el!);
+                    });
+                    props.onDestJump?.(tg.id, pair.pre, pair.post);
+                }
+            },
+        });
+        hoverCtl?.markOpened(trig, hostEl ?? trig);
+        return true;
+    };
 
     const usageEntryFor = (
         key: string,
@@ -134,7 +251,7 @@ export default function HtmlPane(props: HtmlPaneProps) {
         if (seq == null || !seqIndex.has(seq)) return;
         const pair = host.capturePair(() => {
             props.onNavBegin?.();
-            usagesCtl?.close();
+            closeCard();
             host.baseHandle.jump({
                 page: (seqIndex.get(seq) ?? 0) + 1,
                 fraction: site.fraction ?? 0,
@@ -145,8 +262,15 @@ export default function HtmlPane(props: HtmlPaneProps) {
 
     const handle = host.extendHandle<HtmlPaneHandle>({
         kind: "html",
-        openUsagesFor: (target, anchor) =>
-            usagesCtl?.openFor(target, anchor) ?? false,
+        openUsagesFor: (target, anchor) => openUsages(target, anchor, "cmd"),
+        openCiteCard: (anchor) => {
+            const cr = anchor.closest("a.cite-ref");
+            if (!cr) return false;
+            const key = firstCiteKey(cr);
+            if (!key) return false;
+            openHtmlCiteCard(cr, key, "cmd");
+            return true;
+        },
         usageIndex: () => (citeMap().hasTokens ? usageSrc : undefined),
         mirrorDest: (dest) => {
             const cm = citeMap();
@@ -182,13 +306,13 @@ export default function HtmlPane(props: HtmlPaneProps) {
             if (!el || !body.contains(el)) return false;
             const cr = el.closest<HTMLElement>(".cite-ref");
             if (cr) {
-                const key = (cr.getAttribute("data-key") ?? "")
-                    .split(",")[0]
-                    ?.trim();
-                return key ? (usagesCtl?.openFor(key, cr) ?? false) : false;
+                const key = firstCiteKey(cr);
+                if (!key) return false;
+                openHtmlCiteCard(cr, key);
+                return true;
             }
             if (el.closest("[data-bib-key]"))
-                return usagesCtl?.openFor(el, el) ?? false;
+                return openUsages(el, el, "cmd");
             return false;
         },
         inspectDestAt: (x, y) => {
@@ -217,7 +341,6 @@ export default function HtmlPane(props: HtmlPaneProps) {
     };
 
     const armUsageTargets = (root: HTMLElement) => {
-        usagesCtl?.armTargets(root);
         for (const el of root.querySelectorAll<HTMLElement>(".bib-anchor")) {
             if (el.tabIndex < 0) el.tabIndex = 0;
             el.classList.add("insp-t");
@@ -272,6 +395,16 @@ export default function HtmlPane(props: HtmlPaneProps) {
         void props.onRetranslate?.(seq);
     };
 
+    const onBodyKeyDown = (e: KeyboardEvent) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        const cr = (e.target as Element | null)?.closest?.("a.cite-ref");
+        if (!cr || cr !== e.target) return;
+        const key = firstCiteKey(cr);
+        if (!key) return;
+        e.preventDefault();
+        openHtmlCiteCard(cr, key, "focus");
+    };
+
     createEffect(() => {
         const list = props.chunks;
         if (!ready() || disposed) return;
@@ -302,41 +435,65 @@ export default function HtmlPane(props: HtmlPaneProps) {
         const body = host.bodyEl;
         if (!scroller || !body) return;
 
-        usagesCtl = attachUsages(
-            { el: scroller, bodyEl: () => body },
-            {
-                source: () => (citeMap().hasTokens ? usageSrc : undefined),
-                pairIndex: () => undefined,
-                open: (p) => {
-                    props.overlay?.setCard({
-                        kind: "usages",
-                        side: props.side,
-                        rect: p.rect,
-                        entry: p.entry,
-                        onCardEnter: () => usagesCtl?.cardEnter(),
-                        onCardLeave: () => usagesCtl?.cardLeave(),
-                        onClose: (rf) => usagesCtl?.close(rf),
-                        onJump: (s) => jumpToUsage(s),
-                        onJumpTarget: () => {
-                            const tg = p.entry.target;
-                            if (tg.el?.isConnected) {
-                                const pair = host.capturePair(() => {
-                                    props.onNavBegin?.();
-                                    usagesCtl?.close();
-                                    host.scrollToEl(tg.el!);
-                                });
-                                props.onDestJump?.(tg.id, pair.pre, pair.post);
-                            }
-                        },
-                    });
-                },
-                close: () => {
-                    if (props.overlay?.activeCard()?.kind === "usages") {
-                        props.overlay.closeCardForSide(props.side);
-                    }
-                },
+        type HtmlHoverHit =
+            | { lane: "cite"; el: Element; key: string }
+            | { lane: "usage"; entry: UsageEntry };
+
+        hoverCtl = attachHoverCard<HtmlHoverHit>({
+            surfaceEl: body,
+            hostEl: scroller,
+            cardSel: ".reader-pop",
+            focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
+            overlay: props.overlay,
+            isOpen: isSideCardOpen,
+            resolve(target) {
+                const cr = (target as Element | null)?.closest?.("a.cite-ref");
+                if (cr) {
+                    const key = firstCiteKey(cr);
+                    return key
+                        ? { key: cr, payload: { lane: "cite", el: cr, key } }
+                        : null;
+                }
+                if (!citeMap().hasTokens) return null;
+                const entry = usageSrc.forEl(target as Element | null);
+                const hostEl = entry?.target.el ?? null;
+                if (!entry || !hostEl) return null;
+                return { key: hostEl, payload: { lane: "usage", entry } };
             },
-        );
+            onOpen(hit, trig, via) {
+                if (hit.lane === "cite") {
+                    openHtmlCiteCard(hit.el, hit.key, via);
+                    return;
+                }
+                openUsages(hit.entry.target.el, trig, via);
+            },
+            onClose: closeCard,
+            onClick(e, isTouch, hit) {
+                if (!hit) {
+                    if (
+                        e.target instanceof Element &&
+                        props.overlay?.matchesTrigger(e.target, isTouch)
+                    ) {
+                        return true;
+                    }
+                    if (isSideCardOpen()) closeCard();
+                    return true;
+                }
+                if (hit.payload.lane === "usage") {
+                    e.preventDefault();
+                    hoverCtl?.clearTimers();
+                    openUsages(hit.payload.entry.target.el, hit.key, "tap");
+                    return true;
+                }
+                if (isTouch && e.detail !== 0) {
+                    e.preventDefault();
+                    hoverCtl?.clearTimers();
+                    openHtmlCiteCard(hit.payload.el, hit.payload.key, "tap");
+                    return true;
+                }
+                return false;
+            },
+        });
         libs = await loadMdLibs().catch(() => null);
         if (disposed) return;
         const initChunks = untrack(() => props.chunks);
@@ -368,6 +525,7 @@ export default function HtmlPane(props: HtmlPaneProps) {
             if (disposed) return;
         }
         body.addEventListener("click", onBodyClick);
+        body.addEventListener("keydown", onBodyKeyDown);
         seqIndex.clear();
         body.querySelectorAll<HTMLElement>("[data-chunk]").forEach((el, i) => {
             const n = Number(el.getAttribute("data-chunk"));
@@ -382,9 +540,10 @@ export default function HtmlPane(props: HtmlPaneProps) {
     onCleanup(() => {
         disposed = true;
         host.bodyEl?.removeEventListener("click", onBodyClick);
+        host.bodyEl?.removeEventListener("keydown", onBodyKeyDown);
         retxButtons.clear();
-        usagesCtl?.dispose();
-        usagesCtl = null;
+        hoverCtl?.dispose();
+        hoverCtl = null;
         props.overlay?.closeCardForSide(props.side);
         props.onDispose?.(handle);
         host.detach();

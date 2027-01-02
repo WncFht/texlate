@@ -260,37 +260,43 @@ describe("Track B: arxivHoverCtl 左键弹卡 + 空白关 + 修饰键放行", ()
         expect(cur?.kind === "arxiv" ? cur.id : undefined).toBe("2402.12345");
     });
 
-    it("PopoverCard ignoreCloseSel 排除触发链接，外侧 pointerdown 触发 onClose", () => {
+    it("overlayHost registerTriggerMatch 豁免触发链接，外侧 pointerdown 关卡并抑制穿透点击", () => {
         const trigger = document.createElement("a");
         trigger.className = "arxiv-hit";
         document.body.appendChild(trigger);
         const outside = document.createElement("div");
         document.body.appendChild(outside);
-        const onClose = vi.fn();
+        const onDismiss = vi.fn();
 
-        const dispose = render(
-            () =>
-                PopoverCard({
-                    rect: { left: 10, right: 50, top: 10, bottom: 30 },
-                    class: "cite-card",
-                    ariaLabel: "2402.12345",
-                    ignoreCloseSel: ".pane a[href], a.arxiv-hit",
-                    onClose,
-                    children: "card",
-                }),
-            document.body,
-        );
+        const dispose = render(() => {
+            const ov = createOverlayHost();
+            ov.registerTriggerMatch(
+                (t) => t.closest(".pane a[href], a.arxiv-hit") != null,
+            );
+            ov.setCard({
+                kind: "arxiv",
+                id: "2402.12345",
+                rect: { left: 10, right: 50, top: 10, bottom: 30 },
+                onDismiss,
+            });
+            return PopoverCard({
+                rect: { left: 10, right: 50, top: 10, bottom: 30 },
+                class: "cite-card",
+                ariaLabel: "2402.12345",
+                children: "card",
+            });
+        }, document.body);
         cleanup = dispose;
 
         const pop = document.body.querySelector(".reader-pop")!;
         pop.dispatchEvent(makePointerEvent("pointerdown"));
-        expect(onClose).not.toHaveBeenCalled();
+        expect(onDismiss).not.toHaveBeenCalled();
 
         trigger.dispatchEvent(makePointerEvent("pointerdown"));
-        expect(onClose).not.toHaveBeenCalled();
+        expect(onDismiss).not.toHaveBeenCalled();
 
         outside.dispatchEvent(makePointerEvent("pointerdown"));
-        expect(onClose).toHaveBeenCalledTimes(1);
+        expect(onDismiss).toHaveBeenCalledTimes(1);
     });
 });
 
@@ -355,12 +361,15 @@ describe("Track B: FloatBar 顺序、chunk.retx 与 sel.arxiv 互斥", () => {
                 seqIndexZh: () => undefined,
                 sentmapIndex: () => null,
                 retxPending: new Set<number>(),
-                citeIndex: () => ({
+                bibIndex: () => ({
                     size: 0,
                     entries: () => [],
                     lookup: () => undefined,
                 }),
                 citeMeta: () => undefined,
+                keptKeys: () => new Set<string>(),
+                toggleKeep: vi.fn(),
+                ensureRefMeta: vi.fn(),
                 canRetranslate: () => true,
                 retranslateChunk: vi.fn(),
                 setHandles: vi.fn(),

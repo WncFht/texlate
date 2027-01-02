@@ -1,13 +1,13 @@
 // popover —— 统一悬浮卡定位组件 <PopoverCard> + 统一悬停/触屏/键盘控制器 attachHoverCard。
 //
 // 设计原则：
-//   - 所有悬浮卡（CiteCard / UsagesCard / LatexCard）共享一套视口钳位/上翻定位，
-//     绝不自带零散 document keydown Escape 监听——Esc 统一由单一 EscStack 塌层！
-//   - 所有悬停卡宿主（PdfCards / DomPane / Usages）共享一套 dwell 150ms / 宽限关 350ms /
-//     滚动宽限 600ms / 触屏 tap / :focus-visible / Tab 送焦 / 定时器全清控制器。
+//   - 外部 pointerdown / capture scroll / Esc 塌层 / 焦点恢复全部归 overlayHost 单源托管，
+//     PopoverCard 与 attachHoverCard 不再自带全局关闭监听或反向重入回调。
+//   - 方向锁定仅在首次测得真实 offsetHeight > 0 后生效，随 token / rect 变化与 window.resize 解锁。
 
 import { createEffect, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
+import type { OverlayHost } from "../state/overlayHost";
 
 export type RectLike = Pick<DOMRect, "left" | "right" | "top" | "bottom">;
 
@@ -20,7 +20,7 @@ export interface CardPlacement {
 
 export const CARD_GAP = 6;
 
-/** 锚 rect → 卡几何：锚下方优先，不足且上方更宽则翻上；左右夹视口。 */
+/** 锚 rect → 卡几何：锚下方优先，不足且上方更宽则翻上；锁定方向后仅钳位不再跳翻。 */
 export function cardPlacement(
     rect: RectLike,
     cardH: number,
@@ -28,23 +28,25 @@ export function cardPlacement(
     vh: number,
     cardW = 380,
     gap = CARD_GAP,
+    lockedFlip: boolean | null = null,
 ): CardPlacement {
     const width = Math.min(cardW, vw - 16);
     const left = Math.min(Math.max(8, rect.left), vw - width - 8);
     const below = vh - rect.bottom;
-    let top = rect.bottom + gap;
-    let flipped = false;
-    if (
-        below < cardH + gap + 8 &&
-        rect.top > below &&
-        rect.top - cardH - gap >= 8
-    ) {
-        top = rect.top - cardH - gap;
-        flipped = true;
-    } else {
-        top = Math.min(top, vh - cardH - 8);
-    }
-    return { left, top: Math.max(8, top), flipped, width };
+    const flipped =
+        lockedFlip !== null
+            ? lockedFlip
+            : below < cardH + gap + 8 &&
+              rect.top > below &&
+              rect.top - cardH - gap >= 8;
+    const maxTop = Math.max(8, vh - cardH - 8);
+    const rawTop = flipped ? rect.top - cardH - gap : rect.bottom + gap;
+    return {
+        left,
+        top: Math.max(8, Math.min(rawTop, maxTop)),
+        flipped,
+        width,
+    };
 }
 
 /** 夹取矩形进当前视口（长 figure/超屏锚防 0 可见像素） */
@@ -61,13 +63,11 @@ export function clampRectToViewport(r: RectLike): RectLike {
 
 export interface PopoverCardProps {
     rect: RectLike;
+    /** 卡片实例代次号：切卡时重置方向锁（兼容非 keyed <Match>） */
+    token?: number;
     class: string;
     ariaLabel: string;
     width?: number;
-    /** 若提供，则在卡外 pointerdown 与外部滚动时自动关闭（用于命令/点击触发的弹层卡） */
-    onClose?(ev?: Event): void;
-    /** 外侧 pointerdown 关闭时排除的选择器（避免点触发链接时先关再开闪烁） */
-    ignoreCloseSel?: string;
     onCardEnter?(): void;
     onCardLeave?(): void;
     ref?(el: HTMLDivElement): void;
@@ -90,24 +90,34 @@ export function PopoverCard(props: PopoverCardProps) {
 
     createEffect(() => {
         const rect = props.rect;
-        // 显式追踪 props.width（cardW），宽度变更时重跑 effect 刷新位置
+        // 显式追踪 token 与 width，切卡或改宽时清空方向锁重新定位
+        void props.token;
         void cardW();
+        let lockedFlip: boolean | null = null;
         let cancelled = false;
         const reposition = () => {
             if (cancelled || !el) return;
+            const h = el.offsetHeight;
             const p = cardPlacement(
                 rect,
-                el.offsetHeight,
+                h,
                 window.innerWidth,
                 window.innerHeight,
                 cardW(),
                 CARD_GAP,
+                lockedFlip,
             );
+            if (h > 0 && lockedFlip === null) lockedFlip = p.flipped;
             el.style.top = `${p.top}px`;
             el.style.left = `${p.left}px`;
+            el.style.width = `${p.width}px`;
             el.dataset.placement = p.flipped ? "top" : "bottom";
         };
-        // 异步内容（如远端引用元信息）撑高弹层时重新钳位，避免裁出视口下沿；
+        const onResize = () => {
+            lockedFlip = null;
+            reposition();
+        };
+        // 异步内容（如远端引用元信息）撑高弹层时重新钳位，避免裁出视口下沿且不跳翻；
         // <Portal> 内 ref 在其内部 effect 赋值，须放进微任务确保 el 已就绪再挂载观察者
         let ro: ResizeObserver | undefined;
         const observe = () => {
@@ -120,39 +130,11 @@ export function PopoverCard(props: PopoverCardProps) {
             reposition();
             observe();
         });
+        window.addEventListener("resize", onResize);
         onCleanup(() => {
             cancelled = true;
             ro?.disconnect();
-        });
-    });
-
-    createEffect(() => {
-        const close = props.onClose;
-        if (!close) return;
-        const onDown = (e: Event) => {
-            const t = e.target;
-            if (!el || (t instanceof Node && el.contains(t))) return;
-            if (
-                props.ignoreCloseSel &&
-                t instanceof Element &&
-                t.closest(props.ignoreCloseSel)
-            ) {
-                return;
-            }
-            close(e);
-        };
-        const onScroll = (e: Event) => {
-            if (el && e.target instanceof Node && el.contains(e.target)) return;
-            close(e);
-        };
-        document.addEventListener("pointerdown", onDown);
-        document.addEventListener("scroll", onScroll, {
-            capture: true,
-            passive: true,
-        });
-        onCleanup(() => {
-            document.removeEventListener("pointerdown", onDown);
-            document.removeEventListener("scroll", onScroll, { capture: true });
+            window.removeEventListener("resize", onResize);
         });
     });
 
@@ -185,19 +167,18 @@ export function PopoverCard(props: PopoverCardProps) {
 
 export const HOVER_OPEN_DELAY = 150;
 export const HOVER_CLOSE_DELAY = 350;
-export const HOVER_SCROLL_GRACE = 600;
 
 export interface HoverCardSpec<T> {
     /** pointer/click 挂点容器（bodyEl / viewer.container） */
     surfaceEl: HTMLElement;
-    /** focusin/focusout/keydown/scroll 挂点容器（paneEl / scrollEl） */
+    /** focusin/focusout/keydown 挂点容器（paneEl / scrollEl） */
     hostEl: HTMLElement;
-    /** 滚动事件容器（缺省同 hostEl） */
-    scrollEl?: HTMLElement;
     /** 卡片元素 CSS 选择器（pointerout/focusout 判定是否进卡） */
     cardSel: string;
     /** 卡内首个可聚焦元素选择器（Tab 直送卡内首项） */
     focusableInCardSel: string;
+    /** 可选：接入唯一浮层宿主以注册触发器豁免与消费 Esc 恢复焦点防重开 */
+    overlay?: OverlayHost;
     /** 判断当前卡片是否已打开 */
     isOpen(): boolean;
     /** 从事件目标解析悬停/聚焦/点击目标；via 区分事件类型 */
@@ -208,7 +189,7 @@ export interface HoverCardSpec<T> {
     ): { key: Element; payload: T } | null;
     /** 打开卡片 */
     onOpen(payload: T, trigger: Element, via: "hover" | "tap" | "focus"): void;
-    /** 关闭卡片 */
+    /** 本控制器因悬停移出/失焦/点空白主动发起关闭（绝不被 overlay.closeCard 反向调用） */
     onClose(): void;
     /** 点击非卡/非命中目标或需要点击穿透时的自定义处理（返回 true 表示已消费） */
     onClick?(
@@ -223,9 +204,10 @@ export interface HoverCardSpec<T> {
 export interface HoverCardCtl {
     cardEnter(): void;
     cardLeave(): void;
-    /** 手动记账当前激活触发元素 + 设滚动宽限（命令/外部开卡用） */
+    /** 手动记账当前激活触发元素（命令/外部开卡用） */
     markOpened(trigger: Element | null, host?: Element | null): void;
-    close(refocus?: boolean): void;
+    /** 幂等清理定时器与触发器引用（供 overlayHost onDismiss 调用，绝不重入） */
+    reset(): void;
     clearTimers(): void;
     curTrigger(): Element | null;
     dispose(): void;
@@ -237,10 +219,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
     let curHost: Element | null = null;
     let curTrigger: Element | null = null;
     let lastTouch = false;
-    let scrollGraceUntil = 0;
-    let suppressFocusOpenFor: Element | null = null;
-
-    const scrollTarget = spec.scrollEl ?? spec.hostEl;
 
     const clearTimers = () => {
         window.clearTimeout(openTimer);
@@ -248,23 +226,15 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
         openTimer = closeTimer = 0;
     };
 
-    const doClose = (refocus = false) => {
+    const reset = () => {
         clearTimers();
-        const trig = curTrigger;
         curHost = null;
         curTrigger = null;
-        const wasOpen = spec.isOpen();
+    };
+
+    const doClose = () => {
+        reset();
         spec.onClose();
-        if (
-            wasOpen &&
-            refocus &&
-            trig instanceof HTMLElement &&
-            trig.isConnected &&
-            trig !== document.activeElement
-        ) {
-            suppressFocusOpenFor = trig;
-            trig.focus({ preventScroll: true });
-        }
     };
 
     const scheduleOpen = (fn: () => void) => {
@@ -277,7 +247,7 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
 
     const scheduleClose = () => {
         window.clearTimeout(closeTimer);
-        closeTimer = window.setTimeout(() => doClose(false), HOVER_CLOSE_DELAY);
+        closeTimer = window.setTimeout(doClose, HOVER_CLOSE_DELAY);
     };
 
     const markOpened = (
@@ -288,7 +258,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
         closeTimer = 0;
         curTrigger = trigger;
         curHost = host;
-        scrollGraceUntil = performance.now() + HOVER_SCROLL_GRACE;
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -305,7 +274,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
             if (!spec.isOpen() && !openTimer) {
                 scheduleOpen(() => {
                     if (!hit.key.isConnected) return;
-                    markOpened(hit.key);
                     spec.onOpen(hit.payload, hit.key, "hover");
                 });
             }
@@ -315,7 +283,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
         curHost = hit.key;
         scheduleOpen(() => {
             if (!hit.key.isConnected) return;
-            markOpened(hit.key);
             spec.onOpen(hit.payload, hit.key, "hover");
         });
     };
@@ -333,10 +300,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
             window.clearTimeout(openTimer);
             openTimer = 0;
             scheduleClose();
-            return;
-        }
-        if (spec.isOpen() && performance.now() >= scrollGraceUntil) {
-            scheduleClose();
         }
     };
 
@@ -348,26 +311,20 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
             if (spec.onClick(e, lastTouch, hit)) return;
         }
         if (!hit) {
-            if (spec.isOpen()) doClose(false);
+            if (spec.isOpen()) doClose();
             return;
         }
         clearTimers();
-        markOpened(hit.key);
         spec.onOpen(hit.payload, hit.key, "tap");
     };
 
     const onFocusIn = (e: FocusEvent) => {
         const t = e.target as HTMLElement | null;
-        if (suppressFocusOpenFor) {
-            const s = suppressFocusOpenFor;
-            suppressFocusOpenFor = null;
-            if (t === s) return;
-        }
+        if (spec.overlay?.consumeRestoredFocus(t)) return;
         if (!(t instanceof HTMLElement) || !t.matches(":focus-visible")) return;
         const hit = spec.resolve(t, "focus", false);
         if (!hit) return;
         clearTimers();
-        markOpened(hit.key);
         spec.onOpen(hit.payload, hit.key, "focus");
     };
 
@@ -375,8 +332,7 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
         const rel = e.relatedTarget as Element | null;
         if (rel?.closest?.(spec.cardSel)) return;
         const hit = spec.resolve(e.target, "focus", false);
-        if (!hit && !spec.isOpen()) return;
-        if (performance.now() < scrollGraceUntil) return;
+        if (!hit) return;
         scheduleClose();
     };
 
@@ -391,11 +347,11 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
         el.focus();
     };
 
-    const onScroll = () => {
-        if (spec.isOpen() && performance.now() >= scrollGraceUntil) {
-            doClose(false);
-        }
-    };
+    const unregTrigger = spec.overlay?.registerTriggerMatch(
+        (target, isTouch) =>
+            spec.surfaceEl.contains(target) &&
+            spec.resolve(target, isTouch ? "tap" : "click", isTouch) != null,
+    );
 
     const clickCap = !!spec.captureClick;
     spec.surfaceEl.addEventListener("pointerdown", onPointerDown, true);
@@ -405,10 +361,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
     spec.hostEl.addEventListener("focusin", onFocusIn);
     spec.hostEl.addEventListener("focusout", onFocusOut);
     spec.hostEl.addEventListener("keydown", onKeyDown);
-    scrollTarget.addEventListener("scroll", onScroll, {
-        passive: true,
-        capture: true,
-    });
 
     return {
         cardEnter() {
@@ -419,11 +371,12 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
             scheduleClose();
         },
         markOpened,
-        close: doClose,
+        reset,
         clearTimers,
         curTrigger: () => curTrigger,
         dispose() {
-            clearTimers();
+            reset();
+            unregTrigger?.();
             spec.surfaceEl.removeEventListener(
                 "pointerdown",
                 onPointerDown,
@@ -435,7 +388,6 @@ export function attachHoverCard<T>(spec: HoverCardSpec<T>): HoverCardCtl {
             spec.hostEl.removeEventListener("focusin", onFocusIn);
             spec.hostEl.removeEventListener("focusout", onFocusOut);
             spec.hostEl.removeEventListener("keydown", onKeyDown);
-            scrollTarget.removeEventListener("scroll", onScroll, true);
         },
     };
 }

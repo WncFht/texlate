@@ -1,299 +1,82 @@
-// citations —— 引用锚面索引与文献条目抽取。
-// 两条本地供给路（缺一即降级为「只有跳转没有卡」）：
-//   ①buildCiteIndex(dual)：eprint 链主路——chunks[].ph 里 [[BIB_n]]→\bibitem
-//     反查 bibkey→条目；条目正文=同 chunk en 中该 token 至下一 BIB token
-//     的子串（掩码经 phText 解出可读文本）。`\bibliography{x}` 也产 BIB
-//     token 但值非 \bibitem——按 ph 值前缀过滤。
-//   ②extractBibAtDest(doc,dest)：pdf.js named dest → 目标页 textContent
-//     兜底——.bbl/无 ph 链条目不进 chunks 但 cite.<key> 锚仍在，按 dest
-//     落点行起向下收条目（悬挂缩进/段距/[n] 标签三类边界启发式）。
-// 远端元数据不进本模块——服务端 refs 代理回包由 ReaderView 持有、
-// 以 citeMeta 回调注入卡片。
+// citations —— 权威 bib.json 内存索引与规范键映射（单一前端事实源）。
+// 所有解析/抽取统一收归后端 src/texlate/compile/bib.py → bib.json。
 
-import type { DualJson, RefMeta } from "../../api/client";
-import { canonArxivKey, extractArxivId } from "../../arxivId";
-import { PH_TOKEN_RX, phText, RESIDUE_RULES } from "../logic/markdown";
+import type {
+    BibDoc,
+    BibEntry as ApiBibEntry,
+    BibSource,
+    RefMeta,
+} from "../../api/client";
+import { canonArxivKey } from "../../arxivId";
 
-export type { RefMeta };
+export type { BibDoc, BibSource, RefMeta };
 
-export interface BibEntry {
-    /** bibkey（\bibitem{key} / cite.<key> 锚名后缀） */
-    key: string;
-    /** 文献表序号（BIB 文档序 1-based；lazy dest 路未知为 0） */
+export interface BibEntry extends ApiBibEntry {
+    /** 文献表序号（由 bib.json 数组序派生，1-based） */
     order: number;
-    /** 显示标签：\bibitem[label] 优先，否则 [order] */
-    label: string;
-    /** 条目正文（掩码已解、排版残件已清的可读文本） */
-    text: string;
-    arxivId?: string;
-    doi?: string;
 }
 
-export interface CiteIndex {
-    /** bibkey 或 cite.<key> dest → 条目 */
+export interface BibIndex {
     lookup(keyOrDest: string): BibEntry | undefined;
     entries(): BibEntry[];
-    size: number;
+    readonly size: number;
 }
 
-const BIBITEM_VAL_RX = /^\\bibitem\b/;
-const BIBITEM_KEY_RX = /\\bibitem\s*(?:\[([^\]]*)\]\s*)?\{([^}]*)\}/;
+const KEY_PREFIX_RX = /^(?:cite\.(?:\d+@)?|bib\.)/i;
+const TEX_HEX_RUN_RX = /(?:\^\^[0-9a-f]{2})+/gi;
 
-/** 条目文本 → arXiv ID / DOI（本地抽取行动链接 + 远端解析的键） */
-export function extractRefIds(text: string): {
-    arxivId?: string;
-    doi?: string;
-} {
-    const arxivId = extractArxivId(text, { maxLen: Infinity }) ?? undefined;
-    // 匹配裸 DOI（不带 doi.org/ 或 doi: 前缀的形式），与带前缀分支保持一致并在尾部剥离标点
-    const m2 =
-        /(?:doi\.org\/|doi[:\s]+)(10\.\d{4,9}\/\S+)/i.exec(text) ??
-        /\b(10\.\d{4,9}\/\S+)/.exec(text);
-    const doi = m2?.[1]?.replace(/[.,;\])}]+$/, "");
-    return { arxivId, doi };
+function decodeTexHex(s: string): string {
+    if (!s.includes("^^")) return s;
+    const dec = new TextDecoder("utf-8", { fatal: true });
+    return s.replace(TEX_HEX_RUN_RX, (run) => {
+        const bytes = new Uint8Array(run.length / 4);
+        for (let i = 0; i < bytes.length; i++) {
+            bytes[i] = parseInt(run.slice(i * 4 + 2, i * 4 + 4), 16);
+        }
+        try {
+            return dec.decode(bytes);
+        } catch {
+            return run;
+        }
+    });
 }
 
-/**
- * arXiv/DOI 匹配键归一化（条目标识与任务行 arxiv_id 两侧均经此归一化后比较），
- * 直接复用 arxivId.ts 的 canonArxivKey。
- */
+/** 剥离 cite.（含 biblatex cite.0@）或 bib. 前缀并解码 TeX ^^xx UTF-8 转义。 */
+export function canonCiteKey(raw: string): string {
+    return decodeTexHex(raw.trim().replace(KEY_PREFIX_RX, ""));
+}
+
+/** arXiv 匹配键归一化（复用 arxivId.ts 单源）。 */
 export const canonRefId = canonArxivKey;
 
-/** 文本级掩码解析 + 排版残件清理（unmaskLatex 的纯字符串对应物） */
-function cleanBibText(raw: string, ph: Record<string, string>): string {
-    let s = raw.replace(PH_TOKEN_RX, (_m, kind: string, n: string) => {
-        const body = ph[`[[${kind}_${n}]]`];
-        return body != null ? (phText(kind, body) ?? "") : "";
-    });
-    for (let i = 0; i < 3; i++) {
-        const prev = s;
-        for (const [rx, rep] of RESIDUE_RULES) s = s.replace(rx, rep);
-        if (s === prev) break;
-    }
-    return s.replace(/\s{2,}/g, " ").trim();
-}
-
-/** dual.json chunks → bibkey 索引；无 \bibitem 时 size=0（走兜底路） */
-export function buildCiteIndex(dual: DualJson | null | undefined): CiteIndex {
-    const map = new Map<string, BibEntry>();
-    let order = 0;
-    for (const c of dual?.chunks ?? []) {
-        const ph = c.ph;
-        if (!ph) continue;
-        const en = c.en ?? "";
-        if (!en.includes("[[BIB_")) continue;
-        // 单次扫描收集有效 \bibitem 偏移，再按相邻切片取正文，严格 O(K)。
-        const bibs: {
-            idx: number;
-            end: number;
-            key: string;
-            label?: string;
-        }[] = [];
-        PH_TOKEN_RX.lastIndex = 0;
-        let m: RegExpExecArray | null;
-        while ((m = PH_TOKEN_RX.exec(en))) {
-            if (m[1] !== "BIB") continue;
-            const body = ph[`[[BIB_${m[2]}]]`]?.trim();
-            if (!body || !BIBITEM_VAL_RX.test(body)) continue;
-            const km = BIBITEM_KEY_RX.exec(body);
-            if (!km) continue;
-            bibs.push({
-                idx: m.index,
-                end: m.index + m[0].length,
-                key: km[2]!.trim(),
-                label: km[1]?.trim() || undefined,
-            });
-        }
-        for (let i = 0; i < bibs.length; i++) {
-            const bib = bibs[i]!;
-            const rawText = en.slice(bib.end, bibs[i + 1]?.idx ?? en.length);
-            const text = cleanBibText(rawText, ph);
-            order += 1;
-            map.set(bib.key, {
-                key: bib.key,
-                order,
-                label: bib.label || `[${order}]`,
-                text,
-                ...extractRefIds(text),
-            });
-        }
+export function createBibIndex(doc: BibDoc | null | undefined): BibIndex {
+    const list: BibEntry[] = [];
+    const exact = new Map<string, BibEntry>();
+    const lower = new Map<string, BibEntry>();
+    for (const raw of doc?.entries ?? []) {
+        if (!raw.key) continue;
+        const entry: BibEntry = { ...raw, order: list.length + 1 };
+        list.push(entry);
+        if (!exact.has(entry.key)) exact.set(entry.key, entry);
+        const ck = canonCiteKey(entry.key);
+        if (ck && !exact.has(ck)) exact.set(ck, entry);
+        const lk = ck.toLowerCase();
+        if (lk && !lower.has(lk)) lower.set(lk, entry);
     }
     return {
-        size: map.size,
+        get size() {
+            return list.length;
+        },
         lookup(keyOrDest) {
-            const key = keyOrDest.startsWith("cite.")
-                ? keyOrDest.slice(5)
-                : keyOrDest;
-            return map.get(key);
+            if (!keyOrDest) return undefined;
+            const hit = exact.get(keyOrDest);
+            if (hit) return hit;
+            const ck = canonCiteKey(keyOrDest);
+            if (!ck) return undefined;
+            return exact.get(ck) ?? lower.get(ck.toLowerCase());
         },
         entries() {
-            return [...map.values()];
+            return list;
         },
     };
-}
-
-// ---------------------------------------------------------------- PDF dest 兜底
-
-export interface PdfDocLike {
-    getDestination(name: string): Promise<unknown[] | null>;
-    /** pdf.js v6 返回命名目标映射表（含 name-tree 锚） */
-    getDestinations?(): Promise<Map<string, unknown[]>>;
-    getPageIndex(ref: unknown): Promise<number>;
-    getPage(n: number): Promise<PdfPageLike>;
-}
-export interface PdfPageLike {
-    getViewport(o: { scale: number }): {
-        height: number;
-        width: number;
-        convertToViewportPoint?: (x: number, y: number) => number[];
-    };
-    getTextContent(): Promise<{
-        items: readonly unknown[];
-    }>;
-}
-
-interface TextLine {
-    y: number; // pdf 用户空间（自底向上）
-    minX: number;
-    str: string;
-}
-
-export interface DestPoint {
-    /** 页引用（getPageIndex 直喂） */
-    ref: unknown;
-    /** pdf 用户空间 y（bottom-up）；Fit/FitV/XYZ-null 等整页锚为 null */
-    y: number | null;
-    /** pdf 用户空间 x（仅 XYZ 携带）；缺席 null */
-    x: number | null;
-}
-
-const numOrNull = (v: unknown): number | null => {
-    if (v == null) return null;
-    const n = Number(v);
-    return Number.isFinite(n) ? n : null;
-};
-
-/** named/explicit dest 数组 → 落点。y 槽位随 fit 型而变：
-    XYZ=[ref,XYZ,left,top,zoom]、FitH/FitBH=[ref,FitH,top]、
-    FitR=[ref,FitR,left,bottom,right,top]；Fit/FitB/FitV/FitBV 与
-    XYZ null-top 无 y。extractBibAtDest 与 PdfPane destPos 的单一解析点。 */
-export function destPointOf(dest: unknown): DestPoint | null {
-    if (!Array.isArray(dest) || dest.length < 2) return null;
-    const kind = (dest[1] as { name?: string } | undefined)?.name ?? "";
-    let x: number | null = null;
-    let y: number | null = null;
-    if (kind === "XYZ") {
-        x = numOrNull(dest[2]);
-        y = numOrNull(dest[3]);
-    } else if (kind === "FitH" || kind === "FitBH") {
-        y = numOrNull(dest[2]);
-    } else if (kind === "FitR") {
-        y = numOrNull(dest[5]);
-    }
-    return { ref: dest[0], x, y };
-}
-
-/** 新条目边界启发式：行首 `[n]`/`[Author …]` 标签（首行自身不算） */
-const BIB_LABEL_RX = /^\s*\[[A-Za-z0-9][^\]]{0,60}\]/;
-
-/**
- * cite.<key> named dest → 落点页 textContent 里收文献条目文本。
- * 行分组按 pdf 用户空间 y（自底向上——条目后续行 y 递减）；边界：
- * 大段距（>1.7×行高）、左缩进回退（悬挂缩进的下一条）、行首标签。
- */
-export async function extractBibAtDest(
-    doc: PdfDocLike,
-    destName: string,
-): Promise<{ text: string } | null> {
-    let dest: unknown[] | null;
-    try {
-        dest = await doc.getDestination(destName);
-    } catch {
-        return null;
-    }
-    const pt = destPointOf(dest);
-    if (!pt) return null;
-    const ref = pt.ref;
-    // ICLR/ICML/CoRL 模板 pdfview=FitH 的 cite.* 锚正是 len-3 FitH，
-    // 老代码 len<4 直接 null 是实测踩中的坑——y=null 走首标签兜底
-    const targetY = pt.y;
-    let page: PdfPageLike;
-    try {
-        const idx = await doc.getPageIndex(ref);
-        page = await doc.getPage(idx + 1);
-    } catch {
-        return null;
-    }
-    // pane 拆解（keyed 重挂）会 destroy loadingTask——在途 worker 调用
-    // reject/orphan，调用方无 catch 时既是 unhandled rejection 又让卡永转
-    let tc: { items: readonly unknown[] };
-    try {
-        tc = await page.getTextContent();
-    } catch {
-        return null;
-    }
-
-    // item.transform = [a,b,c,d,e,f]——pdf.js getTextContent 直接给出
-    // PDF 原生底向上用户空间坐标：x_pdf = e, y_pdf = f（与 destPointOf 同轴）
-    const lines: TextLine[] = [];
-    for (const rawItem of tc.items) {
-        const it = rawItem as { str?: unknown; transform?: number[] };
-        if (
-            typeof it?.str !== "string" ||
-            !Array.isArray(it.transform) ||
-            !it.str.trim()
-        )
-            continue;
-        const y = it.transform[5]!;
-        const x = it.transform[4]!;
-        const last = lines[lines.length - 1];
-        if (last && Math.abs(last.y - y) < 2.5) {
-            last.str += it.str;
-            if (x < last.minX) last.minX = x;
-        } else {
-            lines.push({ y, minX: x, str: it.str });
-        }
-    }
-    if (!lines.length) return null;
-    // y 降序（页面自上向下）
-    lines.sort((a, b) => b.y - a.y);
-
-    let start = -1;
-    if (targetY !== null) {
-        // dest 落点行：|lineY - targetY| 最近且在半行距内
-        let best = Infinity;
-        for (let i = 0; i < lines.length; i++) {
-            const d = Math.abs(lines[i].y - targetY);
-            if (d < best) {
-                best = d;
-                start = i;
-            }
-        }
-        if (best > 9) return null;
-    } else {
-        // dest 无 y（Fit/FitV/XYZ-null）——退页内首个条目标签行；
-        // 锚无坐标时 pdf.js 自己也只跳整页，取首标签是最佳可用近似
-        start = lines.findIndex((l) => BIB_LABEL_RX.test(l.str));
-    }
-    if (start < 0) return null;
-
-    const destLine = lines[start];
-    const picked = [destLine.str];
-    let prevY = destLine.y;
-    let lineH = 0;
-    for (let i = start + 1; i < lines.length && picked.length < 10; i++) {
-        const ln = lines[i];
-        const gap = prevY - ln.y; // 自上向下 y 递减 → 正 gap
-        if (lineH === 0) lineH = gap;
-        if (lineH > 0 && gap > lineH * 1.7) break; // 段距跳变 → 新块
-        if (BIB_LABEL_RX.test(ln.str)) break; // 行首标签 → 下一条目
-        if (ln.minX < destLine.minX - 3) break; // 左缩进回退 → 悬挂缩进的下一条
-        picked.push(ln.str);
-        prevY = ln.y;
-    }
-    const text = picked
-        .join(" ")
-        .replace(/\s{2,}/g, " ")
-        .trim();
-    return text ? { text } : null;
 }

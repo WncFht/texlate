@@ -117,14 +117,14 @@ from texlate.server.schemas.reader import (
     SeqPosEntry,
 )
 from texlate.server.schemas.refs import (
-    KeptRef,
+    BibDoc,
+    BibEntry,
+    BibSource,
     KeptRefPutRequest,
     KeptRefsResponse,
     KeptRefStatusResponse,
-    RefLookupItem,
     RefMeta,
-    RefsLookupRequest,
-    RefsLookupResponse,
+    RefsMetaResponse,
 )
 from texlate.server.schemas.settings import (
     SETTINGS_FIELDS,
@@ -171,6 +171,7 @@ _REF_TEMPLATE = "#/components/schemas/{model}"
 #: 非路由签名直绑但需注入 ``components.schemas`` 的辅助模型（错误体、产物契约、双形态健康检查）。
 _EXTRA_OPENAPI_MODELS: tuple[type[BaseModel], ...] = (
     ApiErrorBody,
+    BibDoc,
     DualJson,
     GeomapMath,
     GeomapSent,
@@ -301,6 +302,9 @@ __all__ = [
     "ArxivVersionsResponse",
     "AxCitation",
     "AxSummary",
+    "BibDoc",
+    "BibEntry",
+    "BibSource",
     "ChunkEventData",
     "ChunkEventFrame",
     "ChunkEventItem",
@@ -334,7 +338,6 @@ __all__ = [
     "GeomapMath",
     "GeomapSent",
     "HealthResponse",
-    "KeptRef",
     "KeptRefPutRequest",
     "KeptRefStatusResponse",
     "KeptRefsResponse",
@@ -357,10 +360,8 @@ __all__ = [
     "ReaderViewKind",
     "ReadingPositions",
     "ReadingState",
-    "RefLookupItem",
     "RefMeta",
-    "RefsLookupRequest",
-    "RefsLookupResponse",
+    "RefsMetaResponse",
     "RegionCoord",
     "ResyncEventData",
     "ResyncEventFrame",

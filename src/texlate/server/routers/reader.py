@@ -17,7 +17,8 @@ from texlate.compile.align import (
     read_sentmap_state,
     sentmap_absent_in_fresh_cache,
 )
-from texlate.core.fs import atomic_json
+from texlate.compile.bib import BIB_SCHEMA_VERSION
+from texlate.core.fs import atomic_json, sha256_file
 from texlate.server.common import confine_task_path
 from texlate.server.http import ApiError
 from texlate.server.schemas.common import URL_KIND, OkResponse
@@ -138,9 +139,29 @@ def _resolve_dual_path(
     return confine_task_path(task_root, dual_rel, must_exist=False)
 
 
+def _probe_bib_url(task_id: str, dual_path: Path) -> str | None:
+    """快速探测 ``bib.json`` 状态（仅 stat/小读，绝不在 ``/reader`` 解包归档）。"""
+    bib_path = dual_path.with_name("bib.json")
+    if not bib_path.is_file():
+        return f"/api/task/{task_id}/bib"
+    try:
+        raw = json.loads(bib_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+        return f"/api/task/{task_id}/bib"
+    if not isinstance(raw, dict) or raw.get("v") != BIB_SCHEMA_VERSION:
+        return f"/api/task/{task_id}/bib"
+    entries = raw.get("entries")
+    if not isinstance(entries, list):
+        return f"/api/task/{task_id}/bib"
+    if not entries:
+        return None
+    sha = sha256_file(bib_path)
+    return f"/api/task/{task_id}/bib?version={sha}"
+
+
 def _load_dual_and_reading(
-    dual_path: Path, rpath: Path
-) -> tuple[dict[str, Any], dict[str, Any]]:
+    dual_path: Path, rpath: Path, task_id: str
+) -> tuple[dict[str, Any], dict[str, Any], str | None]:
     if not dual_path.is_file():
         raise FileNotFoundError(dual_path)
     data: Any = json.loads(dual_path.read_text(encoding="utf-8"))
@@ -157,7 +178,8 @@ def _load_dual_and_reading(
     except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValidationError) as e:
         log.warning("reading.json 无效或损坏，已回落空状态: %s (%s)", rpath, e)
         reading_data = {}
-    return cast("dict[str, Any]", data), reading_data
+    bib_url = _probe_bib_url(task_id, dual_path)
+    return cast("dict[str, Any]", data), reading_data, bib_url
 
 
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂载 reader 端点与路径校验
@@ -199,7 +221,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
         response_model=ReaderInfoResponse,
         response_model_exclude_none=True,
     )
-    async def reader_get(request: Request, task_id: str) -> dict[str, Any]:  # noqa: C901 -- 元数据装配与仅缓存对位探测单路由内聚
+    async def reader_get(request: Request, task_id: str) -> dict[str, Any]:  # noqa: C901, PLR0912 -- 元数据装配与仅缓存对位探测单路由内聚
         """返回阅读器元数据（仅查缓存不触发同步对位；缓存未命中时标记 ``align_pending``）。"""
         row = deps.get_task(request, task_id)
         files = deps.store.files.list_files(task_id)
@@ -210,8 +232,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
 
         rpath = task_root / "reading.json"
         try:
-            dual, reading = await asyncio.to_thread(
-                _load_dual_and_reading, dual_path, rpath
+            dual, reading, bib_url = await asyncio.to_thread(
+                _load_dual_and_reading, dual_path, rpath, task_id
             )
         except FileNotFoundError as e:
             raise ApiError(404, "dual.json 未产出", "not_found") from e
@@ -281,6 +303,8 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             ),
             "dual_url": dual_url,
         }
+        if bib_url:
+            payload["bib_url"] = bib_url
         if sentmap_url:
             payload["sentmap_url"] = sentmap_url
         if align_pending:

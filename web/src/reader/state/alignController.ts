@@ -63,6 +63,7 @@ export interface PdfAlignHost {
         rects: readonly DOMRect[],
         opts?: LandOptions,
     ): void;
+    isClickSuppressed?(): boolean;
 }
 
 export interface PdfAlignBinding {
@@ -307,9 +308,10 @@ export function createPdfAlignBinding(host: PdfAlignHost): PdfAlignBinding {
         };
 
         const onClick = (e: MouseEvent) => {
-            if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
             const dp = downPt;
             downPt = null;
+            if (host.isClickSuppressed?.()) return;
+            if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
             if (
                 dp &&
                 Math.hypot(e.clientX - dp.x, e.clientY - dp.y) > DRAG_GUARD_PX
@@ -482,6 +484,7 @@ export function createAlignController(
         onJumpSettled: () => nav.holdAfterJump(),
         ensureDstVisible,
         recordJump,
+        isClickSuppressed: overlay.isClickSuppressed,
         anim: {
             press: (x, y) => saPress(x, y),
             land: (from, els, opts) => saLand(from, els, opts),
@@ -500,6 +503,7 @@ export function createAlignController(
         clearDomActive: () => session.clearActive(),
         press: (x, y) => saPress(x, y),
         landRects: (from, rects, opts) => saLandRects(from, rects, opts),
+        isClickSuppressed: overlay.isClickSuppressed,
     });
 
     const unbindEsc = overlay.escStack.bind("sent", {

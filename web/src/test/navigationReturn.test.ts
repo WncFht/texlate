@@ -26,7 +26,7 @@ import {
     resolveExplicitDestPos,
     type PaneHandle,
 } from "../reader/pdf/pdfAnchors";
-import { destPointOf, type PdfDocLike } from "../reader/cite/citations";
+import { destPointOf, type PdfDocLike } from "../reader/pdf/pdfDestIndex";
 import type { ReaderStore } from "../reader/state/readerStore";
 import type { Mode } from "../reader/chrome/Toolbar";
 import { snap } from "./fakes";

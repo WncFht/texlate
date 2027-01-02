@@ -233,9 +233,9 @@ class BlobArchive:
         ):
             return None
 
-    def _iter_tar_texts(
+    def _iter_tar_bytes(
         self, suffixes: tuple[str, ...], member_cap: int, total_cap: int
-    ) -> Iterator[tuple[str, str]]:
+    ) -> Iterator[tuple[str, bytes]]:
         tf = self._tf
         if tf is None:
             return
@@ -258,11 +258,11 @@ class BlobArchive:
                 log.debug("archive tar member cap exceeded %s", m.name)
                 continue
             remaining -= len(raw)
-            yield m.name, raw.decode("utf-8", "replace")
+            yield m.name, raw
 
-    def _iter_zip_texts(
+    def _iter_zip_bytes(
         self, suffixes: tuple[str, ...], member_cap: int, total_cap: int
-    ) -> Iterator[tuple[str, str]]:
+    ) -> Iterator[tuple[str, bytes]]:
         zf = self._zf
         if zf is None:
             return
@@ -282,7 +282,31 @@ class BlobArchive:
                 log.debug("archive zip member cap exceeded %s", n)
                 continue
             remaining -= len(raw)
-            yield n, raw.decode("utf-8", "replace")
+            yield n, raw
+
+    def iter_bytes(
+        self,
+        suffixes: tuple[str, ...],
+        *,
+        member_cap: int | None = None,
+        total_cap: int | None = None,
+        raw_name: str | None = None,
+    ) -> Iterator[tuple[str, bytes]]:
+        """有界流式遍历归档内指定后缀成员并产出 ``(name, 原始字节)``。"""
+        eff_member = ARCHIVE_MEMBER_CAP if member_cap is None else member_cap
+        eff_total = ARCHIVE_TOTAL_CAP if total_cap is None else total_cap
+        self._ensure_open()
+        if self._tf is not None:
+            yield from self._iter_tar_bytes(suffixes, eff_member, eff_total)
+            return
+        if self._zf is not None:
+            yield from self._iter_zip_bytes(suffixes, eff_member, eff_total)
+            return
+        if self._raw_mode:
+            with self._path.open("rb") as fh:
+                raw = fh.read(eff_member)
+            name = self._path.name if raw_name is None else raw_name
+            yield name, raw
 
     def iter_texts(
         self,
@@ -293,17 +317,10 @@ class BlobArchive:
         raw_name: str | None = None,
     ) -> Iterator[tuple[str, str]]:
         """有界流式遍历归档内指定后缀成员并解码为 ``(name, utf-8 文本)``。"""
-        eff_member = ARCHIVE_MEMBER_CAP if member_cap is None else member_cap
-        eff_total = ARCHIVE_TOTAL_CAP if total_cap is None else total_cap
-        self._ensure_open()
-        if self._tf is not None:
-            yield from self._iter_tar_texts(suffixes, eff_member, eff_total)
-            return
-        if self._zf is not None:
-            yield from self._iter_zip_texts(suffixes, eff_member, eff_total)
-            return
-        if self._raw_mode:
-            with self._path.open("rb") as fh:
-                raw = fh.read(eff_member)
-            name = self._path.name if raw_name is None else raw_name
+        for name, raw in self.iter_bytes(
+            suffixes,
+            member_cap=member_cap,
+            total_cap=total_cap,
+            raw_name=raw_name,
+        ):
             yield name, raw.decode("utf-8", "replace")

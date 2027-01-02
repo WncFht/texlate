@@ -2,7 +2,7 @@
 
 import { normalizeWithHits, sentenceStarts } from "../cite/usagesIndex";
 import { clamp01 } from "../logic/paneUtils";
-import type { PdfPageLike } from "../cite/citations";
+import type { PdfPageLike } from "./pdfDestIndex";
 
 const MAX_CONTEXT_WALK = 120;
 const MAX_CONTEXT_CHARS = 360;

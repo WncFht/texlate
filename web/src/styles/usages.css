@@ -99,6 +99,13 @@
     border-radius: 2px;
     padding: 0 2px;
 }
+.usage-card-hits {
+    flex: none;
+    color: var(--fg-subtle);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
 .usage-card-page {
     flex: none;
     color: var(--fg-subtle);

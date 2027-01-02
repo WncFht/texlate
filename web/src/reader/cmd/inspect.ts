@@ -71,7 +71,10 @@ export interface InspectDeps {
     enabled?(): boolean;
 }
 
-export function attachInspect(deps: InspectDeps): { dispose(): void } {
+export function attachInspect(deps: InspectDeps): {
+    disarm(): void;
+    dispose(): void;
+} {
     let armed = false;
     let lastX = 0;
     let lastY = 0;
@@ -181,12 +184,20 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
     };
 
     const onInspKey = (e: KeyboardEvent) => {
+        if (deps.enabled?.() === false) {
+            setArmed(false);
+            return;
+        }
         const a = isAccel(e);
         if (a !== armed) setArmed(a);
     };
     const onInspMove = (e: PointerEvent) => {
         lastX = e.clientX;
         lastY = e.clientY;
+        if (deps.enabled?.() === false) {
+            setArmed(false);
+            return;
+        }
         if (!armed) return;
         if (moveTimer) {
             pend = { x: e.clientX, y: e.clientY };
@@ -205,7 +216,10 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
         if (document.visibilityState !== "visible") setArmed(false);
     };
     const onInspClick = (e: MouseEvent) => {
-        if (deps.enabled && !deps.enabled()) return;
+        if (deps.enabled?.() === false) {
+            setArmed(false);
+            return;
+        }
         if (!isAccel(e) || e.detail === 0 || e.shiftKey) return;
         const target = e.target as Element | null;
         if (!target?.closest) return;
@@ -262,6 +276,9 @@ export function attachInspect(deps: InspectDeps): { dispose(): void } {
     document.addEventListener("visibilitychange", onInspVis);
 
     return {
+        disarm() {
+            setArmed(false);
+        },
         dispose() {
             document.removeEventListener("keydown", onInspKey, true);
             document.removeEventListener("keyup", onInspKey, true);

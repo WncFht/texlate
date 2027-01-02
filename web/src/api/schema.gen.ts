@@ -62,6 +62,24 @@ export interface components {
       summary?: string;
       [key: string]: unknown;
     };
+    BibDoc: {
+      entries: components["schemas"]["BibEntry"][];
+      has_bib_src: boolean;
+      source: "bbl" | "biblatex" | "tex_bibitem" | "bib" | "html" | "none";
+      v?: 1;
+    };
+    BibEntry: {
+      arxivId?: string;
+      authors?: string[];
+      doi?: string;
+      key: string;
+      label: string;
+      text: string;
+      title?: string;
+      url?: string;
+      venue?: string;
+      year?: number;
+    };
     ChannelInput: {
       api_key?: string;
       base_url: string;
@@ -294,23 +312,15 @@ export interface components {
     HTTPValidationError: {
       detail?: components["schemas"]["ValidationError"][];
     };
-    KeptRef: {
-      arxivId?: string;
-      doi?: string;
-      label?: string;
-      meta?: components["schemas"]["RefMeta"];
-      text?: string;
-      [key: string]: unknown;
-    };
     KeptRefPutRequest: {
+      kept: boolean;
       key: string;
-      payload?: components["schemas"]["KeptRef"] | Record<string, unknown> | null;
     };
     KeptRefStatusResponse: {
       kept: boolean;
     };
     KeptRefsResponse: {
-      kept: Record<string, components["schemas"]["KeptRef"] | Record<string, unknown>>;
+      keys: string[];
     };
     LatexCutRequest: {
       gaps?: boolean;
@@ -428,6 +438,7 @@ export interface components {
     ReaderInfoResponse: {
       align_pending?: boolean;
       alignment: components["schemas"]["Alignment"];
+      bib_url?: string;
       documents: components["schemas"]["ReaderDocuments"];
       dual_url?: string;
       reading?: components["schemas"]["ReadingState"];
@@ -448,11 +459,6 @@ export interface components {
       sync?: boolean;
       zoom?: string;
     };
-    RefLookupItem: {
-      arxivId?: string;
-      doi?: string;
-      key: string;
-    };
     RefMeta: {
       arxivId?: string;
       authors?: string[];
@@ -463,10 +469,7 @@ export interface components {
       venue?: string;
       year?: number;
     };
-    RefsLookupRequest: {
-      refs: components["schemas"]["RefLookupItem"][];
-    };
-    RefsLookupResponse: {
+    RefsMetaResponse: {
       degraded?: boolean;
       meta: Record<string, components["schemas"]["RefMeta"]>;
     };

@@ -43,13 +43,21 @@ describe("W2 P0: PopoverCard Portal 脱壳与 CiteCard 外部点击/滚动关闭
         const host = document.createElement("div");
         host.className = "pane-body";
         document.body.appendChild(host);
-        const onClose = vi.fn();
+        const onDismiss = vi.fn();
 
-        const dispose = render(
-            () => [
+        const dispose = render(() => {
+            const ov = createOverlayHost();
+            ov.setCard({
+                kind: "cite",
+                refKey: "k1",
+                scrollEl: host,
+                rect: { left: 10, right: 50, top: 10, bottom: 30 },
+                onJump: () => undefined,
+                onDismiss,
+            });
+            return [
                 CiteCard({
                     rect: { left: 10, right: 50, top: 10, bottom: 30 },
-                    onClose,
                     get children() {
                         const s = document.createElement("span");
                         s.textContent = "cite";
@@ -70,9 +78,8 @@ describe("W2 P0: PopoverCard Portal 脱壳与 CiteCard 外部点击/滚动关闭
                     onJump: () => undefined,
                     onJumpTarget: () => undefined,
                 }),
-            ],
-            host,
-        );
+            ];
+        }, host);
 
         try {
             const citeEl = document.body.querySelector(".cite-card")!;
@@ -88,15 +95,11 @@ describe("W2 P0: PopoverCard Portal 脱壳与 CiteCard 外部点击/滚动关闭
             // 卡内点击/滚动不关闭
             citeEl.dispatchEvent(new Event("pointerdown", { bubbles: true }));
             citeEl.dispatchEvent(new Event("scroll", { bubbles: false }));
-            expect(onClose).not.toHaveBeenCalled();
+            expect(onDismiss).not.toHaveBeenCalled();
 
-            // 卡外 pointerdown 关闭
+            // 卡外 pointerdown 关闭（由 overlayHost 统一处理）
             host.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-            expect(onClose).toHaveBeenCalledTimes(1);
-
-            // 外部容器滚动关闭
-            host.dispatchEvent(new Event("scroll", { bubbles: false }));
-            expect(onClose).toHaveBeenCalledTimes(2);
+            expect(onDismiss).toHaveBeenCalledTimes(1);
         } finally {
             dispose();
         }
@@ -124,6 +127,8 @@ describe("W2 P0: PDF 不再拦截浏览器原生右键菜单", () => {
             destNames: new Set<string>(),
             destSites: new Map(),
             destPoint: new Map(),
+            version: () => 0,
+            allAnnotScanned: () => false,
             ensureAllPages: async () => undefined,
         } as unknown as PdfDestIndex;
 
@@ -132,10 +137,9 @@ describe("W2 P0: PDF 不再拦截浏览器原生右键菜单", () => {
                 side: "original",
                 session: () => fakeSession,
                 paneEl: () => container,
-                pdfDoc: () => null,
                 destIndex: fakeDestIndex,
                 pageDiv: () => undefined,
-                citeIndex: () => undefined,
+                bibIndex: () => undefined,
             });
             await Promise.resolve();
 
@@ -198,6 +202,8 @@ describe("W2 P0: PDF 不再拦截浏览器原生右键菜单", () => {
                     ],
                 ]),
                 ensureAllDestPoints: async () => undefined,
+                allAnnotScanned: () => false,
+                version: () => 0,
             } as unknown as PdfDestIndex;
             createPdfInspect({
                 container: () => container,
@@ -217,10 +223,9 @@ describe("W2 P0: PDF 不再拦截浏览器原生右键菜单", () => {
                     side: "original",
                     session: () => fakeSession,
                     paneEl: () => container,
-                    pdfDoc: () => null,
                     destIndex,
                     pageDiv: () => page,
-                    citeIndex: () => undefined,
+                    bibIndex: () => undefined,
                 });
                 await Promise.resolve();
 

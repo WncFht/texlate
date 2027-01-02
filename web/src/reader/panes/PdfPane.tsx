@@ -25,7 +25,6 @@ import {
     scrollTopFor,
     type PageGeom,
 } from "../logic/sync";
-import type { PdfDocLike } from "../cite/citations";
 import { currentPdfTheme } from "../pdf/pdfTheme";
 import { createPdfSession, type PdfSession } from "../pdf/pdfSession";
 import {
@@ -33,7 +32,10 @@ import {
     type PdfSentOverlay,
 } from "../pdf/pdfSentOverlay";
 import { createPdfArxivOverlay } from "../pdf/pdfArxivOverlay";
-import { createPdfDestIndex } from "../pdf/pdfDestIndex";
+import {
+    createPdfDestIndex,
+    type PdfDocLike,
+} from "../pdf/pdfDestIndex";
 import {
     attachWheelForward,
     createDestFlash,
@@ -86,10 +88,10 @@ export default function PdfPane(props: PdfPaneProps) {
         side,
         session,
         paneEl: () => paneEl,
-        pdfDoc,
         destIndex,
         pageDiv: pageDivOf,
-        citeIndex: () => props.citeIndex,
+        bibIndex: () => props.bibIndex,
+        bibSource: props.bibSource,
         overlay: props.overlay,
     });
 
@@ -273,6 +275,7 @@ export default function PdfPane(props: PdfPaneProps) {
         flashAtPos: flash.flashAtPos,
         flashDest: flash.flashDest,
         ...inspect,
+        openCiteCard: (a) => cards.openCard(a, "cmd"),
         openUsagesFor: cards.openUsagesFor,
         mirrorDest: nav.mirrorDest,
         resolveDestPos: async (dest) => {

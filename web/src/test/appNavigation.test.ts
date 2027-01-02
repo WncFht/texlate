@@ -117,7 +117,7 @@ beforeEach(() => {
     mocks.reader.mockImplementation((id: string) =>
         Promise.resolve(shareReaderInfo(id)),
     );
-    mocks.refsKept.mockResolvedValue({ kept: {} });
+    mocks.refsKept.mockResolvedValue({ keys: [] });
     mocks.refsLookup.mockResolvedValue({ meta: {} });
     mocks.health.mockResolvedValue(localHealth);
     mocks.getSettings.mockResolvedValue({ target_lang: "zh-CN" });

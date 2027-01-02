@@ -10,10 +10,10 @@ import { t } from "../../i18n";
 
 export interface LatexCardProps {
     rect: RectLike;
+    token?: number;
     tex?: MathTex | null;
     load?(): Promise<MathTex | null>;
     inline?: boolean;
-    onClose(): void;
     onCopied?(chars: number, approx: boolean): void;
     onCopyFail?(): void;
 }
@@ -89,10 +89,10 @@ export default function LatexCard(props: LatexCardProps) {
     return (
         <PopoverCard
             rect={props.rect}
+            token={props.token}
             class="latex-card"
             ariaLabel={L.cardAria}
             width={420}
-            onClose={props.onClose}
         >
             <div class="latex-card-inner">
                 <Show

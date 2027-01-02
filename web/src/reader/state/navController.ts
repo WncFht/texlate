@@ -18,6 +18,7 @@ import { taskStore } from "../../stores/tasks";
 import type { Mode } from "../chrome/Toolbar";
 import { other, type DocId, type Pos } from "../logic/alignment";
 import { clamp } from "../logic/paneUtils";
+import { startDrag } from "../logic/dragHandle";
 import {
     capturePos,
     jumpTo,
@@ -607,38 +608,31 @@ export function createNavController(store: ReaderStore, overlay: OverlayHost) {
         });
     };
 
+    let activeDragStop: (() => void) | null = null;
     const onDividerDown = (
         e: PointerEvent,
         panesEl: HTMLDivElement,
         onCommit?: (pct: number) => void,
     ) => {
-        e.preventDefault();
-        const bar = e.currentTarget as HTMLElement;
-        bar.setPointerCapture?.(e.pointerId);
+        activeDragStop?.();
         const r = panesEl.getBoundingClientRect();
-        let ended = false;
+        const stop = startDrag(e, {
+            onMove(ev) {
+                if (r.width <= 0) return;
+                const frac = (ev.clientX - r.left) / r.width;
+                const logical = store.swapped() ? 1 - frac : frac;
+                setSplitPct(clamp(logical, SPLIT_PCT_MIN, SPLIT_PCT_MAX));
+            },
+            onEnd() {
+                activeDragStop = null;
+                setDividerDragging(false);
+                onCommit?.(splitPct());
+                syncVisibleLayouts();
+            },
+        });
+        if (!stop) return;
+        activeDragStop = stop;
         setDividerDragging(true);
-        const move = (ev: PointerEvent) => {
-            if (r.width <= 0) return;
-            const frac = (ev.clientX - r.left) / r.width;
-            const logical = store.swapped() ? 1 - frac : frac;
-            setSplitPct(clamp(logical, SPLIT_PCT_MIN, SPLIT_PCT_MAX));
-        };
-        const up = () => {
-            if (ended) return;
-            ended = true;
-            setDividerDragging(false);
-            bar.removeEventListener("pointermove", move);
-            bar.removeEventListener("pointerup", up);
-            bar.removeEventListener("pointercancel", up);
-            bar.removeEventListener("lostpointercapture", up);
-            onCommit?.(splitPct());
-            syncVisibleLayouts();
-        };
-        bar.addEventListener("pointermove", move);
-        bar.addEventListener("pointerup", up);
-        bar.addEventListener("pointercancel", up);
-        bar.addEventListener("lostpointercapture", up);
     };
 
     // ---------- 模式切换保位置（单向调用 overlayHost，无循环依赖） ----------
@@ -765,6 +759,8 @@ export function createNavController(store: ReaderStore, overlay: OverlayHost) {
     });
 
     onCleanup(() => {
+        activeDragStop?.();
+        activeDragStop = null;
         engine?.dispose();
         engine = null;
         if (driftRaf) window.cancelAnimationFrame(driftRaf);

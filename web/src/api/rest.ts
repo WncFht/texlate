@@ -19,15 +19,13 @@ import {
     type FileKind,
     type FileManifest,
     type Health,
-    type KeptRef,
     type KeptRefsResponse,
     type LatexCutRequest,
     type LatexCutResponse,
     type ProbeReport,
     type ReaderInfo,
     type ReadingState,
-    type RefLookupItem,
-    type RefsLookupResponse,
+    type RefsMetaResponse,
     type RetranslateChunkResponse,
     type Settings,
     type SharePackResponse,
@@ -469,38 +467,25 @@ export const api = {
     discoverOverview: (arxivId: string) =>
         request<AxOverview>(`/discover/overview/${encodeArxivPath(arxivId)}`),
 
-    // ---------- refs：引用悬浮卡远端增强（机会型；失败静默降级） ----------
-    refsLookup: (refs: RefLookupItem[]) =>
-        request<RefsLookupResponse>("/refs/lookup", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ refs }),
-        }),
+    // ---------- refs：权威参考文献索引与远端元数据（懒加载；失败静默降级） ----------
+    refsMeta: (taskId: string) =>
+        request<RefsMetaResponse>(
+            `/task/${encodeURIComponent(taskId)}/refs/meta`,
+        ),
 
-    // ---------- kept refs：文献收藏（M4 Phase B；refs.bib 的 keys 子集源） ----------
-    /** 任务 kept 全集 {key: payload}——reader mount 时一次取回 */
+    // ---------- kept refs：文献收藏（refs.bib 的 keys 子集源） ----------
+    /** 任务 kept 键列表——reader 次级装载时取回 */
     refsKept: (taskId: string) =>
         request<KeptRefsResponse>(
             `/task/${encodeURIComponent(taskId)}/refs/kept`,
         ),
-    /** kept 写：写走 PUT /task/{id}/refs/kept，删走 DELETE /task/{id}/refs/kept/{key} */
-    refsKeepWrite(
-        taskId: string,
-        key: string,
-        payload: KeptRef | null,
-    ): Promise<void> {
-        if (payload === null) {
-            return request<void>(
-                `/task/${encodeURIComponent(taskId)}/refs/kept/${encodeURIComponent(key)}`,
-                { method: "DELETE" },
-            );
-        }
-        return request<void>(`/task/${encodeURIComponent(taskId)}/refs/kept`, {
+    /** 幂等收藏/取消收藏（PUT /task/{id}/refs/kept {key, kept}） */
+    refsKeepPut: (taskId: string, key: string, kept: boolean) =>
+        request<void>(`/task/${encodeURIComponent(taskId)}/refs/kept`, {
             method: "PUT",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ key, payload }),
-        });
-    },
+            body: JSON.stringify({ key, kept }),
+        }),
     /**
      * refs.bib 导出直链——keys 缺省=kept 全集（无 kept 则全可解 key），
      * all=1 恒全量；download=1 让服务端落 Content-Disposition。

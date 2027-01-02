@@ -17,6 +17,8 @@ import type { DualChunk } from "../../api/client";
 import type { PdfOutlineNode, PdfSession } from "../pdf/pdfSession";
 import type { SeqPosMap } from "../pdf/pdfSeq";
 import type { DocId } from "../logic/alignment";
+import { startDrag } from "../logic/dragHandle";
+import type { OverlayHost } from "../state/overlayHost";
 import {
     searchBilingualChunks,
     type BilingualMatch,
@@ -318,7 +320,7 @@ export function PdfSidebar(props: {
     session(): PdfSession | null;
     onClose(): void;
     triggerEl?(): HTMLElement | undefined;
-    dismissBlocked?(target: Node, ev?: Event): boolean;
+    overlay?: OverlayHost;
     onOutlineJump?(dest: unknown): void;
 }) {
     const [tab, setTab] = createSignal<SideTab>("outline");
@@ -332,6 +334,7 @@ export function PdfSidebar(props: {
     const [dragging, setDragging] = createSignal(false);
     let sideEl: HTMLElement | undefined;
     let thumbTimer = 0;
+    let activeDragStop: (() => void) | null = null;
 
     const maxW = () => maxSideWidth(viewportW());
     const minW = () => Math.min(SIDE_WIDTH_MIN, maxW());
@@ -364,38 +367,28 @@ export function PdfSidebar(props: {
     };
 
     const onResizerDown = (e: PointerEvent) => {
-        if (e.button !== 0 && e.pointerType === "mouse") return;
-        e.preventDefault();
-        const bar = e.currentTarget as HTMLElement;
+        activeDragStop?.();
         const startX = e.clientX;
         const measured = sideEl?.getBoundingClientRect().width;
         const startW = measured && measured > 0 ? measured : sideWidth();
         const isRtl =
             sideEl != null && getComputedStyle(sideEl).direction === "rtl";
+        const stop = startDrag(e, {
+            onMove(ev) {
+                const dx = isRtl ? startX - ev.clientX : ev.clientX - startX;
+                setSideWidth(clampSideWidth(startW + dx, viewportW()));
+            },
+            onEnd() {
+                activeDragStop = null;
+                setDragging(false);
+                const cur = sideWidth();
+                settleThumbWidth(cur);
+                writeSavedSideWidth(cur);
+            },
+        });
+        if (!stop) return;
+        activeDragStop = stop;
         setDragging(true);
-        try {
-            bar.setPointerCapture?.(e.pointerId);
-        } catch {
-            /* 忽略合成事件无活跃指针 */
-        }
-        const move = (ev: PointerEvent) => {
-            const dx = isRtl ? startX - ev.clientX : ev.clientX - startX;
-            setSideWidth(clampSideWidth(startW + dx, viewportW()));
-        };
-        const up = () => {
-            setDragging(false);
-            bar.removeEventListener("pointermove", move);
-            bar.removeEventListener("pointerup", up);
-            bar.removeEventListener("pointercancel", up);
-            bar.removeEventListener("lostpointercapture", up);
-            const cur = sideWidth();
-            settleThumbWidth(cur);
-            writeSavedSideWidth(cur);
-        };
-        bar.addEventListener("pointermove", move);
-        bar.addEventListener("pointerup", up);
-        bar.addEventListener("pointercancel", up);
-        bar.addEventListener("lostpointercapture", up);
     };
 
     const onResizerKeyDown = (e: KeyboardEvent) => {
@@ -428,26 +421,21 @@ export function PdfSidebar(props: {
         };
         window.addEventListener("resize", onResize);
         onCleanup(() => {
+            activeDragStop?.();
+            activeDragStop = null;
             window.removeEventListener("resize", onResize);
             clearThumbTimer();
         });
     });
 
-    // Escape 统一由 overlayHost.EscStack("sidebar") 接管；此处仅处理外部点击收起。
+    // 侧栏元素与触发钮统一交由 overlayHost 单一 pointerdown 与 EscStack 管理
     createEffect(() => {
-        if (!props.open) return;
-        const onDown = (e: PointerEvent) => {
-            const target = e.target;
-            if (!(target instanceof Node)) return;
-            if (sideEl?.contains(target)) return;
-            const trigger = props.triggerEl?.();
-            if (trigger?.contains(target)) return;
-            if (props.dismissBlocked?.(target, e)) return;
-            props.onClose();
-        };
-        document.addEventListener("pointerdown", onDown);
+        const ov = props.overlay;
+        if (!ov) return;
+        if (props.triggerEl) ov.setSidebarTriggerEl(props.triggerEl);
+        if (!props.open) ov.setSidebarEl(undefined);
         onCleanup(() => {
-            document.removeEventListener("pointerdown", onDown);
+            ov.setSidebarEl(undefined);
         });
     });
 
@@ -469,7 +457,10 @@ export function PdfSidebar(props: {
     return (
         <Show when={props.open}>
             <aside
-                ref={(el) => (sideEl = el)}
+                ref={(el) => {
+                    sideEl = el;
+                    props.overlay?.setSidebarEl(el);
+                }}
                 class="pane-side"
                 style={{ width: `${sideWidth()}px` }}
                 aria-label={tabLabel()}
@@ -661,13 +652,24 @@ export function FindBar(props: {
 
     const emitDebounced = () => {
         window.clearTimeout(debTimer);
-        setCount({ current: 0, total: 0 });
-        setState(FIND_STATE.found);
+        const q = query().trim();
+        const bus = props.eventBus();
+        if (!q) {
+            setCount({ current: 0, total: 0 });
+            setState(bilingualOn() ? FIND_STATE.found : null);
+            if (bilingualOn()) props.onHighlightPdf?.("");
+            return;
+        }
         if (bilingualOn()) {
-            const q = query().trim();
-            if (!q) {
-                props.onHighlightPdf?.("");
-                return;
+            if (matches().length > 0) {
+                setCount({ current: 0, total: 0 });
+                setState(FIND_STATE.found);
+            } else if (bus) {
+                setCount({ current: 0, total: 0 });
+                setState(FIND_STATE.pending);
+            } else {
+                setCount({ current: 0, total: 0 });
+                setState(FIND_STATE.notFound);
             }
             debTimer = window.setTimeout(() => {
                 debTimer = 0;
@@ -675,6 +677,13 @@ export function FindBar(props: {
             }, DEBOUNCE_MS);
             return;
         }
+        if (!bus) {
+            setCount({ current: 0, total: 0 });
+            setState(FIND_STATE.notFound);
+            return;
+        }
+        setCount({ current: 0, total: 0 });
+        setState(FIND_STATE.pending);
         debTimer = window.setTimeout(() => emitFallback(), DEBOUNCE_MS);
     };
 
@@ -720,17 +729,7 @@ export function FindBar(props: {
         hasJumped = false;
     });
 
-    // 外部选区查找 / 重复打开带 seed 写入查询词
-    createEffect(() => {
-        const seed = props.querySeed;
-        if (!seed || seed.seq === lastSeedSeq) return;
-        lastSeedSeq = seed.seq;
-        setQuery(seed.text);
-        setActiveIdx(0);
-        hasJumped = false;
-        if (props.open) emitDebounced();
-    });
-
+    // eventBus 监听绑定与卸载
     createEffect(() => {
         const bus = props.eventBus();
         if (!bus) return;
@@ -758,18 +757,64 @@ export function FindBar(props: {
         props.onClose();
     };
 
+    // 合并 open / querySeed / eventBus 状态机，确保切窗格清旧计数并按需重派发
     let wasOpen = false;
+    let prevBus: EventBusLike | null | undefined = undefined;
     createEffect(() => {
-        const now = props.open;
+        const nowOpen = props.open;
+        const seed = props.querySeed;
+        const bus = props.eventBus();
         untrack(() => {
-            if (now && !wasOpen && query().trim()) {
-                if (bilingualOn()) props.onHighlightPdf?.(query().trim());
-                else emitFallback();
-            } else if (!now && wasOpen) {
+            const busChanged = prevBus !== undefined && bus !== prevBus;
+            prevBus = bus;
+            let seeded = false;
+            if (seed && seed.seq !== lastSeedSeq) {
+                lastSeedSeq = seed.seq;
+                setQuery(seed.text);
+                setActiveIdx(0);
+                hasJumped = false;
+                seeded = true;
+            }
+            if (busChanged) {
+                window.clearTimeout(debTimer);
+                debTimer = 0;
                 setCount(null);
                 setState(null);
             }
-            wasOpen = now;
+            if (!nowOpen) {
+                if (wasOpen) {
+                    window.clearTimeout(debTimer);
+                    debTimer = 0;
+                    setCount(null);
+                    setState(null);
+                }
+                wasOpen = false;
+                return;
+            }
+            const runImmediateFind = (q: string) => {
+                if (bilingualOn()) {
+                    setState(
+                        matches().length > 0
+                            ? FIND_STATE.found
+                            : bus
+                              ? FIND_STATE.pending
+                              : FIND_STATE.notFound,
+                    );
+                    if (bus) props.onHighlightPdf?.(q);
+                } else if (bus) {
+                    setState(FIND_STATE.pending);
+                    emitFallback();
+                } else {
+                    setState(FIND_STATE.notFound);
+                }
+            };
+            const q = query().trim();
+            if (seeded) {
+                emitDebounced();
+            } else if ((!wasOpen || busChanged) && q) {
+                runImmediateFind(q);
+            }
+            wasOpen = true;
         });
     });
 
@@ -785,6 +830,7 @@ export function FindBar(props: {
         if (!q) return "";
         const list = matches();
         if (list.length > 0) return `${activeIdx() + 1} / ${list.length}`;
+        if (state() === FIND_STATE.pending) return "";
         if (bilingualOn()) {
             const fb = findCountText(state(), count(), "");
             return fb || t.pane.findNone;
@@ -796,6 +842,7 @@ export function FindBar(props: {
         const q = query().trim();
         if (!q) return false;
         if (matches().length > 0) return false;
+        if (state() === FIND_STATE.pending) return false;
         if (bilingualOn()) {
             return !(
                 count() &&

@@ -1,22 +1,17 @@
-// citations —— destPointOf 落点解析（fit 型 y/x 槽位）+
-// extractBibAtDest 借道 destPointOf 的回归烟测。
+// citations —— canonCiteKey / createBibIndex 与 pdfDestIndex.destPointOf 测试。
 import { describe, expect, it } from "vitest";
-import {
-    destPointOf,
-    extractBibAtDest,
-    type PdfDocLike,
-} from "../reader/cite/citations";
+import { canonCiteKey, createBibIndex } from "../reader/cite/citations";
+import { destPointOf } from "../reader/pdf/pdfDestIndex";
 
 const ref = { num: 7, gen: 0 };
 
-describe("destPointOf", () => {
+describe("destPointOf (pdfDestIndex)", () => {
     it("XYZ：[ref,XYZ,left,top,zoom] → x=left y=top", () => {
         expect(destPointOf([ref, { name: "XYZ" }, 42, 700, null])).toEqual({
             ref,
             x: 42,
             y: 700,
         });
-        // null-top：y 诚实缺席（整页锚近义），x 仍在
         expect(destPointOf([ref, { name: "XYZ" }, 42, null, 1])).toEqual({
             ref,
             x: 42,
@@ -49,7 +44,6 @@ describe("destPointOf", () => {
         expect(destPointOf(null)).toBeNull();
         expect(destPointOf([])).toBeNull();
         expect(destPointOf([ref])).toBeNull();
-        // NaN 防御——非数槽位归 null 不外吐
         expect(destPointOf([ref, { name: "FitH" }, "x"])).toEqual({
             ref,
             x: null,
@@ -58,40 +52,40 @@ describe("destPointOf", () => {
     });
 });
 
-describe("extractBibAtDest —— destPointOf 借道烟测", () => {
-    const fakeDoc = (items: { str: string; x: number; y: number }[]) =>
-        ({
-            getDestination: async () => [ref, { name: "FitH" }, 700],
-            getPageIndex: async () => 0,
-            getPage: async () => ({
-                getViewport: () => ({ height: 800, width: 600 }),
-                getTextContent: async () => ({
-                    // pdf.js textContent.items[].transform[5] 原生即为 bottom-up PDF 坐标
-                    items: items.map((it) => ({
-                        str: it.str,
-                        transform: [1, 0, 0, 1, it.x, it.y],
-                    })),
-                }),
-            }),
-        }) as unknown as PdfDocLike;
-
-    it("FitH 落点行起向下收条目（原生 bottom-up Y 轴，P0 #3 回归）", async () => {
-        const doc = fakeDoc([
-            { str: "[1] Smith, J. Title of the work.", x: 60, y: 700 },
-            { str: "Journal, 2024.", x: 78, y: 686 },
-            { str: "[2] Next entry starts here.", x: 60, y: 660 },
-            { str: "[9] Bottom decoy at inverted y=100.", x: 60, y: 100 },
-        ]);
-        const hit = await extractBibAtDest(doc, "cite.smith");
-        expect(hit?.text).toContain("Smith");
-        expect(hit?.text).toContain("Journal");
-        expect(hit?.text).not.toContain("Next entry");
-        expect(hit?.text).not.toContain("decoy");
+describe("canonCiteKey & createBibIndex", () => {
+    it("strips cite. / cite.0@ / bib. and decodes TeX ^^xx UTF-8", () => {
+        expect(canonCiteKey("cite.vaswani2017")).toBe("vaswani2017");
+        expect(canonCiteKey("cite.0@tau3banking")).toBe("tau3banking");
+        expect(canonCiteKey("bib.bib20")).toBe("bib20");
+        expect(canonCiteKey("cite.jastrz^^c4^^99bski2018on")).toBe(
+            "jastrzębski2018on",
+        );
     });
-    it("dest 缺失/畸形 → null", async () => {
-        const doc = {
-            getDestination: async () => null,
-        } as unknown as PdfDocLike;
-        expect(await extractBibAtDest(doc, "cite.x")).toBeNull();
+
+    it("indexes bib.json entries with exact, canon, and casefold lookup + 1-based order", () => {
+        const idx = createBibIndex({
+            v: 1,
+            source: "bbl",
+            has_bib_src: false,
+            entries: [
+                {
+                    key: "Alpha2024",
+                    label: "[1]",
+                    text: "Alpha paper.",
+                    arxivId: "2401.00001",
+                },
+                {
+                    key: "jastrzębski2018on",
+                    label: "[2]",
+                    text: "Jastrzebski paper.",
+                },
+            ],
+        });
+        expect(idx.size).toBe(2);
+        expect(idx.lookup("Alpha2024")?.order).toBe(1);
+        expect(idx.lookup("cite.0@alpha2024")?.key).toBe("Alpha2024");
+        expect(idx.lookup("bib.Alpha2024")?.key).toBe("Alpha2024");
+        expect(idx.lookup("cite.jastrz^^c4^^99bski2018on")?.order).toBe(2);
+        expect(idx.lookup("missing")).toBeUndefined();
     });
 });

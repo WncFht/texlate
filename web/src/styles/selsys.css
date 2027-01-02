@@ -1,6 +1,6 @@
 /* selsys.css —— 划词浮条 FloatBar 与句游标哨兵（sentseg/cursor 皮肤）。
    颜色与阴影统一消费纯语义令牌（tokens/palettes），[data-theme="dark"] 自动换肤。
-   z 层级约定：cite-card=30 < .floatbar=35。 */
+   z 层级约定：findbar=20 < .floatbar=25 < reader-pop/tb-menu=30。 */
 
 /* ---------------------------------------------------------------- FloatBar
    划词浮条：fixed + translate 落位（控制器写 style.transform），

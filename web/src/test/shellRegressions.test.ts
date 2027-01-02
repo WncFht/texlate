@@ -1,7 +1,8 @@
-// Wave 2A 核心回归测试（Node 环境）：
+// @vitest-environment jsdom
+// Wave 2A 核心回归测试：
 //  1. appendDownloadParam —— 兼容 ?rev=... / #hash / 覆盖既有 download 键
-//  2. refsKeepWrite —— 写直发 PUT /task/{id}/refs/kept，删直发 DELETE /task/{id}/refs/kept/{key}（零 405 探测）
-//  3. keptRefs —— 跨任务 sessionSeq 回滚守卫 + 并发 load-merge 保留在途乐观 toggle
+//  2. refsKeepPut —— 幂等 PUT /task/{id}/refs/kept {key, kept}
+//  3. readerStore keptKeys —— 跨任务隔离 + 并发 load-merge 保留在途乐观 toggle
 //  4. taskTransport —— 3 槽淘汰（local close）绝不毒化 sseDead，让位后可重回 SSE
 //  5. createTaskRetry —— batch() 内 resetLive 先于 patch/onAccepted，消灭 Reader 拉旧结果竞态
 //  6. settingsStore —— server 形态经 isLocalHealth 跳过 /api/channels 403 并置 serverMode
@@ -13,7 +14,7 @@ const mocks = vi.hoisted(() => ({
     snapshot: vi.fn(),
     retry: vi.fn(),
     refsKept: vi.fn(),
-    refsKeepWrite: vi.fn(),
+    refsKeepPut: vi.fn(),
     health: vi.fn(),
     getSettings: vi.fn(),
     getChannels: vi.fn(),
@@ -31,8 +32,7 @@ import {
     type TaskEventHandlers,
 } from "../api/client";
 import { createEffect, createRoot, createSignal } from "solid-js";
-import { createTaskRetry } from "../reader/state/readerStore";
-import { keptRefs } from "../stores/keptRefs";
+import { createReaderStore, createTaskRetry } from "../reader/state/readerStore";
 import { settingsStore } from "../stores/settings";
 import { MAX_SSE_TASKS, taskStore } from "../stores/tasks";
 import { downloadItems } from "../taskFiles";
@@ -84,8 +84,8 @@ describe("appendDownloadParam（URL 安全拼接 download=1）", () => {
     });
 });
 
-describe("refsKeepWrite 直发契约（零 405 探测）", () => {
-    it("写 → 单次 PUT /api/task/{id}/refs/kept；删 → 单次 DELETE /api/task/{id}/refs/kept/{key}", async () => {
+describe("refsKeepPut 直发契约", () => {
+    it("写/删均直发幂等 PUT /api/task/{id}/refs/kept {key, kept}", async () => {
         const fetchMock = vi.fn().mockImplementation(() =>
             Promise.resolve(
                 new Response(JSON.stringify({ kept: true }), {
@@ -98,75 +98,74 @@ describe("refsKeepWrite 直发契约（零 405 探测）", () => {
         const real =
             await vi.importActual<typeof import("../api/rest")>("../api/rest");
 
-        await real.api.refsKeepWrite("t_1", "vaswani/2017", {
-            label: "[1]",
-            text: "Attention",
-        });
+        await real.api.refsKeepPut("t_1", "vaswani/2017", true);
         expect(fetchMock).toHaveBeenCalledTimes(1);
         expect(fetchMock.mock.calls[0][0]).toBe("/api/task/t_1/refs/kept");
         expect(fetchMock.mock.calls[0][1].method).toBe("PUT");
         expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
             key: "vaswani/2017",
-            payload: { label: "[1]", text: "Attention" },
+            kept: true,
         });
 
         fetchMock.mockClear();
-        await real.api.refsKeepWrite("t_1", "vaswani/2017", null);
+        await real.api.refsKeepPut("t_1", "vaswani/2017", false);
         expect(fetchMock).toHaveBeenCalledTimes(1);
-        expect(fetchMock.mock.calls[0][0]).toBe(
-            "/api/task/t_1/refs/kept/vaswani%2F2017",
-        );
-        expect(fetchMock.mock.calls[0][1].method).toBe("DELETE");
+        expect(fetchMock.mock.calls[0][0]).toBe("/api/task/t_1/refs/kept");
+        expect(fetchMock.mock.calls[0][1].method).toBe("PUT");
+        expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
+            key: "vaswani/2017",
+            kept: false,
+        });
     });
 });
 
-describe("keptRefs 跨任务回滚守卫与并发 load-merge", () => {
-    it("切任务后旧任务失败回滚不污染新任务", async () => {
-        let rejectA!: (e: Error) => void;
+describe("readerStore keptKeys 隔离与并发 load-merge", () => {
+    it("两个 readerStore 实例互不泄漏且 load() 返回时保留先发的乐观 toggle", async () => {
+        let resolveLoad!: (v: { keys: string[] }) => void;
         mocks.refsKept
-            .mockResolvedValueOnce({ kept: {} })
-            .mockResolvedValueOnce({ kept: { k1: { label: "B-entry" } } });
-        mocks.refsKeepWrite.mockImplementationOnce(
-            () => new Promise((_r, rej) => (rejectA = rej)),
+            .mockImplementationOnce(
+                () => new Promise((r) => (resolveLoad = r)),
+            )
+            .mockResolvedValueOnce({ keys: ["b1"] });
+        mocks.refsKeepPut.mockResolvedValue(undefined);
+        vi.spyOn(api, "reader").mockResolvedValue({
+            view: "html",
+            alignment: { kind: "pages" },
+            documents: {},
+            reading: {},
+        });
+        vi.spyOn(api, "snapshot").mockResolvedValue(
+            snap("taskM", "done"),
         );
 
-        await keptRefs.load("taskA");
-        keptRefs.toggle("taskA", "k1", { label: "A-entry" });
-        expect(keptRefs.kept().k1?.label).toBe("A-entry");
+        let dA!: () => void;
+        let sA!: ReturnType<typeof createReaderStore>;
+        createRoot((d) => {
+            dA = d;
+            sA = createReaderStore({ taskId: () => "taskM" });
+        });
+        // load 尚未完成前乐观 toggle
+        sA.toggleKeep("k2");
+        expect(sA.isKept("k2")).toBe(true);
 
-        // 切到 taskB（sessionSeq 递增）
-        await keptRefs.load("taskB");
-        expect(keptRefs.kept().k1?.label).toBe("B-entry");
+        // 等待 readerStore 启动触发 refsKept 并发请求
+        await vi.waitFor(() => expect(mocks.refsKept).toHaveBeenCalledTimes(1));
+        resolveLoad({ keys: ["k1"] });
+        await vi.waitFor(() => {
+            expect(sA.isKept("k1")).toBe(true);
+            expect(sA.isKept("k2")).toBe(true);
+        });
+        dA();
 
-        // taskA 的写请求迟到失败 → 回滚被 sessionSeq + curTask 拦截
-        rejectA(new Error("network failed"));
-        await Promise.resolve();
-        await Promise.resolve();
-
-        expect(keptRefs.kept().k1?.label).toBe("B-entry");
-    });
-
-    it("load() 在途期间用户的乐观 toggle 在 load() 返回时被合并保留", async () => {
-        let resolveLoad!: (v: {
-            kept: Record<string, { label?: string }>;
-        }) => void;
-        mocks.refsKept.mockImplementationOnce(
-            () => new Promise((r) => (resolveLoad = r)),
-        );
-        mocks.refsKeepWrite.mockResolvedValue(undefined);
-
-        const loading = keptRefs.load("taskM");
-        // load 尚未返回，用户提前收藏了 k2
-        keptRefs.toggle("taskM", "k2", { label: "UserAdded" });
-        expect(keptRefs.isKept("k2")).toBe(true);
-
-        // 服务端只返回了旧快照 { k1 }
-        resolveLoad({ kept: { k1: { label: "FromServer" } } });
-        await loading;
-
-        expect(keptRefs.isKept("k1")).toBe(true);
-        expect(keptRefs.isKept("k2")).toBe(true);
-        expect(keptRefs.kept().k2?.label).toBe("UserAdded");
+        let dB!: () => void;
+        let sB!: ReturnType<typeof createReaderStore>;
+        createRoot((d) => {
+            dB = d;
+            sB = createReaderStore({ taskId: () => "taskB" });
+        });
+        expect(sB.isKept("k2")).toBe(false);
+        expect(sB.keptCount()).toBe(0);
+        dB();
     });
 });
 

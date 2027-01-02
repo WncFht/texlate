@@ -60,7 +60,7 @@ afterEach(() => {
 
 async function openReader(id: string) {
     vi.spyOn(api, "snapshot").mockResolvedValue(snap(id));
-    vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+    vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
     vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
     const reader = vi
         .spyOn(api, "reader")

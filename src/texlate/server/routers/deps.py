@@ -121,9 +121,6 @@ class AppDeps:
     refs_neg_cache: LruTtlCache[str, dict[str, Any]] = field(
         default_factory=lambda: LruTtlCache(ttl=600, max_entries=2048)
     )
-    refs_src_index_cache: LruTtlCache[str, Any] = field(
-        default_factory=lambda: LruTtlCache(ttl=600, max_entries=64)
-    )
     arxiv_versions_cache: LruTtlCache[str, dict[str, Any]] = field(
         default_factory=lambda: LruTtlCache(ttl=1800, max_entries=256)
     )

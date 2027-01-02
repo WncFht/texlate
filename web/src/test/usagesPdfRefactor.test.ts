@@ -10,7 +10,7 @@ import { createRoot } from "solid-js";
 import { render } from "solid-js/web";
 
 import UsagesCard from "../reader/cards/UsagesCard";
-import type { PdfDocLike } from "../reader/cite/citations";
+import type { PdfDocLike } from "../reader/pdf/pdfDestIndex";
 import {
     bandElsAt,
     bandElsNear,
@@ -616,6 +616,8 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
             destNames: new Set(["equation.2"]),
             destSites,
             destPoint: new Map(),
+            allAnnotScanned: () => true,
+            version: () => 0,
             ensureAllPages: async () => undefined,
             extractSiteContexts: async (
                 ordered: readonly {
@@ -656,10 +658,9 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
                 overlay,
                 session: () => fakeSession,
                 paneEl: () => container,
-                pdfDoc: () => null,
                 destIndex,
                 pageDiv: () => undefined,
-                citeIndex: () => undefined,
+                bibIndex: () => undefined,
             });
             expect(cards.openUsagesFor("equation.2", null)).toBe(true);
             await flushMicrotasks(6);
@@ -731,6 +732,8 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
                 ["table.3", [{ page: 4, y: 500, frac: 0.5, fx: 0.2 }]],
             ]),
             destPoint: new Map(),
+            allAnnotScanned: () => false,
+            version: () => 0,
             ensureAllPages: () =>
                 new Promise<void>((resolve) => {
                     resolvers.push(resolve);
@@ -750,10 +753,9 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
                 overlay,
                 session: () => fakeSession,
                 paneEl: () => container,
-                pdfDoc: () => null,
                 destIndex,
                 pageDiv: () => undefined,
-                citeIndex: () => undefined,
+                bibIndex: () => undefined,
             });
             cards.openUsagesFor("figure.caption.5", null);
             // *.caption.* 不得被误猜成 "图 5" / "Fig. 5"
@@ -816,6 +818,8 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
             destNames: new Set(["equation.2"]),
             destSites,
             destPoint: new Map(),
+            allAnnotScanned: () => false,
+            version: () => 0,
             ensureAllPages: () =>
                 new Promise<void>((resolve) => {
                     releaseScan = resolve;
@@ -851,10 +855,9 @@ describe("pdfCards: 排序、锁步去重、ucardSeq 竞态与标签规范化", 
                 overlay,
                 session: () => fakeSession,
                 paneEl: () => container,
-                pdfDoc: () => null,
                 destIndex,
                 pageDiv: () => undefined,
-                citeIndex: () => undefined,
+                bibIndex: () => undefined,
             });
             cards.openUsagesFor("equation.2", null);
             await flushMicrotasks(6);

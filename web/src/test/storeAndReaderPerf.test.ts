@@ -70,7 +70,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         vi.spyOn(api, "snapshot").mockResolvedValue(
             snap("t_par", { status: "done", published_rev: 1 }),
         );
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         const putPosSpy = vi
             .spyOn(api, "putPosition")
             .mockResolvedValue(undefined);
@@ -161,7 +161,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         const readerSpy = vi
             .spyOn(api, "reader")
             .mockReturnValue(readerDef.promise);
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(globalThis, "fetch").mockResolvedValue(
             new Response(JSON.stringify({ chunks: [] }), { status: 200 }),
         );
@@ -206,7 +206,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         vi.spyOn(api, "snapshot").mockResolvedValue(
             snap("t_keep_dual", { status: "done", published_rev: 1 }),
         );
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         const fetchSpy = vi
             .spyOn(globalThis, "fetch")
@@ -281,7 +281,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         const filesSpy = vi
             .spyOn(api, "files")
             .mockResolvedValue({ artifacts: {} } as never);
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(globalThis, "fetch").mockResolvedValue(
             new Response(null, { status: 404 }),
         );
@@ -315,7 +315,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         const filesSpy = vi
             .spyOn(api, "files")
             .mockResolvedValue({ artifacts: {} } as never);
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         const watchSpy = vi
             .spyOn(taskStore, "watch")
             .mockReturnValue({ close: vi.fn(), closed: false });
@@ -361,7 +361,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
                 last_seq: 5,
             }),
         );
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         vi.spyOn(globalThis, "fetch").mockResolvedValue(
             new Response(null, { status: 404 }),
@@ -430,7 +430,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
                 last_seq: 9,
             }),
         );
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         vi.spyOn(globalThis, "fetch").mockResolvedValue(
             new Response(null, { status: 404 }),
@@ -470,7 +470,7 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         vi.spyOn(api, "snapshot").mockResolvedValue(
             snap("t_race_reader", { status: "done", published_rev: 1 }),
         );
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         const fetchSpy = vi
             .spyOn(globalThis, "fetch")
             .mockReturnValue(dualDef.promise);
@@ -519,15 +519,8 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
     });
 });
 
-describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
-    it("单段重译替换 chunks 数组且引用集不变时，不清空 refMeta 也不重调 refsLookup", async () => {
-        const bibChunk: DualChunk = {
-            seq: 1,
-            en: "[[BIB_0]] Vaswani et al. arXiv:1706.03762",
-            zh: "[[BIB_0]] Vaswani 等",
-            status: "ok",
-            ph: { "[[BIB_0]]": "\\bibitem{vaswani17}" },
-        };
+describe("2. readerStore refsMeta 懒加载与单段重译稳定性", () => {
+    it("仅在 ensureRefMeta() 触发时拉取 refs/meta，且单段重译不清空 refMeta 也不重拉", async () => {
         const bodyChunk: DualChunk = {
             seq: 0,
             en: "Hello world.",
@@ -542,17 +535,42 @@ describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
             view: "html",
             alignment: { kind: "pages" },
             documents: {},
+            bib_url: "/api/task/t_sig/bib?version=v1",
         });
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
-        const lookupSpy = vi.spyOn(api, "refsLookup").mockResolvedValue({
+        const metaSpy = vi.spyOn(api, "refsMeta").mockResolvedValue({
             meta: { vaswani17: { title: "Attention Is All You Need" } },
+            degraded: false,
         });
-        vi.spyOn(globalThis, "fetch").mockResolvedValue(
-            new Response(JSON.stringify({ chunks: [bodyChunk, bibChunk] }), {
-                status: 200,
-            }),
-        );
+        vi.spyOn(globalThis, "fetch").mockImplementation((url) => {
+            const s = String(url);
+            if (s.includes("/bib")) {
+                return Promise.resolve(
+                    new Response(
+                        JSON.stringify({
+                            v: 1,
+                            source: "bbl",
+                            has_bib_src: false,
+                            entries: [
+                                {
+                                    key: "vaswani17",
+                                    label: "[1]",
+                                    text: "Vaswani et al.",
+                                    arxivId: "1706.03762",
+                                },
+                            ],
+                        }),
+                        { status: 200 },
+                    ),
+                );
+            }
+            return Promise.resolve(
+                new Response(JSON.stringify({ chunks: [bodyChunk] }), {
+                    status: 200,
+                }),
+            );
+        });
 
         let dispose!: () => void;
         let store!: ReturnType<typeof createReaderStore>;
@@ -566,7 +584,14 @@ describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
             skipSnapshot: true,
         });
         await vi.waitFor(() => {
-            expect(lookupSpy).toHaveBeenCalledTimes(1);
+            expect(store.bibIndex().size).toBe(1);
+        });
+        // 懒加载契约：未开 CiteCard/RefsPanel 前绝不打 refs/meta
+        expect(metaSpy).not.toHaveBeenCalled();
+
+        store.ensureRefMeta();
+        await vi.waitFor(() => {
+            expect(metaSpy).toHaveBeenCalledTimes(1);
             expect(store.citeMeta("vaswani17")?.title).toBe(
                 "Attention Is All You Need",
             );
@@ -597,11 +622,11 @@ describe("2. readerStore refsSig 防单段重译重拉 refsLookup", () => {
         await p;
 
         expect(store.dual()?.chunks?.[0]?.zh).toBe("新译文");
-        // 引用签名未变 → refMeta 保留，refsLookup 不重调
+        // bib_url 未变 → refMeta 保留，refs/meta 不重调
         expect(store.citeMeta("vaswani17")?.title).toBe(
             "Attention Is All You Need",
         );
-        expect(lookupSpy).toHaveBeenCalledTimes(1);
+        expect(metaSpy).toHaveBeenCalledTimes(1);
 
         dispose();
     });

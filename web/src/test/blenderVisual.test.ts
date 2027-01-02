@@ -12,6 +12,7 @@ import {
     resetDarkBlenderPoolsForTest,
 } from "../reader/pdf/blender";
 import { applyPdfTheme } from "../reader/pdf/pdfTheme";
+import { createOverlayHost } from "../reader/state/overlayHost";
 import { paperRenderMode, resolvePaper } from "../theme/palette";
 import { paperTheme } from "../theme/preferences";
 import { PAPER_THEMES, type PaperThemeChoice } from "../theme/catalog";
@@ -438,6 +439,7 @@ describe("PdfSidebar 统一左浮层抽屉可访问性与关闭", () => {
         const host = document.createElement("div");
         document.body.appendChild(host);
         const [open, setOpen] = createSignal(true);
+        const ov = createOverlayHost();
         const dispose = render(
             () =>
                 PdfSidebar({
@@ -446,10 +448,12 @@ describe("PdfSidebar 统一左浮层抽屉可访问性与关闭", () => {
                     },
                     session: () => null,
                     triggerEl: () => trigger,
+                    overlay: ov,
                     onClose: () => setOpen(false),
                 }),
             host,
         );
+        ov.setSidebarOpen(true);
 
         expect(host.querySelector(".pane-rail")).toBeNull();
         const tabs = host.querySelectorAll<HTMLButtonElement>(".side-tab");
@@ -465,39 +469,29 @@ describe("PdfSidebar 统一左浮层抽屉可访问性与关闭", () => {
         );
         expect(host.querySelector("aside.pane-side")).not.toBeNull();
 
-        // 外部点击收起
-        expect(host.querySelector("aside.pane-side")).not.toBeNull();
+        // 外部点击由 overlayHost 统一收起
         document.body.dispatchEvent(
             new PointerEvent("pointerdown", { bubbles: true }),
         );
-        expect(host.querySelector("aside.pane-side")).toBeNull();
+        expect(ov.sidebarOpen()).toBe(false);
 
         // 点击触发钮本身不应被外部点击监听误拦截
+        ov.setSidebarOpen(true);
         setOpen(true);
         trigger.dispatchEvent(
             new PointerEvent("pointerdown", { bubbles: true }),
         );
-        expect(host.querySelector("aside.pane-side")).not.toBeNull();
+        expect(ov.sidebarOpen()).toBe(true);
 
-        // dismissBlocked 返回 true 时外部点击不得关闭背后抽屉（替代 OVERLAY_SEL 13 选择器探测）
-        dispose();
-        const blockedDispose = render(
-            () =>
-                PdfSidebar({
-                    open: open(),
-                    session: () => null,
-                    triggerEl: () => trigger,
-                    dismissBlocked: () => true,
-                    onClose: () => setOpen(false),
-                }),
-            host,
-        );
-        setOpen(true);
+        // 有上层 card 时，一次外部点击仅塌 card，不双塌 sidebar
+        ov.setCard({ kind: "share" });
         document.body.dispatchEvent(
             new PointerEvent("pointerdown", { bubbles: true }),
         );
-        expect(host.querySelector("aside.pane-side")).not.toBeNull();
-        blockedDispose();
+        expect(ov.activeCard()).toBeNull();
+        expect(ov.sidebarOpen()).toBe(true);
+        dispose();
+        ov.dispose();
     });
 
     it("侧栏宽度夹紧、拖拽缩放、键盘调整、双击复位与 localStorage 持久化", () => {

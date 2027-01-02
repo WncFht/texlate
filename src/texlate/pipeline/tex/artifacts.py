@@ -13,6 +13,7 @@ from texlate.compile.align import (
     align_for_build,
     build_alignment,
 )
+from texlate.compile.bib import build_bib_json
 from texlate.compile.fix.fixloop import run_fixloop
 from texlate.compile.log.texlog import log_text_of, parse_comp_log
 from texlate.compile.project.layout import inject_anchor_preamble
@@ -595,6 +596,20 @@ async def package_and_publish(  # noqa: PLR0913 -- 修订版打包显式入参
         math_entries=math_entries,
         ph_frag_map=ph_frag_map,
     )
+    try:
+        await candidate_write(
+            build_bib_json,
+            build_dir / "bib.json",
+            zh_dir=zh_dir,
+            base_dir=base_dir,
+            refs_json_paths=(
+                build_dir / "zh.refs.json",
+                build_dir / "en.refs.json",
+            ),
+            main_rel=main_rel,
+        )
+    except Exception as e:  # noqa: BLE001 -- 文献索引构建失败不阻断产物发布
+        log.warning("bib.json build failed: %s", e)
     md_zip: Path | None = None
     if zh_pdf is None:
         md_zip = await candidate_write(build_md_zip, build_dir, chunk_rows)

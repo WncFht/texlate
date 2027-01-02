@@ -1,4 +1,4 @@
-// DomPane —— arxiv_html 链阅读窗格（复用 useChunkPaneHost，卡片统一经 overlayHost 渲染）。
+// DomPane —— arxiv_html 链阅读窗格（复用 useChunkPaneHost；单一悬停路由驱动统一 CiteCard 与 UsagesCard）。
 
 import {
     createEffect,
@@ -14,15 +14,20 @@ import { sanitizeDomHtml } from "../logic/markdown";
 import { linkifyArxivText } from "../logic/arxivLinkify";
 import { externalLinksBlank } from "../logic/paneUtils";
 import { forEachSliced } from "../logic/sync";
-import { attachHoverCard, type HoverCardCtl } from "../cards/PopoverCard";
 import {
-    attachUsages,
+    attachHoverCard,
+    clampRectToViewport,
+    type HoverCardCtl,
+} from "../cards/PopoverCard";
+import {
     buildUsageIndex,
+    fillPairZh,
+    totalUsageHits,
     usageDestOf,
     type UsageDest,
+    type UsageEntry,
     type UsageIndex,
     type UsageSite,
-    type UsagesCtl,
 } from "../cite/usages";
 import type { OverlayHost } from "../state/overlayHost";
 import type { DomPaneHandle } from "./handles";
@@ -51,6 +56,18 @@ export interface DomPaneProps {
 }
 
 const ARXIV_ORIGIN = "https://arxiv.org";
+const HOVER_USAGE_KINDS = new Set<UsageEntry["target"]["kind"]>([
+    "figure",
+    "table",
+    "bib",
+]);
+const TAP_USAGE_KINDS = new Set<UsageEntry["target"]["kind"]>([
+    "figure",
+    "table",
+    "bib",
+    "equation",
+    "theorem",
+]);
 
 function fixupRelativeUrls(root: HTMLElement): void {
     for (const el of root.querySelectorAll<HTMLElement>(
@@ -63,6 +80,11 @@ function fixupRelativeUrls(root: HTMLElement): void {
         }
     }
 }
+
+const targetRect = (host: HTMLElement) => {
+    const cap = host.querySelector("figcaption");
+    return clampRectToViewport((cap ?? host).getBoundingClientRect());
+};
 
 export default function DomPane(props: DomPaneProps) {
     const [phase, setPhase] = createSignal<"loading" | "ready" | "error">(
@@ -80,17 +102,16 @@ export default function DomPane(props: DomPaneProps) {
     });
 
     let usageIndex: UsageIndex | null = null;
-    let usagesCtl: UsagesCtl | null = null;
-    let citeHoverCtl: HoverCardCtl | null = null;
+    let hoverCtl: HoverCardCtl | null = null;
 
-    const isSideCiteOpen = () => {
+    const isSideCardOpen = () => {
         const cur = props.overlay?.activeCard();
-        return cur?.kind === "cite" && cur.side === props.side;
+        return cur != null && cur.side === props.side;
     };
 
     const closeCard = () => {
-        citeHoverCtl?.clearTimers();
-        if (isSideCiteOpen()) props.overlay?.closeCardForSide(props.side);
+        hoverCtl?.clearTimers();
+        if (isSideCardOpen()) props.overlay?.closeCardForSide(props.side);
     };
 
     const seqMap = createMemo(() => {
@@ -133,7 +154,6 @@ export default function DomPane(props: DomPaneProps) {
         const pair = host.capturePair(() => {
             if (record) props.onNavBegin?.();
             closeCard();
-            usagesCtl?.close();
             host.scrollToEl(el);
             host.flash(el);
         });
@@ -148,40 +168,79 @@ export default function DomPane(props: DomPaneProps) {
         const pair = host.capturePair(() => {
             props.onNavBegin?.();
             closeCard();
-            usagesCtl?.close();
             host.scrollToEl(el);
             host.flash(el);
         });
         props.onDestJump?.(usageDestOf(site), pair.pre, pair.post);
     };
 
-    const openDomCard = (a: Element, id: string, bibEl: HTMLElement) => {
+    const openUsages = (
+        target: Element | string | null,
+        anchor?: Element | null,
+    ): boolean => {
+        const ov = props.overlay;
+        if (!ov || !usageIndex) return false;
+        const entry =
+            typeof target === "string"
+                ? usageIndex.forId(target)
+                : usageIndex.forEl(target);
+        const hostEl = entry?.target.el ?? null;
+        if (!entry || !hostEl) return false;
+        const trig = (anchor ?? hostEl) as HTMLElement;
+        fillPairZh(entry, props.pairUsageIndex?.());
+        ov.setCard({
+            kind: "usages",
+            side: props.side,
+            via: "tap",
+            triggerEl: trig,
+            scrollEl: host.scrollEl,
+            rect:
+                anchor && anchor.isConnected
+                    ? (anchor.getClientRects()[0] ??
+                      anchor.getBoundingClientRect())
+                    : targetRect(hostEl),
+            entry,
+            onCardEnter: () => hoverCtl?.cardEnter(),
+            onCardLeave: () => hoverCtl?.cardLeave(),
+            onDismiss: () => hoverCtl?.reset(),
+            onJump: (s) => jumpToUsage(s),
+            onJumpTarget: () => {
+                const tg = entry.target;
+                if (tg.el?.isConnected) jumpToEl(tg.id, tg.el, true);
+            },
+        });
+        hoverCtl?.markOpened(trig, hostEl);
+        return true;
+    };
+
+    const openDomCard = (
+        a: Element,
+        id: string,
+        bibEl: HTMLElement,
+        via: "hover" | "tap" | "focus" | "cmd" = "tap",
+    ) => {
         const ov = props.overlay;
         if (!ov) return;
-        usagesCtl?.close();
-        const clone = bibEl.cloneNode(true) as HTMLElement;
-        clone.removeAttribute("id");
-        for (const n of clone.querySelectorAll("[id]")) n.removeAttribute("id");
-        for (const n of clone.querySelectorAll("a")) n.removeAttribute("href");
-        citeHoverCtl?.markOpened(a);
         const uEntry = usageIndex?.forEl(bibEl);
         const token = ov.setCard({
             kind: "cite",
             side: props.side,
+            via,
+            triggerEl: a,
+            scrollEl: host.scrollEl,
             rect: a.getClientRects()[0] ?? a.getBoundingClientRect(),
-            dest: id,
-            keepKey: id,
-            clone,
-            onCardEnter: () => citeHoverCtl?.cardEnter(),
-            onCardLeave: () => citeHoverCtl?.cardLeave(),
-            onClose: (rf) => citeHoverCtl?.close(rf),
-            onShowUsages: uEntry ? () => usagesCtl?.openFor(bibEl) : undefined,
-            usagesCount: uEntry?.sites.length,
+            refKey: id,
+            onCardEnter: () => hoverCtl?.cardEnter(),
+            onCardLeave: () => hoverCtl?.cardLeave(),
+            onDismiss: () => hoverCtl?.reset(),
+            onShowUsages: uEntry ? () => openUsages(bibEl, a) : undefined,
+            usagesCount: () => (uEntry ? totalUsageHits(uEntry) : undefined),
             onJump: () => {
                 ov.closeCardByToken(token);
                 jumpToEl(id, bibEl, true);
             },
         });
+        hoverCtl?.markOpened(a);
     };
 
     const sectionTitleHit = (hostEl: Element, el: Element) => {
@@ -203,8 +262,17 @@ export default function DomPane(props: DomPaneProps) {
             );
             return el ? jumpToEl(id, el, true) : null;
         },
-        openUsagesFor: (target, anchor) =>
-            usagesCtl?.openFor(target, anchor) ?? false,
+        openCiteCard: (anchor) => {
+            const a = anchorOf(anchor);
+            if (!a) return false;
+            const hit = anchorTarget(a);
+            if (!hit) return false;
+            const bib = bibOf(hit.el);
+            if (!bib) return false;
+            openDomCard(a, hit.id, bib, "cmd");
+            return true;
+        },
+        openUsagesFor: (target, anchor) => openUsages(target, anchor),
         usageIndex: () => usageIndex ?? undefined,
         mirrorDest: (dest) => {
             const body = host.bodyEl;
@@ -254,7 +322,7 @@ export default function DomPane(props: DomPaneProps) {
                     openDomCard(a, hit.id, bib);
                     return true;
                 }
-                return usagesCtl?.openFor(hit.el, a) ?? false;
+                return openUsages(hit.el, a);
             }
             const entry = usageIndex?.forEl(el);
             const targetEl = entry?.target.el ?? null;
@@ -264,7 +332,7 @@ export default function DomPane(props: DomPaneProps) {
                 !sectionTitleHit(targetEl, el)
             )
                 return false;
-            return usagesCtl?.openFor(el, el) ?? false;
+            return openUsages(el, el);
         },
         inspectDestAt: (x, y) => {
             const body = host.bodyEl;
@@ -291,6 +359,21 @@ export default function DomPane(props: DomPaneProps) {
     let disposed = false;
     let readyReported = false;
     let ac: AbortController | null = null;
+
+    const armTargets = (root: HTMLElement) => {
+        if (!usageIndex) return;
+        for (const e of usageIndex.entries) {
+            const el = e.target.el;
+            if (!el || !root.contains(el)) continue;
+            if (
+                HOVER_USAGE_KINDS.has(e.target.kind) ||
+                TAP_USAGE_KINDS.has(e.target.kind)
+            ) {
+                if (el.tabIndex < 0) el.tabIndex = 0;
+                el.classList.add("insp-t");
+            }
+        }
+    };
 
     const load = async (): Promise<boolean> => {
         const body = host.bodyEl;
@@ -325,7 +408,7 @@ export default function DomPane(props: DomPaneProps) {
             host.geom.rebind();
             usageIndex = buildUsageIndex(body, { seqOf });
             props.onUsageIndex?.(usageIndex);
-            usagesCtl?.armTargets(body);
+            armTargets(body);
             setPhase("ready");
             if (!readyReported) {
                 readyReported = true;
@@ -368,77 +451,77 @@ export default function DomPane(props: DomPaneProps) {
         const body = host.bodyEl;
         if (!scroller || !body) return;
 
-        usagesCtl = attachUsages(
-            { el: scroller, bodyEl: () => body },
-            {
-                source: () => usageIndex ?? undefined,
-                pairIndex: () => props.pairUsageIndex?.(),
-                onWillOpen: closeCard,
-                open: (p) => {
-                    props.overlay?.setCard({
-                        kind: "usages",
-                        side: props.side,
-                        rect: p.rect,
-                        entry: p.entry,
-                        onCardEnter: () => usagesCtl?.cardEnter(),
-                        onCardLeave: () => usagesCtl?.cardLeave(),
-                        onClose: (rf) => usagesCtl?.close(rf),
-                        onJump: (s) => jumpToUsage(s),
-                        onJumpTarget: () => {
-                            const tg = p.entry.target;
-                            if (tg.el?.isConnected)
-                                jumpToEl(tg.id, tg.el, true);
-                        },
-                    });
-                },
-                close: () => {
-                    if (props.overlay?.activeCard()?.kind === "usages") {
-                        props.overlay.closeCardForSide(props.side);
-                    }
-                },
-            },
-        );
+        type DomHoverHit =
+            | { lane: "bib"; a: Element; id: string; bib: HTMLElement }
+            | { lane: "usage"; entry: UsageEntry };
 
-        type BibHit = { a: Element; id: string; bib: HTMLElement };
-        citeHoverCtl = attachHoverCard<BibHit>({
+        hoverCtl = attachHoverCard<DomHoverHit>({
             surfaceEl: body,
             hostEl: scroller,
-            scrollEl: scroller,
             cardSel: ".reader-pop",
             focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
-            isOpen: isSideCiteOpen,
-            resolve(target) {
+            overlay: props.overlay,
+            isOpen: isSideCardOpen,
+            resolve(target, via, isTouch) {
                 const a = anchorOf(target);
-                if (!a) return null;
-                const hit = anchorTarget(a);
-                if (!hit) return null;
-                const bib = bibOf(hit.el);
-                if (!bib) return null;
-                return { key: a, payload: { a, id: hit.id, bib } };
+                if (a) {
+                    const hit = anchorTarget(a);
+                    if (!hit) return null;
+                    const bib = bibOf(hit.el);
+                    if (!bib) return null;
+                    return {
+                        key: a,
+                        payload: { lane: "bib", a, id: hit.id, bib },
+                    };
+                }
+                const entry = usageIndex?.forEl(target as Element | null);
+                const hostEl = entry?.target.el ?? null;
+                if (!entry || !hostEl) return null;
+                const allowed =
+                    via === "tap" && isTouch
+                        ? TAP_USAGE_KINDS
+                        : HOVER_USAGE_KINDS;
+                if (!allowed.has(entry.target.kind)) return null;
+                return { key: hostEl, payload: { lane: "usage", entry } };
             },
-            onOpen(hit) {
-                openDomCard(hit.a, hit.id, hit.bib);
+            onOpen(hit, trig, via) {
+                if (hit.lane === "bib") {
+                    openDomCard(hit.a, hit.id, hit.bib, via);
+                    return;
+                }
+                const hostEl = hit.entry.target.el;
+                if (hostEl) openUsages(hostEl, trig);
             },
             onClose: closeCard,
-            onClick(e, isTouch) {
+            onClick(e, isTouch, hit) {
                 const a = anchorOf(e.target);
                 if (!a) {
-                    if (isSideCiteOpen()) closeCard();
+                    if (isTouch && hit?.payload.lane === "usage") {
+                        return false;
+                    }
+                    if (
+                        !hit &&
+                        e.target instanceof Element &&
+                        props.overlay?.matchesTrigger(e.target, isTouch)
+                    ) {
+                        return true;
+                    }
+                    if (isSideCardOpen()) closeCard();
                     return true;
                 }
                 e.preventDefault();
-                const hit = anchorTarget(a);
-                if (!hit) {
-                    if (isSideCiteOpen()) closeCard();
+                const targetHit = anchorTarget(a);
+                if (!targetHit) {
+                    if (isSideCardOpen()) closeCard();
                     return true;
                 }
-                const bib = bibOf(hit.el);
+                const bib = bibOf(targetHit.el);
                 if (isTouch && e.detail !== 0 && bib) {
-                    citeHoverCtl?.clearTimers();
-                    openDomCard(a, hit.id, bib);
+                    hoverCtl?.clearTimers();
+                    openDomCard(a, targetHit.id, bib, "tap");
                     return true;
                 }
-                jumpToEl(hit.id, hit.el, true);
+                jumpToEl(targetHit.id, targetHit.el, true);
                 return true;
             },
         });
@@ -449,10 +532,8 @@ export default function DomPane(props: DomPaneProps) {
     onCleanup(() => {
         disposed = true;
         ac?.abort();
-        usagesCtl?.dispose();
-        usagesCtl = null;
-        citeHoverCtl?.dispose();
-        citeHoverCtl = null;
+        hoverCtl?.dispose();
+        hoverCtl = null;
         props.overlay?.closeCardForSide(props.side);
         props.onUsageIndex?.(null);
         usageIndex = null;

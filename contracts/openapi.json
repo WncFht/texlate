@@ -347,6 +347,102 @@
         "title": "AxSummary",
         "type": "object"
       },
+      "BibDoc": {
+        "description": "``GET /api/task/{task_id}/bib`` 响应及 ``bib.json`` 产物契约。",
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/BibEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "has_bib_src": {
+            "title": "Has Bib Src",
+            "type": "boolean"
+          },
+          "source": {
+            "enum": [
+              "bbl",
+              "biblatex",
+              "tex_bibitem",
+              "bib",
+              "html",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "source",
+          "has_bib_src",
+          "entries"
+        ],
+        "title": "BibDoc",
+        "type": "object"
+      },
+      "BibEntry": {
+        "description": "``bib.json`` 单条权威参考文献记录（数组序即文献表序）。",
+        "properties": {
+          "arxivId": {
+            "title": "Arxivid",
+            "type": "string"
+          },
+          "authors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Authors",
+            "type": "array"
+          },
+          "doi": {
+            "title": "Doi",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "venue": {
+            "title": "Venue",
+            "type": "string"
+          },
+          "year": {
+            "title": "Year",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "text"
+        ],
+        "title": "BibEntry",
+        "type": "object"
+      },
       "ChannelInput": {
         "description": "写入路径的单条渠道输入模型（``PUT /api/channels`` 与 ``ChannelStore.save`` 入参）。",
         "properties": {
@@ -1632,66 +1728,29 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
-      "KeptRef": {
-        "additionalProperties": true,
-        "description": "按任务持久化的自包含收藏文献快照。",
-        "properties": {
-          "arxivId": {
-            "title": "Arxivid",
-            "type": "string"
-          },
-          "doi": {
-            "title": "Doi",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "meta": {
-            "$ref": "#/components/schemas/RefMeta"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "title": "KeptRef",
-        "type": "object"
-      },
       "KeptRefPutRequest": {
-        "description": "``PUT /api/task/{task_id}/refs/kept`` 请求体（``payload=null`` 表示取消收藏）。",
+        "description": "``PUT /api/task/{task_id}/refs/kept`` 请求体。",
         "properties": {
+          "kept": {
+            "title": "Kept",
+            "type": "boolean"
+          },
           "key": {
             "maxLength": 160,
             "minLength": 1,
             "title": "Key",
             "type": "string"
-          },
-          "payload": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/KeptRef"
-              },
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Payload"
           }
         },
         "required": [
-          "key"
+          "key",
+          "kept"
         ],
         "title": "KeptRefPutRequest",
         "type": "object"
       },
       "KeptRefStatusResponse": {
-        "description": "收藏写入或删除操作的状态确认响应。",
+        "description": "收藏写入操作的状态确认响应。",
         "properties": {
           "kept": {
             "title": "Kept",
@@ -1707,24 +1766,16 @@
       "KeptRefsResponse": {
         "description": "``GET /api/task/{task_id}/refs/kept`` 响应。",
         "properties": {
-          "kept": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/KeptRef"
-                },
-                {
-                  "additionalProperties": true,
-                  "type": "object"
-                }
-              ]
+          "keys": {
+            "items": {
+              "type": "string"
             },
-            "title": "Kept",
-            "type": "object"
+            "title": "Keys",
+            "type": "array"
           }
         },
         "required": [
-          "kept"
+          "keys"
         ],
         "title": "KeptRefsResponse",
         "type": "object"
@@ -2338,6 +2389,10 @@
           "alignment": {
             "$ref": "#/components/schemas/Alignment"
           },
+          "bib_url": {
+            "title": "Bib Url",
+            "type": "string"
+          },
           "documents": {
             "$ref": "#/components/schemas/ReaderDocuments"
           },
@@ -2434,28 +2489,6 @@
         "title": "ReadingState",
         "type": "object"
       },
-      "RefLookupItem": {
-        "description": "提交给 ``POST /api/refs/lookup`` 的单条引用线索。",
-        "properties": {
-          "arxivId": {
-            "title": "Arxivid",
-            "type": "string"
-          },
-          "doi": {
-            "title": "Doi",
-            "type": "string"
-          },
-          "key": {
-            "title": "Key",
-            "type": "string"
-          }
-        },
-        "required": [
-          "key"
-        ],
-        "title": "RefLookupItem",
-        "type": "object"
-      },
       "RefMeta": {
         "description": "远端解析得到的参考文献元数据。",
         "properties": {
@@ -2498,26 +2531,8 @@
         "title": "RefMeta",
         "type": "object"
       },
-      "RefsLookupRequest": {
-        "description": "``POST /api/refs/lookup`` 请求体。",
-        "properties": {
-          "refs": {
-            "items": {
-              "$ref": "#/components/schemas/RefLookupItem"
-            },
-            "maxItems": 400,
-            "title": "Refs",
-            "type": "array"
-          }
-        },
-        "required": [
-          "refs"
-        ],
-        "title": "RefsLookupRequest",
-        "type": "object"
-      },
-      "RefsLookupResponse": {
-        "description": "``POST /api/refs/lookup`` 响应。",
+      "RefsMetaResponse": {
+        "description": "``GET /api/task/{task_id}/refs/meta`` 响应。",
         "properties": {
           "degraded": {
             "default": false,
@@ -2535,7 +2550,7 @@
         "required": [
           "meta"
         ],
-        "title": "RefsLookupResponse",
+        "title": "RefsMetaResponse",
         "type": "object"
       },
       "RegionCoord": {
@@ -4717,44 +4732,6 @@
         "summary": "Health"
       }
     },
-    "/api/refs/lookup": {
-      "post": {
-        "operationId": "refs_lookup_api_refs_lookup_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RefsLookupRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/RefsLookupResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Refs Lookup"
-      }
-    },
     "/api/settings": {
       "get": {
         "description": "public_settings：server 摘部署拓扑键。",
@@ -4960,6 +4937,56 @@
           }
         },
         "summary": "Align Get"
+      }
+    },
+    "/api/task/{task_id}/bib": {
+      "get": {
+        "description": "返回权威参考文献索引 ``bib.json``（冷旧任务懒建并单飞，版本不符 409）。",
+        "operationId": "task_bib_get_api_task__task_id__bib_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Version",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BibDoc"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Task Bib Get"
       }
     },
     "/api/task/{task_id}/cancel": {
@@ -5332,7 +5359,7 @@
     },
     "/api/task/{task_id}/refs.bib": {
       "get": {
-        "description": "``.bib`` 导出：Lane A verbatim + Lane B 远端 + Lane C 合成。\n\n``?keys=a,b`` 显式子集；缺省=kept 全集（无 kept 则全可解 key）；\n``?all=1`` 无视 kept 出全量。超 ``_MAX_REFS`` 截短 +\n``X-Refs-Truncated``；远端降级数 ``X-Refs-Degraded`` + 文件头注释；\n``?download=1`` 附 ``Content-Disposition``。绝不 502。",
+        "description": "``.bib`` 导出：基于 ``bib.json`` + 按需原始 ``.bib`` + 远端解析 + 元数据合成（绝不 502）。",
         "operationId": "refs_bib_api_task__task_id__refs_bib_get",
         "parameters": [
           {
@@ -5370,6 +5397,7 @@
     },
     "/api/task/{task_id}/refs/kept": {
       "get": {
+        "description": "返回任务收藏引用键列表（旧前缀键如 ``bib.bib20`` 按 ``bib.json`` 自动映射）。",
         "operationId": "refs_kept_list_api_task__task_id__refs_kept_get",
         "parameters": [
           {
@@ -5407,6 +5435,7 @@
         "summary": "Refs Kept List"
       },
       "put": {
+        "description": "幂等写入或取消收藏引用键（复用既有 ``kept_refs`` 表，零数据库迁移）。",
         "operationId": "refs_kept_put_api_task__task_id__refs_kept_put",
         "parameters": [
           {
@@ -5454,9 +5483,10 @@
         "summary": "Refs Kept Put"
       }
     },
-    "/api/task/{task_id}/refs/kept/{key}": {
-      "delete": {
-        "operationId": "refs_kept_delete_api_task__task_id__refs_kept__key__delete",
+    "/api/task/{task_id}/refs/meta": {
+      "get": {
+        "description": "按任务单飞批拉 S2（450/批）+ Crossref 兜底元数据（无 400 上限，防负缓存投毒）。",
+        "operationId": "task_refs_meta_api_task__task_id__refs_meta_get",
         "parameters": [
           {
             "in": "path",
@@ -5466,15 +5496,6 @@
               "title": "Task Id",
               "type": "string"
             }
-          },
-          {
-            "in": "path",
-            "name": "key",
-            "required": true,
-            "schema": {
-              "title": "Key",
-              "type": "string"
-            }
           }
         ],
         "responses": {
@@ -5482,7 +5503,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/KeptRefStatusResponse"
+                  "$ref": "#/components/schemas/RefsMetaResponse"
                 }
               }
             },
@@ -5499,7 +5520,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Refs Kept Delete"
+        "summary": "Task Refs Meta"
       }
     },
     "/api/task/{task_id}/retry": {

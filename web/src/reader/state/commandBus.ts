@@ -3,8 +3,8 @@
 // 所有浮层信号与 EscStack 均归 overlayHost 单源托管，本模块零重复弹层信号。
 
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
-import { api, type DualChunk, type KeptRef } from "../../api/client";
-import { isArxivHref, isSameArxiv, parseArxivId } from "../../arxivId";
+import { api, type DualChunk } from "../../api/client";
+import { canonArxivKey, isArxivHref, isSameArxiv, parseArxivId } from "../../arxivId";
 import { refViewOf } from "../../library";
 import { settingsStore } from "../../stores/settings";
 import { taskStore } from "../../stores/tasks";
@@ -16,7 +16,7 @@ import { cleanPdfCopyText, unmaskPlainChunk } from "../logic/cleanCopyText";
 import { capturePos } from "../logic/sync";
 import { resolveGeomapMath } from "../cite/copyLatex";
 import type { PagePoint } from "../pdf/pdfSentOverlay";
-import type { BibEntry } from "../cite/citations";
+import { canonCiteKey, type BibEntry } from "../cite/citations";
 import {
     createCiteTranslate,
     type CiteSubmitOutcome,
@@ -85,42 +85,7 @@ export function createCommandBus(
     const reg = new Registry<CmdCtx>();
     registerCommands(reg);
 
-    // ---------- 引用条目解析与跳链 ----------
-    const citeLookup = (bibkey: string | null): BibEntry | undefined =>
-        !bibkey
-            ? undefined
-            : (store.citeIndex().lookup(bibkey) ??
-              store.citeIndex().lookup(bibkey.replace(/^bib\./, "")) ??
-              store.citeIndex().lookup(`cite.${bibkey}`));
-
-    const citeEntryOf = (
-        cite: HitCtx["cite"],
-    ): Pick<BibEntry, "label" | "text" | "arxivId" | "doi"> => {
-        const e = citeLookup(cite.bibkey);
-        return (
-            e ?? {
-                label: "",
-                text: cite.entryText ?? "",
-                arxivId: cite.arxivId ?? undefined,
-                doi: cite.doi ?? undefined,
-            }
-        );
-    };
-
-    const citeKeyOf = (cite: HitCtx["cite"]): string =>
-        citeLookup(cite.bibkey)?.key ?? cite.bibkey ?? cite.targetId ?? "";
-
-    const citeKeepPayload = (cite: HitCtx["cite"]): KeptRef => {
-        const e = citeEntryOf(cite);
-        return {
-            label: e.label || undefined,
-            text: e.text || undefined,
-            arxivId: e.arxivId,
-            doi: e.doi,
-            meta: store.citeMeta(citeKeyOf(cite)),
-        };
-    };
-
+    // ---------- 引用跳链 ----------
     const jumpToCite = (hit: HitCtx) => {
         const side = store.sideOfHit(hit);
         const h = store.handles()[side];
@@ -146,32 +111,63 @@ export function createCommandBus(
         }
     };
 
-    const openMenuCard = (hit: HitCtx) => {
+    const openCiteCardForHit = (hit: HitCtx) => {
         const a = hit.cite.anchorEl;
         if (!a) return;
+        const side = store.sideOfHit(hit);
+        const h = store.handles()[side];
+        if (h?.openCiteCard?.(a)) return;
+        const refKey = hit.cite.bibkey ?? hit.cite.targetId;
+        if (!refKey) return;
         const rect = a.getClientRects()[0] ?? a.getBoundingClientRect();
-        const key = citeKeyOf(hit.cite);
-        const base = citeEntryOf(hit.cite);
-        const entry: BibEntry = citeLookup(hit.cite.bibkey) ?? {
-            key,
-            order: 0,
-            label: base.label,
-            text: base.text,
-            arxivId: base.arxivId,
-            doi: base.doi,
-        };
         overlay.setCard({
             kind: "cite",
-            side: store.sideOfHit(hit),
+            side,
+            via: "cmd",
+            triggerEl: a,
+            scrollEl: h?.el ?? null,
             rect,
-            dest: hit.cite.targetId ?? undefined,
-            entry,
-            keepKey: key,
+            refKey,
             onJump: () => {
                 overlay.closeCard();
                 jumpToCite(hit);
             },
         });
+    };
+
+    const jumpToRefKey = (rawKey: string) => {
+        const key = rawKey.trim();
+        if (!key) return;
+        const h = store.handles()[store.active()];
+        overlay.setRefsOpen(false);
+        if (!h) return;
+        if (h.kind === "pdf") {
+            const dests = h.dests();
+            const bare = canonCiteKey(key);
+            const cands = [`bib.${bare}`, `cite.${bare}`, bare, key];
+            const dest = cands.find((d) => dests.has(d)) ?? `bib.${bare}`;
+            h.goToDest(dest, "link");
+            return;
+        }
+        if (h.kind === "dom") {
+            if (!h.gotoAnchor(key)) h.gotoAnchor(`bib.${key}`);
+            return;
+        }
+        const esc = key.replace(/(["\\])/g, "\\$1");
+        const anchor = h.bodyEl?.querySelector<HTMLElement>(
+            `[data-bib-key="${esc}"]`,
+        );
+        if (anchor) {
+            nav.onNavBegin();
+            const pre = capturePos(h);
+            anchor.scrollIntoView({ block: "center" });
+            anchor.classList.remove("cite-flash");
+            void anchor.offsetWidth;
+            anchor.classList.add("cite-flash");
+            nav.onDestJump(store.active(), key, pre, capturePos(h));
+            return;
+        }
+        h.mirrorDest(key);
     };
 
     // ---------- cite-translate 编排 ----------
@@ -202,11 +198,24 @@ export function createCommandBus(
     });
 
     const refsCount = (): number => {
-        let n = 0;
-        for (const entry of store.citeIndex().entries()) {
-            if (entry.arxivId ?? store.citeMeta(entry.key)?.arxivId) n++;
+        const seen = new Set<string>();
+        for (const entry of store.bibIndex().entries()) {
+            const id = store.citeMeta(entry.key)?.arxivId ?? entry.arxivId;
+            if (!id) continue;
+            seen.add(canonArxivKey(id) || id.toLowerCase());
         }
-        return n;
+        return seen.size;
+    };
+
+    let pendingAuthTaskId: string | null = null;
+    const openTranslateAuth = (taskId: string) => {
+        pendingAuthTaskId = taskId;
+        overlay.setRefsOpen(true);
+    };
+    const consumePendingAuthTaskId = () => {
+        const id = pendingAuthTaskId;
+        pendingAuthTaskId = null;
+        return id;
     };
 
     const translateEntry = (
@@ -275,12 +284,30 @@ export function createCommandBus(
     const copyLatex = createCopyLatexHost({
         store,
         reg,
-        setLatexCard: (v) =>
-            v
-                ? overlay.setCard({ kind: "latex", ...v })
-                : overlay.closeCardIf("latex"),
+        setLatexCard: (v) => {
+            if (!v) {
+                overlay.closeCardIf("latex");
+                return;
+            }
+            const side = v.side ?? store.active();
+            const h = store.handles()[side];
+            const returnFocusEl =
+                h?.kind === "pdf"
+                    ? (h.session?.viewer.container ?? h.el)
+                    : (h?.el ?? null);
+            overlay.setCard({
+                kind: "latex",
+                via: "cmd",
+                scrollEl: h?.el ?? refs.panesEl() ?? null,
+                triggerEl: null,
+                returnFocusEl,
+                ...v,
+                side,
+            });
+        },
         chunkOf: (key) => store.dualByKey().get(key),
         hasOpenCard: () => overlay.hasOpenCard(),
+        isClickSuppressed: overlay.isClickSuppressed,
     });
 
     // ---------- 查找开关 ----------
@@ -378,7 +405,7 @@ export function createCommandBus(
             pdfPos,
             pending: store.retxPending,
             chunkText,
-            citeIndex: store.citeIndex(),
+            citeIndex: store.bibIndex(),
             currentArxivId: store.core()?.arxiv_id ?? null,
             dests: pdf?.dests(),
             normalizePdfText: pdf?.session
@@ -418,7 +445,7 @@ export function createCommandBus(
 
     const depsFor = (hit: HitCtx): CmdDeps => ({
         openFind: (q) => openFind(q),
-        citeCard: () => openMenuCard(hit),
+        citeCard: () => openCiteCardForHit(hit),
         citeJump: () => jumpToCite(hit),
         retranslate: (seq) => {
             void store.retranslateChunk(seq);
@@ -517,13 +544,12 @@ export function createCommandBus(
         close: () => collapseSelection(document),
     });
 
-    const barSuppressed = () =>
-        overlay.escStack.isOpen("lightbox") ||
-        overlay.escStack.isOpen("card") ||
-        overlay.escStack.isOpen("refs") ||
-        overlay.escStack.isOpen("help");
-
-    const cursorSuppressed = () => overlay.hasBlockingLayer();
+    const barSuppressed = () => overlay.isSuppressed("floatbar");
+    const cursorSuppressed = () => overlay.isSuppressed("cursor");
+    let inspCtl: { disarm(): void; dispose(): void } | null = null;
+    createEffect(() => {
+        if (overlay.isSuppressed("inspect")) inspCtl?.disarm();
+    });
 
     // ---------- 句游标宿主（DOM 走哨兵分句，PDF 单轨直读 SentMapIndex） ----------
     const dualChunkOf = (seq: number): DualChunk | undefined =>
@@ -571,23 +597,33 @@ export function createCommandBus(
             if (via === "hover" && cur && cur.kind !== "arxiv") {
                 return;
             }
+            const rawSide = trigger.closest(".pane")?.getAttribute("data-side");
+            const side =
+                rawSide === "original" || rawSide === "translated"
+                    ? rawSide
+                    : undefined;
             overlay.setCard({
                 kind: "arxiv",
+                side,
                 id,
+                via: via ?? "tap",
+                triggerEl: trigger,
+                scrollEl: el,
                 rect:
                     trigger.getClientRects()[0] ??
                     trigger.getBoundingClientRect(),
                 onCardEnter: () => arxivHoverCtl?.cardEnter(),
                 onCardLeave: () => arxivHoverCtl?.cardLeave(),
-                onClose: (rf) => arxivHoverCtl?.close(rf),
+                onDismiss: () => arxivHoverCtl?.reset(),
             });
+            arxivHoverCtl?.markOpened(trigger);
         };
         const ctl = attachHoverCard<string>({
             surfaceEl: el,
             hostEl: el,
-            scrollEl: el,
             cardSel: ".reader-pop",
             focusableInCardSel: ".reader-pop button, .reader-pop a[href]",
+            overlay,
             isOpen: () => overlay.activeCard()?.kind === "arxiv",
             resolve(target, via) {
                 const cur = overlay.activeCard();
@@ -622,8 +658,7 @@ export function createCommandBus(
                     e.preventDefault();
                     e.stopPropagation();
                     ctl.clearTimers();
-                    ctl.markOpened(hit.key);
-                    openArxivCard(hit.payload, hit.key);
+                    openArxivCard(hit.payload, hit.key, "tap");
                 }
                 return true;
             },
@@ -713,6 +748,8 @@ export function createCommandBus(
                     !!(tgt as Element | null)?.closest?.(
                         "a[href^='#bib.'], a[href^='#cite.'], a.cite-ref, .ltx_cite",
                     ),
+                canFind: () => store.mode() !== "guide",
+                cardKind: () => overlay.activeCard()?.kind,
             },
             { stack: overlay.escStack },
         );
@@ -721,6 +758,7 @@ export function createCommandBus(
             rootEl: () => refs.panesEl(),
             handleOf: (side) => store.handles()[side],
             hasLiveSelection: () => hasLiveSelection(document),
+            enabled: () => !overlay.isSuppressed("inspect"),
             mirror: (dst, dest) =>
                 nav.mirrorTo(dst, dest, 2, {
                     srcSide: other(dst),
@@ -732,11 +770,13 @@ export function createCommandBus(
                 copyLatex.hoverMathAt(el, side, x, y),
             clearMathHover: () => copyLatex.clearMathHover(),
         });
+        inspCtl = insp;
 
         onCleanup(() => {
             detachMath();
             keys.dispose();
             insp.dispose();
+            if (inspCtl === insp) inspCtl = null;
         });
     });
 
@@ -756,18 +796,24 @@ export function createCommandBus(
         closeFind,
         closeArxivCard,
         copiedCharsMsg: copyLatex.copiedCharsMsg,
-        citeEntryOf,
-        citeKeyOf,
-        citeKeepPayload,
         jumpToCite,
         ct,
-        refsTotal: () => store.citeIndex().size,
+        openTranslateAuth,
+        refsTotal: () => store.bibIndex().size,
         refsCount,
         translateEntry,
         refsPanelProps: () => ({
-            entries: store.citeIndex().entries(),
+            entries: store.bibIndex().entries(),
             meta: store.citeMeta,
+            keptKeys: store.keptKeys,
+            onToggleKeep: store.toggleKeep,
+            exportBibUrl: (opts?: { all?: boolean; keys?: string[] }) =>
+                api.refsBibUrl(store.taskId(), { ...opts, download: true }),
+            onOpen: store.ensureRefMeta,
+            consumePendingAuthTaskId,
             ct,
+            active: () => overlay.topModal() === "refs",
+            onJumpRef: jumpToRefKey,
             dismissRef: overlay.setRefsDismiss,
         }),
         barItemsFor,

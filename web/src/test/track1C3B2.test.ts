@@ -71,7 +71,7 @@ beforeEach(() => {
         .mockResolvedValue(snap("t_load", { status: "done" }));
     mocks.reader.mockReset().mockImplementation(() => new Promise(() => {}));
     mocks.files.mockReset().mockResolvedValue({ artifacts: {} });
-    mocks.refsKept.mockReset().mockResolvedValue({ kept: {} });
+    mocks.refsKept.mockReset().mockResolvedValue({ keys: [] });
     mocks.refsLookup.mockReset().mockResolvedValue({ meta: {} });
     mocks.putPosition.mockReset().mockResolvedValue(undefined);
 });

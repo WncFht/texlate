@@ -553,7 +553,7 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(  # noqa: C9
         assert r_ov.json()["summary"] == "plain-string-not-object"
         assert r_ov.json()["citations"] == ["raw-citation-string"]
 
-        # Arbitrary client-persisted kept-ref dict round-trips without 500
+        # New lean kept_refs endpoint stores only canonical key flags (zero fat snapshots)
         tid = "t_0011223344556677"
 
         def _seed_task() -> None:
@@ -566,16 +566,12 @@ def test_discover_and_kept_refs_tolerate_arbitrary_json_without_500(  # noqa: C9
             )
 
         client.portal.call(_seed_task)
-        weird_payload = {
-            "label": 1,
-            "meta": {"year": "2024"},
-            "extra_list": [True, None],
-        }
         r_put = client.put(
             f"/api/task/{tid}/refs/kept",
-            json={"key": "k1", "payload": weird_payload},
+            json={"key": "k1", "kept": True},
         )
         assert r_put.status_code == HTTPStatus.OK
+        assert r_put.json() == {"kept": True}
         r_get = client.get(f"/api/task/{tid}/refs/kept")
         assert r_get.status_code == HTTPStatus.OK
-        assert r_get.json() == {"kept": {"k1": weird_payload}}
+        assert r_get.json() == {"keys": ["k1"]}

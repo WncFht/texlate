@@ -1,6 +1,5 @@
-// RefsPanel —— 文献表抽屉面板。
-// 样式全部收进 styles/cite.css（零内联样式），文案直读 t.cite.* / t.citeTran.*，
-// Esc 塌层经 onRegisterDismiss 接入单一 EscStack（零独立 document keydown 监听）。
+// RefsPanel —— 文献表抽屉面板（集成 keptKeys 过滤/收藏星标、.bib 导出与 canonArxivKey 去重）。
+// Esc 塌层经 onRegisterDismiss 接入单一 EscStack。
 
 import {
     createMemo,
@@ -11,6 +10,7 @@ import {
     Show,
 } from "solid-js";
 import { api, apiErrText, type TaskRow } from "../../api/client";
+import { canonArxivKey } from "../../arxivId";
 import { taskStore } from "../../stores/tasks";
 import { toast } from "../../stores/toastStore";
 import {
@@ -25,22 +25,43 @@ import type { BibEntry, RefMeta } from "../cite/citations";
 import Icon from "../../components/Icon";
 import Link from "../../components/Link";
 import { RefTaskChip } from "../../components/RefTaskChip";
+import { useFocusScope } from "../logic/focusScope";
 import { hrefOf } from "../../router";
 import { fmt, t } from "../../i18n";
-
-// ================================================================ RefsPanel
 
 interface Props {
     entries: BibEntry[];
     meta?(key: string): RefMeta | undefined;
+    keptKeys?: () => ReadonlySet<string>;
+    onToggleKeep?(key: string): void;
+    exportBibUrl?(opts?: { all?: boolean; keys?: string[] }): string;
+    onOpen?(): void;
+    consumePendingAuthTaskId?(): string | null;
     ct: CiteTranslate;
+    active?: () => boolean;
+    onJumpRef?(key: string): void;
     onClose(): void;
     /** 向宿主 EscStack 暴露单层塌陷回调：confirm → authBox → close */
     dismissRef?(fn: (() => void) | null): void;
 }
 
 const entryArxiv = (e: BibEntry, meta: Props["meta"]): string | undefined =>
-    e.arxivId ?? meta?.(e.key)?.arxivId;
+    meta?.(e.key)?.arxivId ?? e.arxivId;
+
+const entryTitle = (e: BibEntry, meta: Props["meta"]): string | undefined =>
+    meta?.(e.key)?.title ?? e.title;
+
+const entrySub = (e: BibEntry, meta: Props["meta"]): string => {
+    const m = meta?.(e.key);
+    const authors = m?.authors?.length ? m.authors : (e.authors ?? []);
+    const authStr =
+        authors.length > 0
+            ? `${authors.slice(0, 3).join(", ")}${authors.length > 3 ? " et al." : ""}`
+            : "";
+    const venue = m?.venue ?? e.venue;
+    const year = m?.year ?? e.year;
+    return [authStr, venue, year ? String(year) : ""].filter(Boolean).join(" · ");
+};
 
 export default function RefsPanel(props: Props) {
     const [confirm, setConfirm] = createSignal<PreflightBuckets | null>(null);
@@ -51,21 +72,34 @@ export default function RefsPanel(props: Props) {
     } | null>(null);
     const [authBusy, setAuthBusy] = createSignal(false);
     const [query, setQuery] = createSignal("");
+    const [tab, setTab] = createSignal<"all" | "kept">("all");
     let panelEl!: HTMLDivElement;
 
+    const keptSet = () => props.keptKeys?.() ?? new Set<string>();
+    const keptCount = () => keptSet().size;
+
     const filteredEntries = createMemo(() => {
+        const base =
+            tab() === "kept"
+                ? props.entries.filter((e) => keptSet().has(e.key))
+                : props.entries;
         const q = query().trim().toLowerCase();
-        if (!q) return props.entries;
-        return props.entries.filter((e) => {
+        if (!q) return base;
+        return base.filter((e) => {
             const m = props.meta?.(e.key);
             const hay = [
                 e.label,
                 e.text,
+                e.title,
+                e.venue,
                 e.arxivId,
                 e.doi,
+                ...(e.authors ?? []),
                 m?.title,
+                m?.venue,
                 m?.arxivId,
                 m?.doi,
+                ...(m?.authors ?? []),
             ]
                 .filter(Boolean)
                 .join(" ")
@@ -74,27 +108,48 @@ export default function RefsPanel(props: Props) {
         });
     });
 
+    const emptyText = () => {
+        if (props.entries.length === 0) return t.citeTran.emptyNone;
+        if (tab() === "kept" && keptCount() === 0) return t.citeTran.emptyKept;
+        return t.citeTran.searchEmpty;
+    };
+
     const dismissOne = () => {
         if (confirm()) setConfirm(null);
         else if (authBox()) setAuthBox(null);
         else props.onClose();
     };
 
+    useFocusScope({
+        root: () => panelEl,
+        active: () => props.active?.() ?? true,
+    });
+
     onMount(() => {
+        props.onOpen?.();
         props.ct.setAuthHost((retry) => setAuthBox({ key: "", run: retry }));
         props.dismissRef?.(dismissOne);
-        queueMicrotask(() => panelEl?.focus());
+        const pendingTid = props.consumePendingAuthTaskId?.();
+        if (pendingTid) rowAuth(pendingTid);
     });
     onCleanup(() => {
         props.ct.setAuthHost(undefined);
         props.dismissRef?.(null);
     });
 
-    const items = (): RefItem[] =>
-        props.entries.flatMap((entry) => {
+    const items = (): RefItem[] => {
+        const seen = new Set<string>();
+        const out: RefItem[] = [];
+        for (const entry of props.entries) {
             const id = entryArxiv(entry, props.meta);
-            return id ? [{ arxivId: id, entry }] : [];
-        });
+            if (!id) continue;
+            const ck = canonArxivKey(id) || id.toLowerCase();
+            if (seen.has(ck)) continue;
+            seen.add(ck);
+            out.push({ arxivId: id, entry });
+        }
+        return out;
+    };
 
     const rowOf = (e: BibEntry): TaskRow | undefined => {
         const id = entryArxiv(e, props.meta);
@@ -161,7 +216,7 @@ export default function RefsPanel(props: Props) {
         e: BibEntry,
     ): { kind: "arxiv" | "doi" | "none"; text: string } => {
         if (entryArxiv(e, props.meta)) return { kind: "arxiv", text: "arXiv" };
-        if (e.doi ?? props.meta?.(e.key)?.doi)
+        if (props.meta?.(e.key)?.doi ?? e.doi)
             return { kind: "doi", text: "DOI" };
         return { kind: "none", text: t.citeTran.idNone };
     };
@@ -169,6 +224,15 @@ export default function RefsPanel(props: Props) {
     const etaLine = (b: PreflightBuckets): string => {
         const { lo, hi } = estimateEta(b.counts.active + b.counts.fresh);
         return fmt(t.citeTran.waitEta, { lo: fmtEta(lo), hi: fmtEta(hi) });
+    };
+
+    const exportHref = () => {
+        if (!props.exportBibUrl) return undefined;
+        if (tab() === "kept") {
+            if (keptCount() === 0) return undefined;
+            return props.exportBibUrl({ keys: [...keptSet()] });
+        }
+        return props.exportBibUrl({ all: true });
     };
 
     return (
@@ -190,6 +254,22 @@ export default function RefsPanel(props: Props) {
                     <strong class="refs-panel-title">
                         {t.citeTran.panelTitle}
                     </strong>
+                    <Show when={props.entries.length > 0 && props.exportBibUrl}>
+                        <Show
+                            when={exportHref()}
+                            fallback={
+                                <button type="button" class="tb-btn" disabled>
+                                    {t.citeTran.exportBib}
+                                </button>
+                            }
+                        >
+                            {(href) => (
+                                <a class="tb-btn" href={href()} download="">
+                                    {t.citeTran.exportBib}
+                                </a>
+                            )}
+                        </Show>
+                    </Show>
                     <button
                         type="button"
                         class="tb-btn"
@@ -212,6 +292,29 @@ export default function RefsPanel(props: Props) {
                         <Icon name="close" size={14} />
                     </button>
                 </div>
+
+                <Show when={props.keptKeys && props.entries.length > 0}>
+                    <div class="refs-panel-tabs" role="tablist">
+                        <button
+                            type="button"
+                            role="tab"
+                            class={`refs-tab${tab() === "all" ? " on" : ""}`}
+                            aria-selected={tab() === "all"}
+                            onClick={() => setTab("all")}
+                        >
+                            {t.citeTran.tabAll}
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            class={`refs-tab${tab() === "kept" ? " on" : ""}`}
+                            aria-selected={tab() === "kept"}
+                            onClick={() => setTab("kept")}
+                        >
+                            {fmt(t.citeTran.tabKept, { n: keptCount() })}
+                        </button>
+                    </div>
+                </Show>
 
                 <Show when={confirm()}>
                     {(b) => (
@@ -304,10 +407,6 @@ export default function RefsPanel(props: Props) {
                                     if (e.key === "Enter") {
                                         e.preventDefault();
                                         void submitAuth();
-                                    } else if (e.key === "Escape") {
-                                        e.preventDefault();
-                                        e.stopImmediatePropagation();
-                                        setAuthBox(null);
                                     }
                                 }}
                             />
@@ -347,13 +446,15 @@ export default function RefsPanel(props: Props) {
 
                 <div class="refs-panel-list">
                     <Show when={filteredEntries().length === 0}>
-                        <p class="refs-empty muted">{t.citeTran.searchEmpty}</p>
+                        <p class="refs-empty muted">{emptyText()}</p>
                     </Show>
                     <For each={filteredEntries()}>
                         {(e, i) => {
                             const aid = () => entryArxiv(e, props.meta);
-                            const m = () => props.meta?.(e.key);
+                            const title = () => entryTitle(e, props.meta);
+                            const sub = () => entrySub(e, props.meta);
                             const row = () => rowOf(e);
+                            const kept = () => keptSet().has(e.key);
                             const linkable = () => {
                                 const r = row();
                                 return r &&
@@ -368,47 +469,116 @@ export default function RefsPanel(props: Props) {
                             const badge = () => idBadge(e);
                             return (
                                 <div class="refs-row">
-                                    <span class="refs-row-label">
-                                        {e.label || `[${e.order || i() + 1}]`}
-                                    </span>
-                                    <div class="refs-row-main">
-                                        <Show
-                                            when={linkable()}
-                                            fallback={
-                                                <div class="refs-row-text">
-                                                    {e.text}
-                                                </div>
+                                    <Show
+                                        when={props.onJumpRef}
+                                        fallback={
+                                            <span class="refs-row-label">
+                                                {e.label ||
+                                                    `[${e.order || i() + 1}]`}
+                                            </span>
+                                        }
+                                    >
+                                        <button
+                                            type="button"
+                                            class="refs-row-label refs-row-label-btn"
+                                            onClick={() =>
+                                                props.onJumpRef?.(e.key)
                                             }
                                         >
-                                            {(tid) => (
-                                                <Link
-                                                    to={hrefOf({
-                                                        page: "reader",
-                                                        taskId: tid(),
-                                                    })}
-                                                    class="refs-row-text"
+                                            {e.label ||
+                                                `[${e.order || i() + 1}]`}
+                                        </button>
+                                    </Show>
+                                    <div class="refs-row-main">
+                                        <Show
+                                            when={title()}
+                                            fallback={
+                                                <Show
+                                                    when={linkable()}
+                                                    fallback={
+                                                        <div class="refs-row-text">
+                                                            {e.text}
+                                                        </div>
+                                                    }
                                                 >
-                                                    {e.text}
-                                                </Link>
+                                                    {(tid) => (
+                                                        <Link
+                                                            to={hrefOf({
+                                                                page: "reader",
+                                                                taskId: tid(),
+                                                            })}
+                                                            class="refs-row-text"
+                                                        >
+                                                            {e.text}
+                                                        </Link>
+                                                    )}
+                                                </Show>
+                                            }
+                                        >
+                                            {(ti) => (
+                                                <>
+                                                    <Show
+                                                        when={linkable()}
+                                                        fallback={
+                                                            <div class="refs-row-title">
+                                                                {ti()}
+                                                            </div>
+                                                        }
+                                                    >
+                                                        {(tid) => (
+                                                            <Link
+                                                                to={hrefOf({
+                                                                    page: "reader",
+                                                                    taskId: tid(),
+                                                                })}
+                                                                class="refs-row-title"
+                                                            >
+                                                                {ti()}
+                                                            </Link>
+                                                        )}
+                                                    </Show>
+                                                    <Show when={sub()}>
+                                                        <div class="muted refs-row-meta">
+                                                            {sub()}
+                                                        </div>
+                                                    </Show>
+                                                </>
                                             )}
-                                        </Show>
-                                        <Show when={m()?.title}>
-                                            <div class="muted refs-row-meta">
-                                                {m()?.title}
-                                            </div>
                                         </Show>
                                     </div>
                                     <span
                                         class={`refs-id refs-id-${badge().kind}`}
                                         title={
                                             aid() ??
-                                            e.doi ??
                                             props.meta?.(e.key)?.doi ??
+                                            e.doi ??
                                             undefined
                                         }
                                     >
                                         {badge().text}
                                     </span>
+                                    <Show when={props.onToggleKeep}>
+                                        <button
+                                            type="button"
+                                            class={`refs-row-keep${kept() ? " on" : ""}`}
+                                            aria-pressed={kept()}
+                                            title={
+                                                kept()
+                                                    ? t.cite.keepRemove
+                                                    : t.cite.keep
+                                            }
+                                            aria-label={
+                                                kept()
+                                                    ? t.cite.keepRemove
+                                                    : t.cite.keep
+                                            }
+                                            onClick={() =>
+                                                props.onToggleKeep?.(e.key)
+                                            }
+                                        >
+                                            {kept() ? "★" : "☆"}
+                                        </button>
+                                    </Show>
                                     <Show when={aid()}>
                                         {(id) => (
                                             <RefTaskChip

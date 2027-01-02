@@ -2,7 +2,7 @@
 // 合并原 cmd/hitctx.ts + sel/coveredChunks.ts + sel/selection.ts。
 
 import { extractArxivId, isSameArxiv } from "../../arxivId";
-import { extractRefIds } from "../cite/citations";
+import { canonCiteKey } from "../cite/citations";
 import {
     classifyDestName,
     classifyLtxEl,
@@ -344,7 +344,7 @@ function citeAnchorOf(target: Element | null): CiteAnchor | null {
     return {
         a,
         targetId: frag,
-        bibkey: frag.startsWith("cite.") ? frag.slice(5) : frag,
+        bibkey: canonCiteKey(frag),
         keys: [frag],
     };
 }
@@ -485,14 +485,10 @@ export function snapshotHit(
           : ca.targetId
             ? classifyDestName(ca.targetId)
             : "other";
-    const citeIndexHit = (() => {
-        if (!ca?.bibkey || !deps.citeIndex) return undefined;
-        return (
-            deps.citeIndex.lookup(ca.bibkey) ??
-            deps.citeIndex.lookup(ca.bibkey.replace(/^bib\./, "")) ??
-            deps.citeIndex.lookup(`cite.${ca.bibkey}`)
-        );
-    })();
+    const citeIndexHit =
+        ca?.bibkey && deps.citeIndex
+            ? deps.citeIndex.lookup(ca.bibkey)
+            : undefined;
     const bareAnchor = !!targetEl?.matches?.(".bib-anchor,[data-bib-key]");
     const entryText =
         targetEl && targetKind === "bib" && !bareAnchor
@@ -501,7 +497,6 @@ export function snapshotHit(
               (bareAnchor
                   ? targetEl?.textContent?.replace(/\s+/g, " ").trim() || null
                   : null));
-    const ids = extractRefIds(entryText ?? "");
     const cite: HitCite = {
         targetKind,
         targetExists,
@@ -511,8 +506,8 @@ export function snapshotHit(
             targetKind === "bib" &&
             !!ca?.bibkey &&
             (entryText != null || citeIndexHit != null),
-        arxivId: citeIndexHit?.arxivId ?? ids.arxivId ?? null,
-        doi: citeIndexHit?.doi ?? ids.doi ?? null,
+        arxivId: citeIndexHit?.arxivId ?? null,
+        doi: citeIndexHit?.doi ?? null,
         targetId: ca?.targetId ?? null,
         targetEl,
         anchorEl: ca?.a ?? null,

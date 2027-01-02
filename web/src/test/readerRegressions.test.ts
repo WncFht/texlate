@@ -18,8 +18,7 @@ import {
     createPositionMapper,
     type Alignment,
 } from "../reader/logic/alignment";
-import { extractBibAtDest, type PdfDocLike } from "../reader/cite/citations";
-import { createPdfDestIndex } from "../reader/pdf/pdfDestIndex";
+import { createPdfDestIndex, type PdfDocLike } from "../reader/pdf/pdfDestIndex";
 import { MCID_BASE } from "../reader/pdf/pdfSeq";
 import {
     DarkBlender,
@@ -187,42 +186,6 @@ describe("P0 #2: alignment.ts 双栏垂直滚动严格单调（零 0.98→0.02 �
     });
 });
 
-// ================================================================ P0 #3
-
-describe("P0 #3: extractBibAtDest 原生 bottom-up Y 轴", () => {
-    it("FitH 720 命中页面顶部条目，不误取底部 y=80 的倒置诱饵", async () => {
-        const ref = { num: 3, gen: 0 };
-        const doc = {
-            getDestination: async () => [ref, { name: "FitH" }, 720],
-            getPageIndex: async () => 0,
-            getPage: async () => ({
-                getViewport: () => ({ width: 600, height: 800 }),
-                getTextContent: async () => ({
-                    items: [
-                        {
-                            str: "[1] Vaswani et al. Attention Is All You Need.",
-                            transform: [1, 0, 0, 1, 60, 720],
-                        },
-                        {
-                            str: "NeurIPS 2017.",
-                            transform: [1, 0, 0, 1, 75, 706],
-                        },
-                        {
-                            str: "[99] Inverted decoy at bottom.",
-                            transform: [1, 0, 0, 1, 60, 80],
-                        },
-                    ],
-                }),
-            }),
-        } as unknown as PdfDocLike;
-
-        const hit = await extractBibAtDest(doc, "cite.vaswani");
-        expect(hit?.text).toContain("Vaswani");
-        expect(hit?.text).toContain("NeurIPS 2017");
-        expect(hit?.text).not.toContain("decoy");
-    });
-});
-
 // ================================================================ P0 #4
 
 describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", () => {
@@ -262,7 +225,7 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
             .spyOn(api, "reader")
             .mockResolvedValueOnce(info1)
             .mockResolvedValueOnce(info2);
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         vi.spyOn(globalThis, "fetch").mockImplementation(
             async () =>
@@ -318,7 +281,7 @@ describe("P0 #4: published_rev 原子重载与 store 托管 retranslateChunk", (
             alignment: { kind: "pages" },
             documents: {},
         });
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(globalThis, "fetch").mockImplementation(
             async () =>
                 new Response(

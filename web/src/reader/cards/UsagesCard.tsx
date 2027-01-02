@@ -1,7 +1,12 @@
-// UsagesCard —— find-usages 反向引用悬浮卡（基于统一 PopoverCard，Esc 经单一 EscStack）。
+// UsagesCard —— find-usages 反向引用悬浮卡（基于统一 PopoverCard，外部关闭与 Esc 经 overlayHost）。
 
 import { For, Show } from "solid-js";
-import { kwicParts, type UsageEntry, type UsageSite } from "../cite/usages";
+import {
+    kwicParts,
+    totalUsageHits,
+    type UsageEntry,
+    type UsageSite,
+} from "../cite/usages";
 import { PopoverCard, type RectLike } from "./PopoverCard";
 import { fmt, t } from "../../i18n";
 
@@ -16,27 +21,27 @@ const truncText = (s: string, max = 140): string => {
 
 interface CardProps {
     rect: RectLike;
+    token?: number;
     entry: UsageEntry;
-    onClose?(): void;
+    loading?: boolean;
     onCardEnter?(): void;
     onCardLeave?(): void;
     onJump(s: UsageSite): void;
     onJumpTarget(): void;
-    count?: number;
 }
 
 export default function UsagesCard(props: CardProps) {
-    const count = () => props.count ?? props.entry.sites.length;
+    const count = () => totalUsageHits(props.entry);
 
     return (
         <PopoverCard
             rect={props.rect}
+            token={props.token}
             class="usage-card"
             ariaLabel={fmt(t.usages.aria, {
                 label: props.entry.target.label,
             })}
             width={380}
-            onClose={props.onClose}
             onCardEnter={props.onCardEnter}
             onCardLeave={props.onCardLeave}
         >
@@ -59,7 +64,11 @@ export default function UsagesCard(props: CardProps) {
             </div>
             <Show
                 when={props.entry.sites.length}
-                fallback={<div class="usage-card-empty">{t.usages.empty}</div>}
+                fallback={
+                    <div class="usage-card-empty">
+                        {props.loading ? t.usages.scanning : t.usages.empty}
+                    </div>
+                }
             >
                 <ol class="usage-card-list">
                     <For each={props.entry.sites}>
@@ -93,6 +102,11 @@ export default function UsagesCard(props: CardProps) {
                                             </span>
                                         </Show>
                                     </span>
+                                    <Show when={s.anchors.length > 1}>
+                                        <span class="usage-card-hits">
+                                            ×{s.anchors.length}
+                                        </span>
+                                    </Show>
                                     <Show when={s.page != null}>
                                         <span class="usage-card-page">
                                             p.{s.page}

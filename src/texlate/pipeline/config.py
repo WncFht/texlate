@@ -66,6 +66,8 @@ SENTINELS: Final[frozenset[str]] = frozenset({".fetch-done", ".base-done"})
 
 #: 构建目录内非 ``files`` 表登记但终态瘦身须保留的伴随文件与目录（单源事实）。
 BUILD_SIDECAR_FILES: Final[tuple[str, ...]] = (
+    "dual.json",
+    "bib.json",
     "revision.json",
     "seqpos.json",
     "sentmap.json",

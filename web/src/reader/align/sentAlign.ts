@@ -80,6 +80,7 @@ export interface SentAlignDeps {
     /** 若目标侧当前隐藏（单栏原文/译文模式），自动切双栏并等待布局完成 */
     ensureDstVisible?(dst: SaSide): Promise<void> | void;
     recordJump?(dst: SaSide, pre: Pos | null, post: Pos | null): void;
+    isClickSuppressed?(): boolean;
     anim?: {
         press?(x: number, y: number): void;
         land?(
@@ -385,6 +386,7 @@ export class SentAlignSession {
             this.clearHot();
         };
         const onClick = (e: Event) => {
+            if (this.deps.isClickSuppressed?.()) return;
             const me = e as MouseEvent;
             if (me.metaKey || me.ctrlKey || me.altKey || me.shiftKey) return;
             const t = e.target as Element | null;

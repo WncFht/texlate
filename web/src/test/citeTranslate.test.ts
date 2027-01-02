@@ -9,11 +9,11 @@
 //   submit 分派（202 queued / 200 done / 200 needs_auth existing / 409 结构化 task_id 收编
 //   taskId 双径 / 429 quota / 401 auth+retry 补 key / 凭证门不裸发）；
 //   submitAll 批聚合 + 429 截断；ctText 双语兜底与计数模板；
-//   canonRefId / extractRefIds 裸 DOI 臂；features 桥命令面。
+//   canonRefId；features 桥命令面。
 
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type TaskSnapshot } from "../api/client";
-import { canonRefId, extractRefIds } from "../reader/cite/citations";
+import { canonRefId } from "../reader/cite/citations";
 import {
     createCiteTranslate,
     estimateEta,
@@ -76,32 +76,6 @@ describe("canonRefId 双侧归一", () => {
         expect(canonRefId(undefined)).toBe("");
         expect(canonRefId(null)).toBe("");
         expect(canonRefId("   ")).toBe("");
-    });
-});
-
-describe("extractRefIds 裸 DOI 臂", () => {
-    it("doi={}/\\doi{} 无前缀形捕获", () => {
-        expect(
-            extractRefIds("Author et al. doi={10.1145/1234.5678}, 2020.").doi,
-        ).toBe("10.1145/1234.5678");
-        expect(extractRefIds("\\doi{10.1000/xyz}").doi).toBe("10.1000/xyz");
-    });
-    it("doi.org/ 前缀形 + 条界残尾剥除", () => {
-        expect(
-            extractRefIds("see https://doi.org/10.5555/abc-def. Next").doi,
-        ).toBe("10.5555/abc-def");
-    });
-    it("无 DOI 文本不产", () => {
-        expect(extractRefIds("plain bib entry no ids").doi).toBeUndefined();
-    });
-    it("arXiv 臂不破——显式前缀与长条目可出，未来态与散文裸小数拒", () => {
-        expect(extractRefIds("arXiv:2401.00001").arxivId).toBe("2401.00001");
-        expect(extractRefIds("arXiv:9901.1234").arxivId).toBeUndefined();
-        expect(
-            extractRefIds("Author et al. Scored 2401.00001 in test.").arxivId,
-        ).toBeUndefined();
-        const longEntry = `${"Author, ".repeat(35)}Title. arXiv:2401.00001.`;
-        expect(extractRefIds(longEntry).arxivId).toBe("2401.00001");
     });
 });
 

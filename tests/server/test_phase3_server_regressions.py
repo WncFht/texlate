@@ -24,10 +24,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from texlate.arxiv.unpack import UnpackError
+from texlate.compile import bib as compile_bib
 from texlate.server import upload
 from texlate.server.app import create_app
 from texlate.server.events import EventBus
-from texlate.server.reader import bibexport, srccut
+from texlate.server.reader import srccut
 from texlate.server.runner.core import TaskRunner
 from texlate.server.settings import SettingsStore
 from texlate.server.store import Store, StoreError, new_task_id
@@ -277,8 +278,7 @@ def test_srccut_and_bibexport_bounded_archive_reads(
         assert blob_src.member("huge.tex") is None
         assert blob_src.member("small.bib") == b"@article{k1, title={Ok}}\n"
 
-    monkeypatch.setattr(bibexport, "_ARCHIVE_MEMBER_CAP", 512)
-    members = dict(bibexport._iter_member_texts_path(big_zip, "big.zip"))  # noqa: SLF001
+    members = compile_bib.build._read_archive_files(big_zip, (".tex", ".bib"))  # noqa: SLF001
     assert "huge.tex" not in members
     assert "small.bib" in members
 

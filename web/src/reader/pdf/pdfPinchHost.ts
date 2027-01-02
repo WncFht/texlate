@@ -196,12 +196,13 @@ export function attachPdfPinchHost(deps: PdfPinchHostDeps): {
                 window.cancelAnimationFrame(pinchRaf);
                 pinchRaf = 0;
             }
-            if (p && !cancelled) computePinchTransform(p);
+            const last =
+                p && !cancelled ? computePinchTransform(p) : null;
             abort();
-            if (cancelled || !p || !deps.canSync()) return;
+            if (cancelled || !p || !last || !deps.canSync()) return;
             if (Math.abs(p.curScale - p.s0) < 0.005) {
-                containerEl.scrollLeft -= p.panX;
-                containerEl.scrollTop -= p.panY;
+                containerEl.scrollLeft -= last.ux;
+                containerEl.scrollTop -= last.uy;
                 return;
             }
             const nextPct = clamp(
@@ -211,8 +212,8 @@ export function attachPdfPinchHost(deps: PdfPinchHostDeps): {
             );
             const curPct = Math.round(p.s0 * 100);
             if (nextPct === curPct) {
-                containerEl.scrollLeft -= p.panX;
-                containerEl.scrollTop -= p.panY;
+                containerEl.scrollLeft -= last.ux;
+                containerEl.scrollTop -= last.uy;
                 return;
             }
             const nextZoom = `${nextPct}%`;

@@ -1,11 +1,9 @@
-"""服务端顶层共享辅助：终态瘦身扫描、DOI 归一与任务目录路径约束。"""
+"""服务端顶层共享辅助：终态瘦身扫描与任务目录路径约束。"""
 
 from __future__ import annotations
 
-import re
 from functools import partial
 from typing import TYPE_CHECKING
-from urllib.parse import unquote
 
 from texlate.pipeline.config import BUILD_SIDECAR_DIRS, BUILD_SIDECAR_FILES
 from texlate.server.store import TERMINAL_STATUSES, slim_task_dir
@@ -70,21 +68,6 @@ async def slim_terminal_tasks(
             slimmed += 1
             freed += n
     return slimmed, freed
-
-
-_DOI_PREFIX_RX = re.compile(
-    r"^(?:(?:https?://)?(?:dx\.|www\.)?doi\.org/|doi:\s*)", re.IGNORECASE
-)
-_DOI_RX = re.compile(r"^10\.\d{4,9}/\S+$", re.IGNORECASE)
-
-
-def norm_doi(raw: object) -> str | None:
-    """归一化 DOI（去前缀、解码、截断查询/锚点并转小写）；非法返回 ``None``。"""
-    if not isinstance(raw, str):
-        return None
-    d = _DOI_PREFIX_RX.sub("", raw.strip())
-    d = unquote(d).split("?", 1)[0].split("#", 1)[0].strip().rstrip(".,;)]}")
-    return d.lower() if _DOI_RX.match(d) else None
 
 
 def confine_task_path(

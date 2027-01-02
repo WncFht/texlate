@@ -85,18 +85,16 @@ describe("classify vocab", () => {
 });
 
 describe("snapshotHit: cite lane", () => {
-    it("bib anchor → bib kind, resolved target, entryText, ids", () => {
+    it("bib anchor → bib kind, resolved target, entryText", () => {
         const hit = snapshotHit(q("#paneEn a.ltx_ref"), null);
         expect(hit.view).toBe("dom");
         expect(hit.paneSide).toBe("en");
         expect(hit.cite.targetKind).toBe("bib");
-        expect(hit.cite.bibkey).toBe("bib.bib13");
+        expect(hit.cite.bibkey).toBe("bib13");
         expect(hit.cite.targetExists).toBe(true);
         expect(hit.cite.targetEl?.classList.contains("ltx_bibitem")).toBe(true);
         expect(hit.cite.entryText).toContain("Smith et al.");
         expect(hit.cite.cardFillable).toBe(true);
-        expect(hit.cite.arxivId).toBe("2105.12345");
-        expect(hit.cite.doi).toBe("10.1234/foo.bar");
     });
     it("figure anchor → figure kind via target ltx_figure", () => {
         const hit = snapshotHit(q("#figRef"), null);

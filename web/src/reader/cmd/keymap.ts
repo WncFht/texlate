@@ -1,23 +1,114 @@
-// keymap + EscStack —— 阅读器唯一键盘分发器与统一 Esc 层栈。
-// 合并原 chrome/keymap.ts + sel/escstack.ts，删除死键 t / sel:xlat。
-// 所有浮层（lightbox > card > find > refs > sidebar > help > sel > sent）经此单一 EscStack
-// 逐层塌陷，不再在卡片/面板/侧栏里各自挂零散 Escape 监听。
+// keymap + EscStack + LAYER_SPEC —— 阅读器唯一图层策略源、键盘分发器与统一 Esc 层栈。
+// 全部浮层层级顺序（lightbox > help > refs > card > find > sidebar > sel > sent）
+// 与抑制通道、模态焦点域、Esc 塌层策略由此单一声明驱动。
 
 import { collapseSelection, hasLiveSelection } from "./hitContext";
 
-// ---------------------------------------------------------------- EscStack
+// ---------------------------------------------------------------- LAYER_SPEC
+
+export type OverlayChannel = "floatbar" | "cursor" | "inspect";
 
 export const ESC_ORDER = [
     "lightbox",
+    "help",
+    "refs",
     "card",
     "find",
-    "refs",
     "sidebar",
-    "help",
     "sel",
     "sent",
 ] as const;
 export type EscLayer = (typeof ESC_ORDER)[number];
+
+export const OVERLAY_SURFACE_SEL =
+    ".reader-pop, .refs-panel, .refs-backdrop, .kbd-help, .fig-lightbox, .share-pop, .stats-pop, .findbar, .pane-side, .tb-menu, .floatbar, dialog[open]";
+
+export interface LayerShortcutCtx {
+    activeEl: Element | null;
+    cardKind?: string;
+}
+
+export interface LayerSpec {
+    readonly id: EscLayer;
+    readonly modal: boolean;
+    readonly escFromOwnInput: string | false;
+    readonly blocksShortcuts: boolean | ((ctx: LayerShortcutCtx) => boolean);
+    readonly blocksFind: boolean;
+    readonly suppresses: readonly OverlayChannel[];
+}
+
+const MODAL_CARD_KINDS = new Set(["share", "stats", "latex"]);
+
+export const LAYER_SPEC: readonly LayerSpec[] = [
+    {
+        id: "lightbox",
+        modal: true,
+        escFromOwnInput: false,
+        blocksShortcuts: true,
+        blocksFind: true,
+        suppresses: ["floatbar", "cursor", "inspect"],
+    },
+    {
+        id: "help",
+        modal: true,
+        escFromOwnInput: false,
+        blocksShortcuts: true,
+        blocksFind: true,
+        suppresses: ["floatbar", "cursor", "inspect"],
+    },
+    {
+        id: "refs",
+        modal: true,
+        escFromOwnInput: ".refs-panel",
+        blocksShortcuts: true,
+        blocksFind: true,
+        suppresses: ["floatbar", "cursor", "inspect"],
+    },
+    {
+        id: "card",
+        modal: false,
+        escFromOwnInput: ".reader-pop",
+        blocksShortcuts: ({ activeEl, cardKind }) =>
+            (cardKind != null && MODAL_CARD_KINDS.has(cardKind)) ||
+            !!activeEl?.closest?.(".reader-pop"),
+        blocksFind: false,
+        suppresses: ["floatbar", "cursor", "inspect"],
+    },
+    {
+        id: "find",
+        modal: false,
+        escFromOwnInput: ".findbar",
+        blocksShortcuts: false,
+        blocksFind: false,
+        suppresses: ["cursor"],
+    },
+    {
+        id: "sidebar",
+        modal: false,
+        escFromOwnInput: false,
+        blocksShortcuts: false,
+        blocksFind: false,
+        suppresses: ["cursor"],
+    },
+    {
+        id: "sel",
+        modal: false,
+        escFromOwnInput: false,
+        blocksShortcuts: false,
+        blocksFind: false,
+        suppresses: [],
+    },
+    {
+        id: "sent",
+        modal: false,
+        escFromOwnInput: false,
+        blocksShortcuts: false,
+        blocksFind: false,
+        suppresses: [],
+    },
+];
+
+// ---------------------------------------------------------------- EscStack
 
 export interface EscHandler {
     isOpen?(): boolean;
@@ -88,6 +179,7 @@ export class EscStack {
 
 const INPUT_RE = /^(INPUT|TEXTAREA|SELECT)$/;
 const REPEAT_OK = new Set(["[", "]"]);
+const CITE_SEL = "a[href^='#bib.'], a[href^='#cite.'], a.cite-ref, .ltx_cite";
 
 const inInput = (t: EventTarget | null): boolean => {
     const el = t as Element | null;
@@ -105,6 +197,8 @@ export interface KeymapHooks {
     inFindbar?(target: EventTarget | null): boolean;
     hasSelection?(): boolean;
     onCite?(target: EventTarget | null): boolean;
+    canFind?(): boolean;
+    cardKind?(): string | undefined;
     timing?(ms: number): void;
 }
 
@@ -137,7 +231,8 @@ export function ctxName(t: EventTarget | null): string {
     if (he.tagName === "TEXTAREA") return "ta";
     if (he.tagName === "SELECT") return "sel";
     if (he.tagName === "INPUT") return "input";
-    if (he.closest?.("a[href^='#bib.'], a.cite-ref")) return "citeA";
+    if (he.closest?.("a[href^='#bib.'], a[href^='#cite.'], a.cite-ref"))
+        return "citeA";
     if (he.tagName === "A") return "link";
     if (he.tagName === "BUTTON") return "btn";
     if (he.closest?.(".pane")) return "viewer";
@@ -157,18 +252,16 @@ export function attachReaderKeys(
     const onCite =
         hooks.onCite ??
         ((t: EventTarget | null) =>
-            !!(t as Element | null)?.closest?.(
-                "a[href^='#bib.'], a.cite-ref, .ltx_cite",
-            ));
+            !!(t as Element | null)?.closest?.(CITE_SEL));
     const stack = opts.stack ?? new EscStack();
     if (!opts.stack) {
         for (const layer of [
             "lightbox",
+            "help",
+            "refs",
             "card",
             "find",
-            "refs",
             "sidebar",
-            "help",
         ] as const)
             stack.bind(layer, {
                 isOpen: () => hooks.isOpen?.(layer) ?? false,
@@ -206,63 +299,18 @@ export function attachReaderKeys(
             });
         };
 
-        // 0. lightbox modal：仅放行 Esc 入统一 EscStack，拦截 Ctrl/Cmd+F 与 Tab 焦点逃逸
-        if (stack.isOpen("lightbox") && e.key !== "Escape") {
-            if (e.isComposing) {
-                pass();
-                return;
-            }
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-                e.preventDefault();
-            } else if (e.key === "Tab") {
-                const dlg =
-                    document.querySelector<HTMLElement>(".fig-lightbox");
-                const focusables = dlg
-                    ? [
-                          ...dlg.querySelectorAll<HTMLElement>(
-                              "button:not(:disabled), [tabindex]:not([tabindex='-1'])",
-                          ),
-                      ]
-                    : [];
-                if (focusables.length > 0) {
-                    e.preventDefault();
-                    const cur = focusables.indexOf(
-                        document.activeElement as HTMLElement,
-                    );
-                    const next = e.shiftKey
-                        ? cur <= 0
-                            ? focusables.length - 1
-                            : cur - 1
-                        : cur < 0 || cur >= focusables.length - 1
-                          ? 0
-                          : cur + 1;
-                    focusables[next]?.focus();
-                } else {
-                    e.preventDefault();
-                }
-            }
-            e.stopImmediatePropagation();
+        // 0. 原生 <dialog open> 独占键盘
+        if (doc.querySelector("dialog[open]")) {
             pass();
             return;
         }
-        // 1. Ctrl/Cmd+F
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
-            e.preventDefault();
-            done("ui:find");
-            return;
-        }
-        // 2. IME 组合期
+        // 1. IME 组合期
         if (e.isComposing) {
             pass();
             return;
         }
-        // 3. 输入控件（.findbar 内 Esc 放行入统一 EscStack，按 card > find 塌层）
-        if (inInput(e.target) && !(e.key === "Escape" && inFindbar(e.target))) {
-            pass();
-            return;
-        }
-        // 4. Esc 层栈：一次恰好塌一层
-        if (e.key === "Escape") {
+
+        const collapseEsc = () => {
             const col = stack.collapseTop();
             if (!col) {
                 pass();
@@ -275,18 +323,105 @@ export function attachReaderKeys(
             e.preventDefault();
             e.stopImmediatePropagation();
             done(`esc:${col.layer}`);
-            return;
-        }
-        // 6. help modal：'?' toggle 之外全灭 + sIP
-        if (stack.isOpen("help")) {
-            if (e.key === "?") {
+        };
+
+        // 2. 强模态层（lightbox > help > refs）统一收口
+        const topModal = LAYER_SPEC.find((s) => s.modal && stack.isOpen(s.id));
+        if (topModal) {
+            if (e.key === "Escape") {
+                const allowFromInput =
+                    !inInput(e.target) ||
+                    (topModal.escFromOwnInput !== false &&
+                        e.target instanceof Element &&
+                        !!e.target.closest(topModal.escFromOwnInput));
+                if (!allowFromInput) {
+                    pass();
+                    return;
+                }
+                collapseEsc();
+                return;
+            }
+            if (
+                topModal.id === "help" &&
+                e.key === "?" &&
+                !e.ctrlKey &&
+                !e.metaKey &&
+                !e.altKey
+            ) {
                 done("ui:help");
                 return;
+            }
+            if (
+                topModal.blocksFind &&
+                (e.ctrlKey || e.metaKey) &&
+                e.key.toLowerCase() === "f"
+            ) {
+                e.preventDefault();
             }
             e.stopImmediatePropagation();
             pass();
             return;
         }
+
+        // 3. Ctrl/Cmd+F（导读模式等 !canFind() 时保留浏览器原生查找）
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+            if (hooks.canFind && !hooks.canFind()) {
+                pass();
+                return;
+            }
+            e.preventDefault();
+            done("ui:find");
+            return;
+        }
+
+        // 4. 输入控件：仅放行当前打开层允许从自身输入控件塌层的 Escape
+        const escFromInput =
+            e.key === "Escape" &&
+            (inFindbar(e.target) ||
+                LAYER_SPEC.some(
+                    (s) =>
+                        stack.isOpen(s.id) &&
+                        s.escFromOwnInput !== false &&
+                        e.target instanceof Element &&
+                        !!e.target.closest(s.escFromOwnInput),
+                ));
+        if (inInput(e.target) && !escFromInput) {
+            pass();
+            return;
+        }
+
+        // 5. Esc 层栈：一次恰好塌一层
+        if (e.key === "Escape") {
+            collapseEsc();
+            return;
+        }
+
+        // 6. 活动层 blocksShortcuts 或打开的 .tb-menu 阻断阅读器快捷键
+        if (doc.querySelector(".tb-menu")) {
+            pass();
+            return;
+        }
+        const shortcutCtx: LayerShortcutCtx = {
+            activeEl: doc.activeElement,
+            cardKind: hooks.cardKind?.(),
+        };
+        const blocked = LAYER_SPEC.some(
+            (s) =>
+                stack.isOpen(s.id) &&
+                (typeof s.blocksShortcuts === "function"
+                    ? s.blocksShortcuts(shortcutCtx)
+                    : s.blocksShortcuts),
+        );
+        if (blocked) {
+            pass();
+            return;
+        }
+        // .findbar 内部按钮按 Backspace 不误触发 nav:back
+        if (e.key === "Backspace" && inFindbar(e.target)) {
+            pass();
+            return;
+        }
+
         // 7. Alt+←→
         if (e.altKey && !e.ctrlKey && !e.metaKey) {
             if (e.key === "ArrowLeft") {
@@ -361,6 +496,10 @@ export function attachReaderKeys(
                 done("ui:help");
                 return;
             case "/":
+                if (hooks.canFind && !hooks.canFind()) {
+                    pass();
+                    return;
+                }
                 e.preventDefault();
                 done("ui:find");
                 return;

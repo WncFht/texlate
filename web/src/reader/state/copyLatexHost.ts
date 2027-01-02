@@ -32,6 +32,7 @@ import type {
 } from "../pdf/pdfSentOverlay";
 import type { CmdCtx, Registry } from "../cmd/commands";
 import { MATH_SEL } from "../cmd/hitContext";
+import { OVERLAY_SURFACE_SEL } from "../cmd/keymap";
 import type { ReaderStore } from "./readerStore";
 
 export interface LatexCardState {
@@ -39,14 +40,17 @@ export interface LatexCardState {
     tex: MathTex | null;
     load?: () => Promise<MathTex | null>;
     inline: boolean;
+    side?: DocId;
 }
+
+const docSideOf = (v: string | null | undefined): DocId | undefined =>
+    v === "original" || v === "translated" ? v : undefined;
 
 const PDF_DRAG_GUARD_PX = 5;
 const CHIP_HIDE_DELAY_MS = 120;
 const CHIP_FLASH_MS = 1200;
 const CHIP_MARGIN_PX = 6;
-const INTERACTIVE_SEL =
-    "a, button, input, textarea, select, [contenteditable], .math-tex-btn";
+const INTERACTIVE_SEL = `a, button, input, textarea, select, [contenteditable], .math-tex-btn, ${OVERLAY_SURFACE_SEL}`;
 const PDF_HOVER_SKIP_SEL = ".fig-zoom-btn";
 
 interface PdfMathHit {
@@ -97,6 +101,7 @@ export function createCopyLatexHost(deps: {
     setLatexCard(v: LatexCardState | null): void;
     chunkOf?(key: string): DualChunk | undefined;
     hasOpenCard?(): boolean;
+    isClickSuppressed?(): boolean;
 }) {
     const { store, reg, setLatexCard } = deps;
 
@@ -179,13 +184,17 @@ export function createCopyLatexHost(deps: {
         await copyMathTex(r);
     };
 
-    const openMathCard = (el: Element) => {
+    const openMathCard = (el: Element, side?: DocId) => {
         const rect = el.getClientRects()[0] ?? el.getBoundingClientRect();
         const sync = mathTexSync(el, { phOf: phOfEl });
+        const resolvedSide =
+            side ??
+            docSideOf(clPanes().find((p) => p.bodyEl?.contains(el))?.side);
         setLatexCard({
             rect,
             tex: sync,
             inline: mathIsInline(el),
+            side: resolvedSide,
             load: sync ? undefined : () => mathTexFrom(el, { phOf: phOfEl }),
         });
     };
@@ -461,12 +470,18 @@ export function createCopyLatexHost(deps: {
             e.stopPropagation();
             const reqCur = hovered;
             if (!reqCur) return;
+            const reqSide: DocId | undefined =
+                reqCur.kind === "pdf"
+                    ? reqCur.side === "zh"
+                        ? "translated"
+                        : "original"
+                    : docSideOf(reqCur.paneEl?.getAttribute("data-side"));
             const reqSeq = ++chipReqSeq;
             const isStale = () => reqSeq !== chipReqSeq || hovered !== reqCur;
             const handleResult = (tex: MathTex | null, rect: DOMRect): void => {
                 if (isStale()) return;
                 if (!tex || tex.approx) {
-                    setLatexCard({ rect, tex, inline: false });
+                    setLatexCard({ rect, tex, inline: false, side: reqSide });
                     hideHover();
                     return;
                 }
@@ -477,7 +492,12 @@ export function createCopyLatexHost(deps: {
                         flashChipCopied();
                     } else {
                         toast.err(t.reader.copyLatex.failed);
-                        setLatexCard({ rect, tex, inline: false });
+                        setLatexCard({
+                            rect,
+                            tex,
+                            inline: false,
+                            side: reqSide,
+                        });
                         hideHover();
                     }
                 });
@@ -499,7 +519,12 @@ export function createCopyLatexHost(deps: {
                 .then((res) => handleResult(res, rect))
                 .catch(() => {
                     if (isStale()) return;
-                    setLatexCard({ rect, tex: null, inline: false });
+                    setLatexCard({
+                        rect,
+                        tex: null,
+                        inline: false,
+                        side: reqSide,
+                    });
                     hideHover();
                 });
         });
@@ -571,6 +596,7 @@ export function createCopyLatexHost(deps: {
                 rect: rectOfPdfMath(hit, clientX, clientY),
                 tex: hit.tex,
                 inline: hit.inline,
+                side,
             });
             return true;
         }
@@ -579,7 +605,7 @@ export function createCopyLatexHost(deps: {
         const mathEl =
             el?.closest?.(MATH_SEL) ?? el?.closest?.(DISPLAY_MATH_SEL);
         if (!body || !mathEl || !body.contains(mathEl)) return false;
-        openMathCard(mathEl);
+        openMathCard(mathEl, side);
         return true;
     };
 
@@ -703,6 +729,10 @@ export function createCopyLatexHost(deps: {
             clearMathHover();
         };
         const onPdfClickCapture = (e: MouseEvent) => {
+            if (deps.isClickSuppressed?.()) {
+                downPt = null;
+                return;
+            }
             if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
             const rawTgt = e.target as Node | null;
             const tgtEl =
@@ -743,11 +773,13 @@ export function createCopyLatexHost(deps: {
                 rect: rectOfPdfMath(hit, e.clientX, e.clientY),
                 tex: hit.tex,
                 inline: false,
+                side: hit.side === "zh" ? "translated" : "original",
             });
         };
         const onDocClick = (e: MouseEvent) => {
             const dragged = isDragged(e);
             downPt = null;
+            if (deps.isClickSuppressed?.()) return;
             if (
                 dragged ||
                 e.button !== 0 ||
@@ -775,7 +807,7 @@ export function createCopyLatexHost(deps: {
             const sel = document.getSelection();
             if (sel && !sel.isCollapsed) return;
             e.stopPropagation();
-            openMathCard(el);
+            openMathCard(el, docSideOf(host.side));
         };
         document.addEventListener("pointerdown", onPointerDown, true);
         document.addEventListener("pointercancel", onPointerCancel, true);

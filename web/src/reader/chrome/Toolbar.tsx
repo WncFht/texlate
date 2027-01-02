@@ -76,6 +76,7 @@ interface Props {
     outlineOpen?: boolean;
     outlineBtnRef?(el: HTMLButtonElement): void;
     onOpenDownloads?(): void;
+    onMenuDismissed?(): void;
 }
 
 const ZOOMS = [
@@ -184,13 +185,19 @@ export default function Toolbar(props: Props) {
 
     bindMenuDismiss({
         open: menuOpen,
-        close: () => setMenuOpen(false),
+        close: (ev) => {
+            setMenuOpen(false);
+            if (ev) props.onMenuDismissed?.();
+        },
         wrap: () => menuWrap,
         trigger: () => menuBtn,
     });
     bindMenuDismiss({
         open: moreOpen,
-        close: () => setMoreOpen(false),
+        close: (ev) => {
+            setMoreOpen(false);
+            if (ev) props.onMenuDismissed?.();
+        },
         wrap: () => moreWrap,
         trigger: () => moreBtn,
     });

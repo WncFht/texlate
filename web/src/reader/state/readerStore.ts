@@ -10,7 +10,6 @@ import {
     createSignal,
     onCleanup,
     onMount,
-    untrack,
 } from "solid-js";
 import {
     api,
@@ -19,6 +18,7 @@ import {
     errText,
     isTerminal,
     REQUEST_TIMEOUT_MS,
+    type BibDoc,
     type DualChunk,
     type DualJson,
     type FileKind,
@@ -28,7 +28,6 @@ import {
     type TaskDetail,
     type TaskRow,
 } from "../../api/client";
-import { keptRefs } from "../../stores/keptRefs";
 import { consumePreloadedReader } from "../../prefetch";
 import { taskStore } from "../../stores/tasks";
 import { toast } from "../../stores/toastStore";
@@ -43,7 +42,7 @@ import {
 } from "../logic/alignment";
 import { capturePos, type NavEntry } from "../logic/sync";
 import { resolveReaderView, type ReaderViewState } from "../logic/paneUtils";
-import { buildCiteIndex, type RefMeta } from "../cite/citations";
+import { createBibIndex, type BibEntry, type RefMeta } from "../cite/citations";
 import type { UsageIndex } from "../cite/usages";
 import { buildSeqIndex, seqPairs, type SeqIndex } from "../pdf/pdfSeq";
 import {
@@ -94,10 +93,14 @@ function sameEdition(prev: ReaderInfo, next: ReaderInfo): boolean {
     );
 }
 
-async function fetchIndex<T>(
+type IndexFetchResult<T> =
+    | { ok: true; data: T }
+    | { ok: false; status: number };
+
+async function fetchIndexResult<T>(
     url: string,
     signal?: AbortSignal,
-): Promise<T | null> {
+): Promise<IndexFetchResult<T>> {
     try {
         const timeout = AbortSignal.timeout?.(REQUEST_TIMEOUT_MS);
         const sig =
@@ -105,11 +108,29 @@ async function fetchIndex<T>(
                 ? AbortSignal.any([signal, timeout])
                 : (signal ?? timeout);
         const res = await fetch(url, { signal: sig });
-        return res.ok ? ((await res.json()) as T) : null;
+        if (!res.ok) return { ok: false, status: res.status };
+        return { ok: true, data: (await res.json()) as T };
     } catch {
-        return null;
+        return { ok: false, status: 0 };
     }
 }
+
+async function fetchIndex<T>(
+    url: string,
+    signal?: AbortSignal,
+): Promise<T | null> {
+    const r = await fetchIndexResult<T>(url, signal);
+    return r.ok ? r.data : null;
+}
+
+const EMPTY_NONE_BIB: BibDoc = {
+    v: 1,
+    source: "none",
+    has_bib_src: false,
+    entries: [],
+};
+const BIB_RETRY_BACKOFF_MS = 5_000;
+const REF_META_DEGRADED_COOLDOWN_MS = 30_000;
 
 const RETX_POLL_MS = 1500;
 const RETX_MAX_POLLS = 45;
@@ -172,6 +193,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     const [dual, setDual] = createSignal<DualJson | null | undefined>(
         undefined,
     );
+    // undefined = bib.json 未拉完或瞬态失败；null/EMPTY_NONE_BIB = 确认无文献
+    const [bib, setBib] = createSignal<BibDoc | null | undefined>(undefined);
+    const [bibState, setBibState] = createSignal<
+        "idle" | "loading" | "ready" | "absent" | "error"
+    >("idle");
     const [sentmap, setSentmap] = createSignal<SentMap | null>(null);
     const [manifest, setManifest] = createSignal<FileManifest | null>(null);
 
@@ -244,8 +270,104 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     let secondaryGen = 0;
     let deferredSnapshot = false;
     let secondaryDualKey: string | null = null;
+    let secondaryBibKey: string | null = null;
     let secondarySentmapKey: string | null = null;
     let keptLoadedFor: string | null = null;
+    let keptSession = 0;
+    const [keptKeys, setKeptKeys] = createSignal<ReadonlySet<string>>(
+        new Set<string>(),
+    );
+    const keptKeySeq = new Map<string, number>();
+    const pendingKeptToggles = new Map<string, boolean>();
+    let keptTail: Promise<unknown> = Promise.resolve();
+    const [refMeta, setRefMeta] = createSignal<Record<string, RefMeta>>({});
+    let refMetaLoadedKey: string | null = null;
+    let refMetaInFlightKey: string | null = null;
+    let refMetaRetryAfter = 0;
+    let refMetaWanted = false;
+    let bibRetryAfter = 0;
+    let bibRetryAc: AbortController | null = null;
+
+    const clearBibRetryAc = () => {
+        bibRetryAc?.abort();
+        bibRetryAc = null;
+    };
+    onCleanup(clearBibRetryAc);
+
+    const resetKeptFor = (id: string) => {
+        if (keptLoadedFor === id) return;
+        const switchingTask = keptLoadedFor !== null;
+        keptSession++;
+        if (switchingTask) {
+            keptKeySeq.clear();
+            pendingKeptToggles.clear();
+            setKeptKeys(new Set<string>());
+            refMetaLoadedKey = null;
+            refMetaInFlightKey = null;
+            refMetaRetryAfter = 0;
+            refMetaWanted = false;
+            bibRetryAfter = 0;
+            clearBibRetryAc();
+            setRefMeta({});
+        }
+    };
+
+    const loadKept = async (id: string) => {
+        const mySession = keptSession;
+        try {
+            const res = await api.refsKept(id);
+            if (!alive || taskId() !== id || keptSession !== mySession) return;
+            const merged = new Set<string>(res.keys ?? []);
+            for (const [k, want] of pendingKeptToggles) {
+                if (want) merged.add(k);
+                else merged.delete(k);
+            }
+            setKeptKeys(merged);
+        } catch {
+            /* kept 失败不阻塞阅读器，保留乐观态 */
+        }
+    };
+
+    const keptCount = () => keptKeys().size;
+    const isKept = (key: string): boolean => keptKeys().has(key);
+
+    const toggleKeep = (key: string): void => {
+        if (!key) return;
+        const id = taskId();
+        if (keptLoadedFor !== null && keptLoadedFor !== id) {
+            resetKeptFor(id);
+        }
+        const mySession = keptSession;
+        const had = keptKeys().has(key);
+        const next = !had;
+        const my = (keptKeySeq.get(key) ?? 0) + 1;
+        keptKeySeq.set(key, my);
+        pendingKeptToggles.set(key, next);
+        setKeptKeys((prev) => {
+            const s = new Set(prev);
+            if (next) s.add(key);
+            else s.delete(key);
+            return s;
+        });
+        keptTail = keptTail
+            .then(() => api.refsKeepPut(id, key, next))
+            .catch(() => {
+                if (
+                    !alive ||
+                    taskId() !== id ||
+                    keptSession !== mySession ||
+                    keptKeySeq.get(key) !== my
+                )
+                    return;
+                pendingKeptToggles.set(key, had);
+                setKeptKeys((prev) => {
+                    const s = new Set(prev);
+                    if (had) s.add(key);
+                    else s.delete(key);
+                    return s;
+                });
+            });
+    };
     let pendingTouchReadAt: string | null = null;
     const flushTouchReadAt = (id = pendingTouchReadAt) => {
         if (!id || pendingTouchReadAt !== id) return;
@@ -370,6 +492,17 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 if (!reuse) {
                     setDual(undefined);
                     resetManifest();
+                }
+                if (!reuse || prev?.bib_url !== r.bib_url) {
+                    secondaryBibKey = null;
+                    bibRetryAfter = 0;
+                    clearBibRetryAc();
+                    setBib(r.bib_url ? undefined : EMPTY_NONE_BIB);
+                    setBibState(r.bib_url ? "idle" : "absent");
+                    refMetaLoadedKey = null;
+                    refMetaInFlightKey = null;
+                    refMetaRetryAfter = 0;
+                    setRefMeta({});
                 }
                 if (
                     !reuse ||
@@ -574,7 +707,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             deferredSnapshot = false;
             pendingTouchReadAt = null;
             secondaryDualKey = null;
+            secondaryBibKey = null;
             secondarySentmapKey = null;
+            bibRetryAfter = 0;
+            refMetaRetryAfter = 0;
+            clearBibRetryAc();
             retxPending.clear();
             setRetxTick((n) => n + 1);
             loadEpoch++;
@@ -589,7 +726,13 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             setSentmapUrl(null);
             setAlignPending(false);
             setDual(undefined);
+            setBib(undefined);
+            setBibState("idle");
             setSentmap(null);
+            refMetaLoadedKey = null;
+            refMetaInFlightKey = null;
+            refMetaWanted = false;
+            setRefMeta({});
             resetManifest();
             setReaderGone(false);
             setBannerFold(false);
@@ -622,7 +765,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         deferredSnapshot = false;
         pendingTouchReadAt = null;
         secondaryDualKey = null;
+        secondaryBibKey = null;
         secondarySentmapKey = null;
+        bibRetryAfter = 0;
+        refMetaRetryAfter = 0;
+        clearBibRetryAc();
         setPdfSettled(false);
         setWantSecondary(false);
         loadedRevKey = null;
@@ -735,6 +882,47 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         );
     });
 
+    const applyBibResult = (
+        bibKey: string,
+        res: IndexFetchResult<BibDoc>,
+    ) => {
+        if (res.ok) {
+            bibRetryAfter = 0;
+            setBib(res.data);
+            setBibState("ready");
+            if (refMetaWanted && res.data.entries?.length) {
+                triggerRefMetaFetch();
+            }
+            return;
+        }
+        if (res.status === 404) {
+            bibRetryAfter = 0;
+            setBib(EMPTY_NONE_BIB);
+            setBibState("absent");
+            return;
+        }
+        if (secondaryBibKey === bibKey) secondaryBibKey = null;
+        bibRetryAfter = performance.now() + BIB_RETRY_BACKOFF_MS;
+        setBibState("error");
+    };
+
+    const startBibFetch = (
+        id: string,
+        bibUrl: string,
+        signal: AbortSignal,
+        isValid: () => boolean,
+        onDone?: () => void,
+    ) => {
+        const bibKey = `${id}:${bibUrl}`;
+        secondaryBibKey = bibKey;
+        setBibState("loading");
+        void fetchIndexResult<BibDoc>(bibUrl, signal).then((res) => {
+            onDone?.();
+            if (!isValid()) return;
+            applyBibResult(bibKey, res);
+        });
+    };
+
     createEffect(() => {
         const r = info();
         if (!r || !shouldLoadSecondary()) return;
@@ -744,8 +932,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         const isCurrent = () => alive && !ac.signal.aborted && taskId() === id;
 
         if (keptLoadedFor !== id) {
+            resetKeptFor(id);
             keptLoadedFor = id;
-            void keptRefs.load(id);
+            void loadKept(id);
         }
 
         flushTouchReadAt(id);
@@ -816,6 +1005,22 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             });
         }
 
+        const bibUrl = r.bib_url;
+        const bibKey = `${id}:${bibUrl ?? "none"}`;
+        let bibInFlight = false;
+        if (!bibUrl) {
+            if (secondaryBibKey !== bibKey) {
+                secondaryBibKey = bibKey;
+                setBib(EMPTY_NONE_BIB);
+                setBibState("absent");
+            }
+        } else if (secondaryBibKey !== bibKey) {
+            bibInFlight = true;
+            startBibFetch(id, bibUrl, ac.signal, isCurrent, () => {
+                bibInFlight = false;
+            });
+        }
+
         const dualUrl = r.dual_url ?? api.fileUrl(id, "dual.json");
         const dualKey = `${id}:${dualUrl}:${r.documents.original?.version ?? ""}:${r.documents.translated?.version ?? ""}`;
         let dualInFlight = false;
@@ -843,6 +1048,9 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             if (gen === secondaryGen) {
                 if (dualInFlight && secondaryDualKey === dualKey) {
                     secondaryDualKey = null;
+                }
+                if (bibInFlight && secondaryBibKey === bibKey) {
+                    secondaryBibKey = null;
                 }
                 if (sentInFlight && secondarySentmapKey === sentKey) {
                     secondarySentmapKey = null;
@@ -957,7 +1165,42 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         return createPositionMapper(merged, pageCounts());
     });
 
-    const citeIndex = createMemo(() => buildCiteIndex(dual()));
+    const bibIndex = createMemo(() => createBibIndex(bib()));
+    const bibSource = () =>
+        bibState() === "absent" ? "none" : bib()?.source;
+
+    const ensureBib = (force = false) => {
+        if (!wantSecondary()) {
+            setWantSecondary(true);
+            return;
+        }
+        if (bibState() !== "error") return;
+        if (!force && performance.now() < bibRetryAfter) return;
+        const r = info();
+        const bibUrl = r?.bib_url;
+        if (!r || !bibUrl) return;
+        const id = taskId();
+        const bibKey = `${id}:${bibUrl}`;
+        if (secondaryBibKey === bibKey) return;
+        clearBibRetryAc();
+        const ac = new AbortController();
+        bibRetryAc = ac;
+        const gen = secondaryGen;
+        startBibFetch(
+            id,
+            bibUrl,
+            ac.signal,
+            () =>
+                alive &&
+                !ac.signal.aborted &&
+                gen === secondaryGen &&
+                taskId() === id &&
+                (info()?.bib_url ?? "") === bibUrl,
+            () => {
+                if (bibRetryAc === ac) bibRetryAc = null;
+            },
+        );
+    };
 
     const downloads = createMemo<DownloadItem[]>(() => {
         const m = manifest();
@@ -967,7 +1210,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
               )
             : (live()?.done?.artifacts ?? task()?.artifacts ?? {});
         const items = downloadItems(arts);
-        if (citeIndex().size > 0 || keptRefs.count() > 0) {
+        if (bibIndex().size > 0 || keptCount() > 0) {
             items.push({
                 kind: "refs.bib" as FileKind,
                 label: t.files["refs.bib"],
@@ -1020,58 +1263,86 @@ export function createReaderStore(deps: ReaderStoreDeps) {
 
     const isPdf = createMemo(() => view() !== "html" && view() !== "dom");
 
-    // ---------- 远端引用元数据批拉 ----------
-    const [refMeta, setRefMeta] = createSignal<Record<string, RefMeta>>({});
+    // ---------- 远端引用元数据懒加载（单飞，仅在首次开卡或 RefsPanel 触发，单段重译绝不重拉） ----------
     const citeMeta = (key: string) => refMeta()[key];
 
-    // 归一化引用签名（排序后的 key\0arxivId\0doi）：单段重译替换 chunks 数组时只要引用集未变，
-    // 就不清空 refMeta、也不重打 POST /api/refs/lookup。
-    const refsSig = createMemo(() =>
-        citeIndex()
-            .entries()
-            .filter((e) => e.arxivId || e.doi)
-            .map((e) => `${e.key}\0${e.arxivId ?? ""}\0${e.doi ?? ""}`)
-            .sort()
-            .join("\n"),
-    );
-
-    createEffect(() => {
-        const sig = refsSig();
-        setRefMeta({});
-        if (!sig) return;
-        const refs = untrack(() =>
-            citeIndex()
-                .entries()
-                .filter((e) => e.arxivId || e.doi)
-                .map((e) => ({ key: e.key, arxivId: e.arxivId, doi: e.doi })),
-        );
-        if (!refs.length) return;
-        let cancelled = false;
-        const run = () => {
-            if (cancelled) return;
-            void api
-                .refsLookup(refs)
-                // eslint-disable-next-line solid/reactivity -- 异步回包判迟到
-                .then((res) => {
-                    if (cancelled || refsSig() !== sig) return;
-                    setRefMeta(res.meta ?? {});
-                })
-                .catch(() => undefined);
-        };
-        if (typeof window.requestIdleCallback === "function") {
-            const id = window.requestIdleCallback(run, { timeout: 1000 });
-            onCleanup(() => {
-                cancelled = true;
-                window.cancelIdleCallback?.(id);
-            });
-        } else {
-            const id = window.setTimeout(run, 0);
-            onCleanup(() => {
-                cancelled = true;
-                window.clearTimeout(id);
-            });
+    const triggerRefMetaFetch = () => {
+        const id = taskId();
+        const bUrl = info()?.bib_url ?? "";
+        if (!bUrl) return;
+        const curBib = bib();
+        if (!curBib || !curBib.entries.length) return;
+        const metaKey = `${id}:${bUrl}`;
+        if (refMetaLoadedKey === metaKey || refMetaInFlightKey === metaKey) {
+            return;
         }
-    });
+        if (performance.now() < refMetaRetryAfter) {
+            return;
+        }
+        refMetaInFlightKey = metaKey;
+        void api
+            .refsMeta(id)
+            .then((res) => {
+                if (
+                    !alive ||
+                    taskId() !== id ||
+                    (info()?.bib_url ?? "") !== bUrl
+                ) {
+                    return;
+                }
+                setRefMeta(res.meta ?? {});
+                if (res.degraded) {
+                    refMetaRetryAfter =
+                        performance.now() + REF_META_DEGRADED_COOLDOWN_MS;
+                } else {
+                    refMetaRetryAfter = 0;
+                    refMetaLoadedKey = metaKey;
+                }
+            })
+            .catch(() => {
+                refMetaRetryAfter =
+                    performance.now() + REF_META_DEGRADED_COOLDOWN_MS;
+            })
+            .finally(() => {
+                if (refMetaInFlightKey === metaKey) refMetaInFlightKey = null;
+            });
+    };
+
+    const ensureRefMeta = () => {
+        refMetaWanted = true;
+        ensureBib();
+        triggerRefMetaFetch();
+    };
+
+    const resolvedRef = (
+        key: string,
+    ): (BibEntry & Partial<RefMeta>) | undefined => {
+        const local = bibIndex().lookup(key);
+        const remote =
+            (local ? refMeta()[local.key] : undefined) ?? refMeta()[key];
+        if (!local && !remote) return undefined;
+        if (!local) {
+            return {
+                key,
+                order: 0,
+                label: "",
+                text: "",
+                ...remote,
+            };
+        }
+        if (!remote) return local;
+        return {
+            ...local,
+            title: remote.title ?? local.title,
+            authors: remote.authors?.length ? remote.authors : local.authors,
+            year: remote.year ?? local.year,
+            venue: remote.venue ?? local.venue,
+            citationCount: remote.citationCount,
+            tldr: remote.tldr,
+            arxivId: remote.arxivId ?? local.arxivId,
+            doi: remote.doi ?? local.doi,
+        };
+    };
 
     // ---------- document.title（进度可见 + 后台完成闪烁） ----------
     const baseTitle = document.title;
@@ -1089,6 +1360,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             ? `${Math.round(s.progress)}% · ${title()}`
             : title();
     };
+
     createEffect(() => {
         if (flashTimer) return;
         document.title = computeTitle();
@@ -1104,6 +1376,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
             document.title = on ? bracketTag(t.status.done, name) : name;
         }, 1000);
     };
+
     createEffect(() => {
         if (activeTask()) {
             wasActive = true;
@@ -1195,8 +1468,18 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         dualByKey,
         pageCounts,
         mapper,
-        citeIndex,
+        bib,
+        bibState,
+        bibIndex,
+        bibSource,
+        ensureBib,
+        ensureRefMeta,
         citeMeta,
+        resolvedRef,
+        keptKeys,
+        keptCount,
+        isKept,
+        toggleKeep,
         downloads,
         resultStatus,
         doneWarnings,

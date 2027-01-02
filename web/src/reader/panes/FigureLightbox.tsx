@@ -29,6 +29,7 @@ import type {
 import { t } from "../../i18n";
 import Icon from "../../components/Icon";
 import { attachPinchGesture } from "../logic/pinchZoom";
+import { useFocusScope } from "../logic/focusScope";
 
 const ANNOTATION_MODE_ENABLE_FORMS = 2;
 const MAX_EDGE = 2560;
@@ -62,6 +63,7 @@ export interface FigureLightboxProps {
     box: FigBox;
     pageNum: number;
     figLabel?: string;
+    active?: () => boolean;
     fallbackFocus?: () => HTMLElement | null;
     onClose(): void;
 }
@@ -390,14 +392,15 @@ export default function FigureLightbox(props: FigureLightboxProps) {
         scheduleRender();
     });
 
+    useFocusScope({
+        root: () => dialogEl,
+        active: () => props.active?.() ?? true,
+        initialFocus: () => closeBtnEl,
+        fallbackFocus: props.fallbackFocus,
+    });
+
     // 监听窗口尺寸变化，更新适配尺寸并防抖重绘
     onMount(() => {
-        const prevFocus =
-            document.activeElement instanceof HTMLElement
-                ? document.activeElement
-                : null;
-        closeBtnEl?.focus();
-
         const onResize = () => {
             setGeom(
                 computeCropGeom(
@@ -439,15 +442,6 @@ export default function FigureLightbox(props: FigureLightboxProps) {
             cancelBuf(1);
             teardownCanvas(canvasRefs[0]);
             teardownCanvas(canvasRefs[1]);
-            if (
-                prevFocus &&
-                prevFocus.isConnected &&
-                prevFocus !== document.body
-            ) {
-                prevFocus.focus();
-            } else {
-                props.fallbackFocus?.()?.focus();
-            }
         });
     });
 

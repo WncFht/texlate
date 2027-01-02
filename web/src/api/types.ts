@@ -132,11 +132,13 @@ export type DiscoverPaper = S["DiscoverPaper"];
 export type DiscoverFeed = S["DiscoverFeedResponse"];
 export type DiscoverHit = S["DiscoverHit"];
 export type AxOverview = S["DiscoverOverviewResponse"];
-export type RefLookupItem = S["RefLookupItem"];
+export type BibDoc = S["BibDoc"];
+export type BibEntry = S["BibEntry"];
+export type BibSource = S["BibDoc"]["source"];
 export type RefMeta = S["RefMeta"];
-export type RefsLookupResponse = S["RefsLookupResponse"];
-export type KeptRef = S["KeptRef"];
+export type RefsMetaResponse = S["RefsMetaResponse"];
 export type KeptRefsResponse = S["KeptRefsResponse"];
+export type KeptRefPutRequest = S["KeptRefPutRequest"];
 
 // ---------- 客户端错误与状态守卫 ----------
 export class ApiError extends Error {

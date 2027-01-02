@@ -15,7 +15,6 @@ import {
 } from "solid-js";
 import { currentPdfTheme, readerPalette } from "../theme/palette";
 import { taskStore } from "../stores/tasks";
-import { bindMenuDismiss } from "../components/menuNav";
 import Icon from "../components/Icon";
 import ProgressGrid from "../components/ProgressGrid";
 import { fmtCachePct, fmtCompactTokens, type ResultStats } from "../taskStats";
@@ -105,9 +104,7 @@ export interface ReaderShellProps {
 export default function ReaderShell(props: ReaderShellProps) {
     const [panesEl, setPanesEl] = createSignal<HTMLDivElement | undefined>();
     let liveEl: HTMLDivElement | undefined;
-    let sharePop: HTMLDivElement | undefined;
     let shareBtnEl: HTMLButtonElement | undefined;
-    let statsPop: HTMLDivElement | undefined;
     let statsBtnEl: HTMLButtonElement | undefined;
     let outlineBtnEl: HTMLButtonElement | undefined;
 
@@ -162,26 +159,12 @@ export default function ReaderShell(props: ReaderShellProps) {
         writeSavedSplit(next);
     };
 
-    // 分享/统计弹层外部点击收起（Escape 由统一 overlayHost.EscStack 接管，标记事件防与 PdfSidebar 双塌）
-    bindMenuDismiss({
-        open: overlay.shareOpen,
-        close: (ev) => {
-            overlay.markDismissed(ev);
-            overlay.closeCardIf("share", false);
-        },
-        wrap: () => sharePop,
-        trigger: () => shareBtnEl,
-        handleEscape: false,
+    // 分享/统计弹层外部点击收起与 Escape 均归 overlayHost 统一管理
+    createEffect(() => {
+        if (!overlay.shareOpen()) overlay.setShareEl(undefined);
     });
-    bindMenuDismiss({
-        open: overlay.statsOpen,
-        close: (ev) => {
-            overlay.markDismissed(ev);
-            overlay.closeCardIf("stats", false);
-        },
-        wrap: () => statsPop,
-        trigger: () => statsBtnEl,
-        handleEscape: false,
+    createEffect(() => {
+        if (!overlay.statsOpen()) overlay.setStatsEl(undefined);
     });
 
     const hasReaderView = () => {
@@ -559,7 +542,8 @@ export default function ReaderShell(props: ReaderShellProps) {
                                             takeTargetPosFor(side)
                                         }
                                         active={store.active() === side}
-                                        citeIndex={store.citeIndex()}
+                                        bibIndex={store.bibIndex()}
+                                        bibSource={store.bibSource}
                                         overlay={overlay}
                                         onReady={(h) => paneReady(side, h)}
                                         onDispose={(h) => paneDisposed(side, h)}
@@ -748,11 +732,14 @@ export default function ReaderShell(props: ReaderShellProps) {
                         outlineOpen={overlay.sidebarOpen()}
                         outlineBtnRef={(el) => (outlineBtnEl = el)}
                         onOpenDownloads={store.ensureManifest}
+                        onMenuDismissed={() => overlay.suppressClickOnce()}
                     />
                     <Show when={overlay.statsOpen() && showStatsBtn()}>
                         <div
                             class="stats-pop"
-                            ref={(el) => (statsPop = el)}
+                            ref={(el) => {
+                                overlay.setStatsEl(el);
+                            }}
                             role="dialog"
                             aria-label={t.reader.statsTitle}
                         >
@@ -799,7 +786,9 @@ export default function ReaderShell(props: ReaderShellProps) {
                     <Show when={overlay.shareOpen() && showDoneShare()}>
                         <div
                             class="share-pop"
-                            ref={(el) => (sharePop = el)}
+                            ref={(el) => {
+                                overlay.setShareEl(el);
+                            }}
                             role="dialog"
                             aria-label={t.reader.shareBtn}
                         >
@@ -932,7 +921,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                             open={overlay.sidebarOpen()}
                             session={drawerSession}
                             triggerEl={() => outlineBtnEl}
-                            dismissBlocked={overlay.shouldBlockSidebarDismiss}
+                            overlay={overlay}
                             onClose={() => overlay.setSidebarOpen(false)}
                             onOutlineJump={(dest) =>
                                 activePdfHandle()?.goToDest(dest, "outline")
@@ -1027,6 +1016,7 @@ export default function ReaderShell(props: ReaderShellProps) {
                 <Show when={overlay.helpOpen()}>
                     <HelpOverlay
                         open={overlay.helpOpen}
+                        active={() => overlay.topModal() === "help"}
                         onClose={() => overlay.setHelpOpen(false)}
                     />
                 </Show>

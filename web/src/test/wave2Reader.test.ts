@@ -345,7 +345,7 @@ describe("Wave 2 Part 2: derived active / readingCache / align_pending", () => {
             snap("t_cache", { status: "done", published_rev: 1 }),
         );
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(api, "putPosition").mockResolvedValue(undefined);
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         vi.stubGlobal(
@@ -458,7 +458,7 @@ describe("Wave 2 Part 2: derived active / readingCache / align_pending", () => {
             snap("t_align", { status: "done", published_rev: 1 }),
         );
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} } as never);
-        vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        vi.spyOn(api, "refsKept").mockResolvedValue({ keys: [] });
         vi.spyOn(settingsStore, "refresh").mockResolvedValue(undefined);
         vi.spyOn(api, "reader").mockResolvedValue({
             view: "pdf",
