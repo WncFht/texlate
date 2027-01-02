@@ -528,7 +528,7 @@ def test_ensure_tool_reuses_outdated_managed_when_download_disabled(
         "install_tool",
         lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("should not download")),
     )
-    assert toolchain.ensure_tool(toolchain.HJFY_PDFLATEX_SPEC) == managed
+    assert toolchain.ensure_tool(toolchain.HJFY_PDFLATEX_SPEC) == str(Path(managed))
 
 
 # ---------------------------------------------------------------- 真实 hjfy-pdflatex 冒烟

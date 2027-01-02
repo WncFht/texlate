@@ -6,6 +6,8 @@ monkeypatch——本文件不下载、不写托管目录。
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from typer.testing import CliRunner
@@ -14,8 +16,6 @@ from texlate.cli import app
 from texlate.compile import toolchain
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
 
 _RUNNER = CliRunner()
@@ -42,7 +42,7 @@ class TestInstallHjfy:
         )
         result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         assert result.exit_code == 0, result.output
-        assert "系统件 /usr/bin/hjfy-pdflatex" in result.stdout
+        assert f"系统件 {Path('/usr/bin/hjfy-pdflatex')}" in result.stdout
         assert not called
 
     def test_managed_hit(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -56,7 +56,7 @@ class TestInstallHjfy:
         )
         result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         assert result.exit_code == 0, result.output
-        assert f"托管件 {managed}" in result.stdout
+        assert f"托管件 {Path(managed)}" in result.stdout
 
     def test_managed_outdated_upgrades(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -79,7 +79,9 @@ class TestInstallHjfy:
         """``--dest`` 与 ``--force`` 透传目标目录并强制重装。"""
         dest = tmp_path / "bin"
         dest.mkdir()
-        existing = dest / "hjfy-pdflatex"
+        existing = dest / (
+            "hjfy-pdflatex.exe" if sys.platform == "win32" else "hjfy-pdflatex"
+        )
         existing.write_bytes(b"bin")
         monkeypatch.setattr(
             toolchain,

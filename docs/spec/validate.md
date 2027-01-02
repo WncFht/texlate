@@ -31,7 +31,7 @@
 | 6    | `same_source`    | 启用       | 剥占位符/控制序列归一化后 `src==zh` 且拉丁主导（`est_src>=10`，豁免 `[[BIB_`、专名列与纯非语言串）                            | error                                                                      |
 | 7    | `length`         | 启用       | `est_src>=10` 时 token 代理比超出 `[0.30, 3.00]`（专名列上限 `4.00`）；`lat>=8` 时 CJK 占比 `<0.30`                           | 比例越界→error；低 CJK→warn                                                |
 | 8    | `residual_en`    | 启用       | `residual_en_net`：仅在含 CJK 译文中检测 Tier-A（`est>=10` 且见于原文）与 Tier-B（`>=8` 词、`>=40` 拉丁且不见于原文）         | error                                                                      |
-| 9    | `macro`          | 跳过       | 控制序列双向差分与脆弱间距（`FRAGILE_BS`: 反斜杠 + 空格 `\,` `\;` `\:` `\!`，`FRAGILE_CHARS`: `~`）                             | 新增（含非 ASCII 熔合/结构宏）/间距命令丢失→error；`~` 或非结构宏丢失→warn |
+| 9    | `macro`          | 跳过       | 控制序列双向差分与脆弱间距（`FRAGILE_BS`: 反斜杠 + 空格 `\,` `\;` `\:` `\!`，`FRAGILE_CHARS`: `~`）                           | 新增（含非 ASCII 熔合/结构宏）/间距命令丢失→error；`~` 或非结构宏丢失→warn |
 | 10   | `item_glue`      | 跳过       | `\item` 与大写字母粘合成非法控制序列（相对原文净增）                                                                          | warn                                                                       |
 | 11   | `ph_in_cs`       | 跳过       | `\cs名[[..]]字母` 双侧夹持标记净增                                                                                            | error                                                                      |
 | 12   | `bare_cs`        | 跳过       | 数学域外新增 `MATH_CS` 或与原文前缀（长度 `>=3`）粘合且含大写的新增控制序列                                                   | error                                                                      |
