@@ -4,16 +4,41 @@
 
 [![CI](https://github.com/WncFht/texlate/actions/workflows/ci.yml/badge.svg)](https://github.com/WncFht/texlate/actions/workflows/ci.yml) [![PyPI](https://img.shields.io/pypi/v/texlate)](https://pypi.org/project/texlate/) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-输入 arXiv 编号或本地 LaTeX 源码，重编译排版完好的中文 PDF，并在双栏阅读器中对照阅读。
+输入 arXiv 编号或本地 LaTeX 源码，重编译排版完好的中文 PDF，并在双栏或单栏阅读器中对照阅读。
 
-![TeXlate 双栏 PDF 阅读器与双语对照高亮](shots/reader-split.png)
+![TeXlate 双栏 PDF 阅读器（浅色）](shots/reader-split.png)
 
 ## 核心特性
 
 - **原生中文 `pdfLaTeX` 重编译**：基于 [`hjfy-pdflatex`](https://github.com/nwind/hjfy-pdflatex) 保留论文原模板、宏包和公式排版，并保留 XeLaTeX 自动兜底。
-- **双语对照阅读**：内置原生双语对齐，支持句级联动高亮、引用跳转与 LaTeX 源码复制。
+- **双语对照与沉浸阅读**：支持双栏同步高亮、单栏译文阅读、引用与图表交叉跳转、点击放大图表、双指缩放、双语检索和公式 LaTeX 源码复制。
 - **省 Token、可断点续传**：结构化占位符保护公式、引用和宏，按块缓存译文；失败、取消或重启后均从断点续跑。
-- **自带模型与完整生态**：网页内可视化配置 DeepSeek、OpenAI、Anthropic、Qwen 或本地兼容模型，配合 Zotero 7 插件、DOCX/EPUB 双语插译、PDF 侧车翻译与译文共享包使用。
+- **多渠道模型与完整生态**：网页内管理 DeepSeek、OpenAI、Anthropic、Qwen 或本地 OpenAI 兼容服务（Ollama、vLLM、llama.cpp、LM Studio），配合 Zotero 7 插件、DOCX/EPUB 双语插译、PDF 侧车翻译与译文共享包使用。
+
+## 界面预览
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="shots/home.png" alt="TeXlate 首页：翻译入口与继续阅读" />
+      <br /><sub><b>首页</b> · 翻译入口、模型选择与继续阅读</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="shots/reader-zh.png" alt="TeXlate 单栏沉浸译文阅读" />
+      <br /><sub><b>沉浸译文</b> · 单栏专注阅读中文 PDF</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="shots/library.png" alt="TeXlate 论文库与多译本切换" />
+      <br /><sub><b>论文库</b> · 单行收拢、<code>v*</code> 版本与多译本切换</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="shots/discover.png" alt="TeXlate 发现页（alphaXiv）" />
+      <br /><sub><b>发现页</b> · 浏览 alphaXiv 热门论文并一键翻译</sub>
+    </td>
+  </tr>
+</table>
 
 ## 30 秒快速开始
 
@@ -44,7 +69,13 @@ texlate web                        # 交互终端下自动打开浏览器
 - **使用指南**：[文档入口](docs/README.md) · [快速上手](docs/guide/quickstart.md) · [渠道与密钥](docs/guide/byok.md) · [Web 服务](docs/guide/web.md) · [CLI 参考](docs/guide/cli.md)
 - **Zotero 插件**：自动回挂中文 PDF 到文献条目，见 [zotero/README.md](zotero/README.md)
 - **评测与基准**：端到端样本评测见[评测报告](docs/research/2026-10-16-端到端评测.md)，Token 成本实测见[token 实测](docs/research/evidence/token-economy/README.md)（历史实验口径与限制见各文正文）；句级对位回归可使用 `bench/bench_sentmap.py` 复现。
-- **源码开发与迁移**：见 [CONTRIBUTING.md](CONTRIBUTING.md) · [开发与验证](docs/dev/development.md)（国内网络可用临时环境变量 `UV_DEFAULT_INDEX`）· [v0.1.1 迁移指南](docs/upgrade-guide/v0.1.1/revisions/guide.md)
+- **源码开发与迁移**：见 [CONTRIBUTING.md](CONTRIBUTING.md) · [开发与验证](docs/dev/development.md)（国内网络可用临时环境变量 `UV_DEFAULT_INDEX`）· [CHANGELOG.md](CHANGELOG.md) · [v0.1.1 迁移指南](docs/upgrade-guide/v0.1.1/revisions/guide.md)
+
+## 界面配色（8 套配色 × 明暗双模）
+
+内置 Studio、Classic、GitHub Primer、Radix Grass、Flexoki、Catppuccin、Rosé Pine 和 One Dark Pro，界面色与阅读纸色可独立切换。
+
+![TeXlate 8 套配色明暗 4×4 总览](shots/themes-grid.webp)
 
 ## 许可与致谢
 
