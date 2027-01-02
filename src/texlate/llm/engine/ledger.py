@@ -92,6 +92,6 @@ def ledger_call(
         fatal.append(e)
 
 
-def ledger_veto(fatal: _FatalLedger, r: ChunkResult) -> None:
-    """直连 ``xlat.validate.apply_veto`` 的账本收口。"""
-    ledger_call(fatal, r, "validate veto", apply_veto)
+def ledger_veto(fatal: _FatalLedger, r: ChunkResult, *, domain: str = "latex") -> None:
+    """直连 ``llm.validate.apply_veto`` 的账本收口。"""
+    ledger_call(fatal, r, "validate veto", lambda res: apply_veto(res, domain=domain))

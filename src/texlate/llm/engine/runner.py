@@ -276,7 +276,9 @@ class XlatPipeline:
 
     def _cache_store(self, c: ChunkIn, zh: str, *, veto_checked: bool = False) -> None:
         """写入段级缓存；过不了否决网的译文拒写防毒化。"""
-        if self.cache is None or (not veto_checked and has_veto(c.content, zh)):
+        if self.cache is None or (
+            not veto_checked and has_veto(c.content, zh, domain=self.cfg.prompt_domain)
+        ):
             return
         self.cache[self.seg_key(c)] = zh
 
@@ -288,7 +290,7 @@ class XlatPipeline:
         if key not in self.cache:
             return None
         zh = clean_generated_spaces(c.content, self.cache[key])
-        if has_veto(c.content, zh):
+        if has_veto(c.content, zh, domain=self.cfg.prompt_domain):
             del self.cache[key]
             log.warning("evicted poisoned cache entry for %s", c.chunk_id)
             return None
@@ -343,7 +345,7 @@ class XlatPipeline:
 
     def _ledger_outcome(self, fatal: _FatalLedger, r: ChunkResult) -> None:
         if not r._veto_checked:  # noqa: SLF001 -- 读取 ChunkResult 内部否决标记
-            ledger_veto(fatal, r)
+            ledger_veto(fatal, r, domain=self.cfg.prompt_domain)
         if not r._auth_recorded:  # noqa: SLF001 -- 读取 ChunkResult 内部入账标记
             r._auth_recorded = True  # noqa: SLF001 -- 防止重复入账
             ledger_call(fatal, r, "auth_gate.record", self.auth_gate.record)
@@ -662,7 +664,7 @@ class XlatPipeline:
                 result = await self._one_chunk(c, use_cache=False)
             except ChatError:
                 return None
-            apply_veto(result)
+            apply_veto(result, domain=self.cfg.prompt_domain)
             return result
         prefix = self._ensure_prefix()
         directive = prompts.mode_directive(
@@ -732,7 +734,7 @@ class XlatPipeline:
             attempts=1,
             warnings=fin.warnings,
         )
-        apply_veto(r)
+        apply_veto(r, domain=self.cfg.prompt_domain)
         return r
 
     async def _process(self, item: WorkItem) -> list[ChunkResult]:
@@ -812,7 +814,7 @@ class XlatPipeline:
         for cid, rec in recs.items():
             res = rec
             res.translation = clean_generated_spaces(res.source, res.translation)
-            ledger_veto(fatal, res)
+            ledger_veto(fatal, res, domain=self.cfg.prompt_domain)
             done_map[cid] = res
         completed = {
             cid

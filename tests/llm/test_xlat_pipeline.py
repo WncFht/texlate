@@ -567,15 +567,15 @@ class TestAuthGate:
         orig_has = runner_mod.has_veto
         orig_apply = ledger_mod.apply_veto
 
-        def _spy_has(s: str, z: str) -> bool:
+        def _spy_has(s: str, z: str, *, domain: str = "latex") -> bool:
             nonlocal has_calls
             has_calls += 1
-            return orig_has(s, z)
+            return orig_has(s, z, domain=domain)
 
-        def _spy_apply(r: ChunkResult) -> bool:
+        def _spy_apply(r: ChunkResult, *, domain: str = "latex") -> bool:
             nonlocal apply_calls
             apply_calls += 1
-            return orig_apply(r)
+            return orig_apply(r, domain=domain)
 
         monkeypatch.setattr(runner_mod, "has_veto", _spy_has)
         monkeypatch.setattr(ledger_mod, "apply_veto", _spy_apply)
@@ -784,9 +784,9 @@ class TestVetoRegistry:
         calls: list[str] = []
         orig = runner_mod.apply_veto
 
-        def _spy(r: ChunkResult) -> bool:
+        def _spy(r: ChunkResult, *, domain: str = "latex") -> bool:
             calls.append(r.chunk_id)
-            return orig(r)
+            return orig(r, domain=domain)
 
         monkeypatch.setattr(runner_mod, "apply_veto", _spy)
         pipe = XlatPipeline(translator=MockTranslator())

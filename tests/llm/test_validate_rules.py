@@ -1,8 +1,9 @@
 """rules 规则正反例 + 已知误报陷阱用例（B6 变异器防误报面）。"""
 
+import pytest
 from conftest import _issues, l0_sev
 
-from texlate.llm.validate import Severity, validate_pair
+from texlate.llm.validate import Severity, has_veto, validate_pair
 
 # ---------------------------------------------------------------- 干净对
 
@@ -821,3 +822,66 @@ def test_env_end_warn_cap_after_filter() -> None:
     rep = validate_pair("x", pairs + orphans)
     warns = [i for i in rep.issues if i.rule == "env" and i.severity is Severity.WARN]
     assert len(warns) == 10  # noqa: PLR2004 - 50 个被 begin 覆盖的 f* 不吞额度，g* 全报
+
+
+@pytest.mark.parametrize(
+    ("src", "zh", "ch"),
+    [
+        ("Tom and Jerry are friends.", "Tom & Jerry 是朋友。", "&"),
+        ("Section number one explains this.", "第 #1 节对此加以说明。", "#"),
+        ("Up to ten to the six samples.", "最多支持 10^6 个样本。", "^"),
+        (
+            r"See \href{https://example.com#a}{research and dev}.",
+            r"见 \href{https://example.com#a}{R&D}。",
+            "&",
+        ),
+        ("line one", "第一行\\\\_x", "_"),
+    ],
+)
+def test_unsafe_literal_rejects_added_bare_specials(src: str, zh: str, ch: str) -> None:
+    """TeX 域新增文本域未转义 ``_ ^ & #`` 均由 ``unsafe_literal`` 拦截。"""
+    rep = validate_pair(src, zh)
+    assert not rep.ok
+    iss = [i for i in rep.issues if i.rule == "unsafe_literal"]
+    assert iss
+    if ch != "_":
+        assert ch in iss[0].message
+
+
+def test_unsafe_literal_exempts_math_urls_escaped_and_tables() -> None:
+    """数学、URL/href 首参、已转义字符与原文等量表格 ``&`` 均不误报。"""
+    cases = [
+        ("where $x_i^2$ is the input.", "其中 $x_i^2$ 为输入。"),
+        (r"See file\_name, 50\%, \& and \#1.", r"见 file\_name、50\%、\& 与 \#1。"),
+        (
+            r"See \url{https://a.test/?x=1&y=2#top}.",
+            r"见 \url{https://a.test/?x=1&y=2#top}。",
+        ),
+        (
+            r"See \href{https://a.test/#1}{details}.",
+            r"见 \href{https://a.test/#1}{详情}。",
+        ),
+        ("A & B are compared.", "对比 A & B。"),
+    ]
+    for src, zh in cases:
+        rep = validate_pair(src, zh)
+        assert not [i for i in rep.issues if i.rule == "unsafe_literal"], (src, zh, rep)
+
+
+def test_unsafe_literal_no_cross_char_cancellation() -> None:
+    """少一个 ``&`` 同时多一个 ``_`` 不互相抵消，仍拦截新增字符。"""
+    rep = validate_pair("A & B with foo\\_bar.", "A 和 B 与 foo_bar。")
+    assert [i for i in rep.issues if i.rule == "unsafe_literal"]
+
+
+def test_prose_domain_skips_tex_unsafe_literal() -> None:
+    """``prose`` 域（EPUB/DOCX）不跑 TeX 特殊字符拦截，避免误杀合法正文。"""
+    cases = [
+        ("research and development", "研发（R&D）"),
+        ("section number one", "第 #1 节"),
+        ("ten to the six", "10^6 次"),
+        ("snake case name", "snake_case 命名"),
+    ]
+    for src, zh in cases:
+        assert validate_pair(src, zh, domain="prose").ok
+        assert not has_veto(src, zh, domain="prose")

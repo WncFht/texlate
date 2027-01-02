@@ -652,8 +652,9 @@ _URL = re.compile(
     r"(?:https?://|ftp://|www\.)(?:[a-z0-9_~:/?#@!$&'()*+,;=.%-]|\\[_%&#])+",
     re.IGNORECASE | re.ASCII,
 )
+_SPECIAL_CHARS: Final = ("_", "^", "&", "#")
 _TEXT_TOKEN = re.compile(
-    r"(\\(?:ensuremath|detokenize|url|nolinkurl|path|href)\s*\{)|\\.|_"
+    r"(\\(?:ensuremath|detokenize|url|nolinkurl|path|href)\s*\{)|\\[\s\S]|([_^&#])"
 )
 
 
@@ -661,28 +662,35 @@ def _urls(text: str) -> Counter[str]:
     return Counter(m[0].rstrip(".,:;!?)'") for m in _URL.finditer(mask_comments(text)))
 
 
-def _bare_count(text: str) -> int:
+def _bare_specials(text: str) -> Counter[str]:
     text = ANY_PH_RX.sub(" ", text)
-    if "_" not in text:
-        return 0
+    if not any(ch in text for ch in _SPECIAL_CHARS):
+        return Counter()
     masked = mask_tex_and_math(text)
-    count = end = 0
+    counts: Counter[str] = Counter()
+    end = 0
     for m in _TEXT_TOKEN.finditer(masked):
         if m.start() < end:
             continue
-        if m[0] == "_":
-            count += 1
+        if m[2]:
+            counts[m[2]] += 1
         elif m[1]:
             end = match_brace(masked, m.end() - 1) or m.end()
-    return count
+    return counts
 
 
 def unsafe_literal(src: str, zh: str) -> str:
-    """拒绝译文新引入的网址和文本域裸下划线。"""
+    """拒绝译文新引入的网址和文本域未转义特殊字符（``_ ^ & #``）。"""
     if _URL.search(zh) and _urls(zh) - _urls(src):
         return "译文新增网址，请删除原文没有的链接并原样保留占位符。"
-    if "_" in zh and _bare_count(zh) > _bare_count(src):
-        return r"译文新增文本域裸下划线，请保留原文的转义写法 \_。"
+    if any(ch in zh for ch in _SPECIAL_CHARS) and (
+        added := _bare_specials(zh) - _bare_specials(src)
+    ):
+        if set(added) == {"_"}:
+            return r"译文新增文本域裸下划线，请保留原文的转义写法 \_。"
+        chars = " ".join(sorted(added))
+        escaped = " ".join(f"\\{ch}" for ch in sorted(added))
+        return f"译文新增文本域未转义特殊字符（{chars}），请改为转义写法（{escaped}）。"
     return ""
 
 

@@ -69,10 +69,10 @@ def _run(p: XlatPipeline, chunks: list[ChunkIn]) -> list[ChunkResult]:
 
 
 def _raiser(exc: BaseException) -> Callable[..., None]:
-    """无条件抛 ``exc`` 的注入件——``*_a`` 同吃 1-arg 拦截槽位与
+    """无条件抛 ``exc`` 的注入件——``*_a, **_kw`` 同吃拦截槽位与
     ``AuthGate.record`` 的 ``(self, r)`` 方法形。"""
 
-    def _f(*_a: object) -> None:
+    def _f(*_a: object, **_kw: object) -> None:
         raise exc
 
     return _f
@@ -80,10 +80,10 @@ def _raiser(exc: BaseException) -> Callable[..., None]:
 
 def _tag_recorder(
     calls: list[tuple[str, str]], tag: str, exc: BaseException | None = None
-) -> Callable[[ChunkResult], None]:
+) -> Callable[..., None]:
     """``(tag, chunk_id)`` 记账闭包；``exc`` 非空时记完即抛（记账 + 点火合一）。"""
 
-    def _f(r: ChunkResult) -> None:
+    def _f(r: ChunkResult, **_kw: object) -> None:
         calls.append((tag, r.chunk_id))
         if exc is not None:
             raise exc
@@ -295,7 +295,7 @@ class TestPrologueFatalLedger:
         boom = KeyboardInterrupt("injected at load_resumed")
         calls: list[str] = []
 
-        def _boom(r: ChunkResult) -> None:
+        def _boom(r: ChunkResult, **_kw: object) -> None:
             calls.append(r.chunk_id)
             raise boom
 
