@@ -1,72 +1,58 @@
 # 服务端与渠道契约
 
-FastAPI 应用由 `server/app.py` 装配，路由（`server/routers/`）、Pydantic DTO（`server/schemas/`）、SQLite 持久化层（`server/store/`）与任务运行器（`server/runner/`）职责分层；渠道配置与路由数据层位于 L1 `channels/`，供服务端、CLI 与翻译装配共享。HTTP 接口字段以运行服务的 `/openapi.json` 及自动生成的 TypeScript 契约为准，本文说明跨模块语义与不变量。用户配置见 [BYOK](../guide/byok.md)，阅读器契约见 [reader.md](reader.md)。
+`src/texlate/server/` 提供任务调度、阅读数据、文献元数据、分享包与本地配置接口；渠道注册与探测位于 `src/texlate/llm/channels/`。SQLite 持久化模式版本为 `_SCHEMA_VERSION = 7`（`server/store/common.py`）。
 
-## 任务与事件
+## 运行模式、网络边界、认证与隔离
 
-任务输入涵盖 arXiv LaTeX 源码、arXiv HTML、上传 LaTeX 工程、上传 PDF、DOCX/EPUB 文档与 `.share.zip` 共享包；`server/runner/` 按任务 `kind` 分发至 L2 `pipeline/`（`pipeline/tex/run.py`、`html.py`、`pdf.py`、`doc.py`、`share.py`），避免 API、CLI 与评测各自维护分叉的翻译与修复策略。
+`TEXLATE_MODE` 支持 `local`（默认）与 `server`。`server/http/security.py` 在 `local` 模式下默认仅放行回环地址与本机 `Host`：
 
-任务生命周期状态分为活跃态（`queued`、`fetching`、`parsing`、`translating`、`compiling`）与终态（`done`、`partial`、`fault`、`cancelled`、`interrupted`、`needs_auth`）。`partial` 表示带降级交付，不能当作完整译文或无缺陷 PDF 的证明；重试可将可重试终态（除 `done` 外的所有终态）重新迁回执行态，客户端不得假定首次终态即永久结束。
+- `TEXLATE_TRUST_TAILNET`：额外信任 Tailnet 网段（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`、`*.ts.net`）。
+- `TEXLATE_TRUST_PRIVATE_PEER`：置为 `1`/`true`/`yes`/`on` 时自动解析 `/proc/net/route` 的默认 IPv4 网关；也可传入逗号分隔的私有/链路本地 IP 或 CIDR，拒绝 `0.0.0.0/0`、公网及多播地址，并在 `app.py` 启动时记告警。
 
-任务快照与 SSE 事件（`server/events.py`）共享 `task_id` 与递增事件序号用于断线重放；终态重试保留原 `task_id`。进度展示须结合阶段与轮次解读计数，不得把单阶段 `done/total` 当作全流程单调百分比。单块重译（`pipeline/tex/retranslate.py`）保留原块跨度，更新译文并重编对齐后刷新产物登记。
+认证与租户面使用 `BYOK_FIELDS`（`x-texlate-key`、`x-texlate-base-url`、`x-texlate-model`、`x-texlate-dialect`）、首次启动原子创建的 `server_salt`（`0600`、`O_CREAT|O_EXCL`）以及 `tenant_for`（`local` 或 `k_<sha256[:12]>`）。上传与解压上限固定于 `server/settings.py`：`UPLOAD_CAP = 80 MiB`、`INFLATED_CAP = 300 MiB`、`MAX_FILES = 4000`。
 
-同缓存键的活跃任务通过数据库去重索引避免重复执行；冲突时返回 HTTP 409 与现存 `task_id`，客户端可收养并继续跟踪。任务级缓存键与共享包指纹统一由 `pipeline/share.py` 定义。`task_usage` 聚合真实调用次数、输入/输出/缓存命中 token 与 API 延迟。
+- `server` 模式多租户隔离：所有 `/api` 写操作（`POST`/`PUT`/`DELETE`/`PATCH`）强制要求 `X-Texlate-Key`（缺省返 401 `auth_required`）；`get_task` 按 `row["tenant"] == auth.tenant` 校验归属，失配一律返 404（仅知晓 `task_id` 零访问权）；`/api/channels*` 全部关闭（403），`/api/settings` 写路由关闭（403）且读视图剥除 `cors_origins`/`glossary_dir`。
+- BYOK 凭据脱敏：一次性请求头凭据仅存于内存 `Secrets` 中，绝不以明文落盘至 SQLite、事件流、日志或错误载荷（经 `install_log_scrub` 与 `scrub`/`scrub_deep` 全链路脱敏）。段级缓存的跨租户隔离策略统一见 [translate.md](translate.md)。
+- 渠道固定与禁止回退：仅 `local` 模式允许传入 `options.channel_id` 绑定渠道与线上模型（不得同时携带 BYOK 头或 `TEXLATE_BASE_URL`/`TEXLATE_MODEL`/`TEXLATE_DIALECT` 环境变量覆盖）；一旦绑定（`secrets.pinned` 非空），执行期间禁用自动渠道回退，且 `POST /api/task/{id}/retry` 拒绝切换 `channel_id`（400）。
 
-### 论文库与发现
+## 任务状态机、去重与 SSE 重放
 
-`GET /api/tasks` 通过文件登记表判断是否同时存在 `dual_json` 和 `zh_pdf` 或 `zh_html`，结果写入 `readable`。执行状态仍由 `status` 表示。可读行有已保存的阅读位置时，`last_read_at` 返回 `reading.json` 的修改时间，单位为 Unix 秒。取源成功后，任务标题优先使用对应 arXiv 版本的元数据，查询失败时保留已有标题。
+任务生命周期由 11 个状态组成（定义于 `server/schemas/common.py` 与 `core/contracts.py`）：
 
-`GET /api/discover/feed?compact=true` 只返回页码和卡片所需字段，省去完整作者和机构清单。默认响应仍保留上游字段，两种请求共用同一份榜单缓存。
+- 活跃态（`ACTIVE_STATUSES`）：`queued`、`fetching`、`parsing`、`translating`、`compiling`。
+- 终态（`TERMINAL_STATUSES`）：`done`、`partial`、`fault`、`cancelled`、`interrupted`、`needs_auth`。
+- 可重试终态（`RETRYABLE_STATUSES`）：`fault`、`partial`、`cancelled`、`interrupted`、`needs_auth`（`done` 仅在 `mock_run`/`is_mock` 下允许强制重试）。
+- 启动恢复（`recover_startup`）：遗留的非 `queued` 活跃任务按凭据源转为 `needs_auth`（`auth_source == "header"`）或 `interrupted`；`queued` 且 `auth_source == "header"` 的任务同样转为 `needs_auth`。
 
-### 修订发布和重试
+建任务去重（`deps.py::_check_cache_key_reuse`）：部分唯一索引 `uq_tasks_cachekey_active` 覆盖 `(*ACTIVE_STATUSES, "interrupted")`；命中同 `cache_key` 的占槽任务时返回 HTTP 409（`duplicate_active`，响应体携带 `task_id` 供调用方收编/订阅），`prefer == "reuse"` 时可复用本租户 `done` 或 `needs_auth` 行。
 
-SQLite 版本 6 用 `execution_no` 区分同一任务的多次执行。TeX 构建先写专用候选目录，再原子改名。发布事务核对执行号、前一修订号和任务状态，同时更新文件清单、译块、输入目录和选项快照。服务端从 `files` 记录定位文件，调用方不能拼接目录名。切主文件会准备独立输入。失败、取消和过期提交保留已发布的内容。清理任务和运行器互斥，保留当前输入、修订清单与修复补丁。
+SSE 事件流（`server/events.py`）：支持通过 `Last-Event-ID` 或 `?after=` 按递增 `seq` 重放；冷重放截断至最新 `round` 边界之后并过滤内部 `round` 帧与旧轮 `done` 帧；重放存在缺口时先发射 `resync` 帧；单订阅队列有界（`_SUB_QUEUE_MAX = 512`），积压溢出时断流以便客户端凭游标重连补齐。
 
-已有发布稿的 TeX 任务在可重试状态下仅传 `options.engine`，且没有另选入口时，使用已发布选项与译稿离线重建。重放校验失败会报告错误并保留旧稿。普通 `done` 任务仍拒绝重试，模拟任务重跑走取译流程。
+## 核心路由契约
 
-已交付 TeX 任务缺少修订文件或发布号与清单不符时，单段重译和原入口重试在入队前返回 HTTP 409，错误码为 `revision_unavailable`。尚无发布稿的失败任务可继续重试。已有版本号的任务显式切换入口时，运行器会另建输入目录。旧稿核对步骤见[迁移指南](../upgrade-guide/v0.1.1/revisions/guide.md)。
+| 路由                                            | 契约与关键边界                                                                                                                                                                                                                                                                                               |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/health`                               | `server` 模式返回 `{mode, ok, db, queue_depth}`（探活异常时 `db=false` 仍返 200）；`local` 模式返回 `{mode, ok, version, commit, started_at, compilers, env_override, ready: {compiler, credential}, platform, data_dir}`                                                                                    |
+| `POST /api/tools/install-hjfy`                  | 仅 `local` 模式可用，触发 `<数据目录>/tools/` 工具链安装                                                                                                                                                                                                                                                     |
+| `GET /api/discover/feed`                        | 代理榜单（`compact=true` 仅下发卡片字段）；无 `og` 路由                                                                                                                                                                                                                                                      |
+| `GET /api/discover/search`                      | 代理快搜（`q` 限 1–200 字符）                                                                                                                                                                                                                                                                                |
+| `GET /api/discover/overview/{arxiv_id:path}`    | 导读（zh 优先/en 兜底），负结果缓存以防穿透上游三步链                                                                                                                                                                                                                                                        |
+| `GET /api/task/{id}/reader`、`align`、`sentmap` | `reader` 仅做缓存探测（缺对齐时标 `align_pending`）；`align` 单飞合并；`sentmap` 按 `v=2` 惰性升级，`?version=` 不可变冲突返 409                                                                                                                                                                             |
+| `PUT /api/task/{id}/reader/position`            | 写入 `reading.json` 并单调推进 `last_read_at`；`document_version` 失配返 409                                                                                                                                                                                                                                 |
+| `GET /api/task/{id}/bib`                        | 单飞懒构建 `build_bib_json`，`?version=` 失配返 409                                                                                                                                                                                                                                                          |
+| `GET /api/task/{id}/refs/meta`                  | S2 批量查询（450 条/批）与 Crossref 回退（并发 4、上限 24）；S2 未命中或瞬时故障不写入 `DOI:` 负缓存                                                                                                                                                                                                         |
+| `GET`/`PUT /api/task/{id}/refs/kept`            | 经 `canonical_bib_lookup` 归一化旧键，取消收藏时删除历史别名；`kept_put(task_id, payload.key, {})` 落库                                                                                                                                                                                                      |
+| `GET /api/task/{id}/refs.bib`                   | `reader/bibexport.py` 三通道（原 `.bib` > 远端 DOI/arXiv > `meta_to_bib`），上限 400 条、`REMOTE_DEADLINE_S = 20.0`、`REMOTE_CONCURRENCY = 4`、`CROSSREF_MIN_OVERLAP = 0.5`，通过 `X-Refs-Degraded`/`X-Refs-Truncated` 提示降级而非返回 502                                                                  |
+| `POST /api/task/{id}/latex`                     | `reader/srccut.py` 源码切片（`arxiv_html` 返 422 `no_latex_source`）；三级回退（`base/` → `src.tar` 头校验 → `dual.json` 近似），`ANCHOR_MAX = 400`、`OUT_CAP = 256 KiB`，支持 `sent`/`whole` 与 `gaps`                                                                                                      |
+| 任务修订与重译                                  | 维护 `execution_no` 与 `published_rev`（不可用返 409 `revision_unavailable`）；重译响应带 `X-Texlate-Retranslate-Cursor`（`execution_no:seq:after`），`GET /chunks?seqs=N` 仅在 `after` 后出现 `status == "ok"` 时回显（旧 `execution_no` 返 409）；已发布 TeX 任务仅改 `options.engine` 时走 `rebuild_only` |
+| 版本、瘦身与分享                                | `GET /api/arxiv/{id}/versions`、`POST /api/tasks/slim`、`POST /api/task/{id}/share/pack` 与 `POST /api/share/import`                                                                                                                                                                                         |
 
-单块重译可以携带 `chunk_id` 和 `dual_version`。服务端拒绝不匹配的目标，以 `X-Texlate-Retranslate-Cursor` 返回执行号、序号和事件水位。前端在 `GET /api/task/{task_id}/chunks?seqs=N` 带回此头。只有目标段在该轮水位后成功发布，响应才回显游标。旧执行号返回 409，即使当前稿已经没有该段。
+## 渠道注册表与探测（`src/texlate/llm/channels/`）
 
-同租户且产物配置相符时可以复用已完成任务。解析出 arXiv 版本号后仅绑定版本键，继续本任务的解析与构建，避免只复制文件而丢失后续重译所需的输入。
+`channels.json`（v2）以 `0600` 原子写入，约束 `MAX_CHANNELS = 16`、`MAX_MODELS_PER_CHANNEL = 8`、`PRIORITY_STEP = 10`、`MAX_CONCURRENCY_CAP = 64`，支持 `reasoning_effort` 且强制 `api_key` 与 `key_env` 互斥，变更 `base_url` 时清空旧凭据。
 
-单段重译带有局部反馈，不写普通段缓存。发布新修订会清除旧任务复用键和分享包登记。已发布任务复用分享包时核对修订号及摘要，新打包时在公共文件替换前留存本任务的独立副本。公共分享目录仍按共享键保留最后发布的包。Python 接口 `retranslate_chunk` 已移除 `cache` 参数，直接调用方应删除这个实参。HTTP 重译请求格式不变。
+`routing.py::Cooldowns` 按错误类别执行冷却：`AuthError`/`BillingError` 渠道级 300 s，传输错误（`-1`）渠道级 60 s，`EndpointNotFoundError`/不可重试错误模型级 600 s，可重试错误模型级 60 s，`ContentFilterError`/`LengthTruncatedError`/`EmptyContentError` 为 0 s。`probe.py` 设定 `DIRECTORY_TIMEOUT_S = 8`、`MODEL_TIMEOUT_S = 25`、`_PROBE_CONCURRENCY = 4`，持久化 `last_probe` 时剥除 `sample`，配置漂移时返回 409 `channel_changed`。`server/channel_runtime.py` 仅在 `local` 模式下保留每渠道/模型最近 20 个任务的运行观测。
 
-## 认证、内网信任与隔离
+## 后台维护（`sweep.py`）
 
-- **`local` 模式（默认）**：面向个人单机使用，API 不要求请求头鉴权，通过回环对端地址与 Host 头校验阻断外部直连和 DNS rebinding。当用户显式传入 `--trust-tailnet` 或设置 `TEXLATE_TRUST_TAILNET=1` 时，`local` 模式在回环来源之外额外放行 Tailscale 内网对端（`100.64.0.0/10`、`fd7a:115c:a1e0::/48`）与 `*.ts.net` 主机头，同时继续拦截普通局域网与公网访问。
-- **`server` 模式（`TEXLATE_MODE=server`）**：面向多用户部署，所有写操作须携带 `X-Texlate-Key`，任务访问经租户校验；仅知晓 `task_id` 不授予访问权。渠道管理 API 与 settings 写路径在 `server` 模式下整面关闭，公开 settings 读面仅返回白名单字段。
-
-请求头传入的一次性 BYOK 凭据仅用于当前请求或任务，不以明文落盘至事件、日志或产物。上传接口（`server/upload.py`）按流式体积上限落盘并按文件魔数分类；源码解包与产物下载分别执行路径安全检查与白名单 `urlKind` 映射，禁止任意路径拼接。
-
-## 渠道持久化与凭据（L1 `channels/`）
-
-渠道数据层位于 L1 `src/texlate/channels/`（`schema.py`、`store.py`、`routing.py`、`probe.py`），打破原先 L3 `cli` 反向依赖 `server` 的跨层耦合，由 HTTP 路由、CLI `texlate channels` 与任务运行器统一消费。
-
-- `channels.json` 采用版本 2 schema，原子写入且权限为 0600，包含渠道列表、模型条目与单一 `route` 选择；`settings.json` 仅保存任务策略键，不再承载 BYOK 端点/密钥字段。
-- 渠道 `id` 创建后保持稳定。模型条目区分本地展示名 `model` 与上游请求名 `redirect_model`（空串时直发 `model`），`wire_model` 为实际发往上游的模型名；可选 `reasoning_effort`（`low|medium|high|max`）透传至支持推理档的端点。
-- `api_key` 与 `key_env` 互斥：前者为内联密钥，后者仅存环境变量名。更新同 `id` 渠道时留空密钥保留旧值，切换凭据形式时清除另一种形态。探测摘要 `last_probe` 由服务端探针维护，客户端提交不得伪造。
-
-### 模型测试和近期任务
-
-`GET /api/channels/runtime` 仅在本机模式开放，按实际端点和上游模型归集最近 20 篇可归因的任务。默认路由记录缺少渠道 ID 时，端点和模型组合必须唯一。可读要求有双语索引和译文 PDF 或 HTML。任务的 `fault` 计入失败，`retries` 只统计翻译修复阶段的请求。任务平均用时按启动至结束的墙钟时间计算。
-
-`POST /api/channels/probe` 分开报告清单和模型短测。清单等待上限 8 秒，每个模型的短测等待上限 25 秒，最多并发 4 个。试译文本只随本次响应返回。按 ID 探测时，若配置在请求期间改变，服务端拒绝回写并返回 409。刷新目录或仅测试部分模型时，其他模型保留上次的判定和时间。
-
-## 路由、并发与冷却
-
-本机模式下，新建 arXiv 和上传任务时可同时传入 `options.channel_id` 和顶层 `model`（上游请求名）。服务端只接受已启用的渠道和模型，按渠道、端点和协议隔离缓存。任务记录保存绑定信息，重启恢复、重试和单块重译时重新读取该渠道的凭据。指定渠道的任务不参与自动回退，重试时不能修改渠道。请求携带 BYOK 头或部署环境指定了端点、模型或协议时，显式指定渠道会返回 400。
-
-自动路由按渠道优先级降序选择，过滤停用与冷却中的（渠道，模型）组合；指定模型时优先匹配显式包含该本地名的渠道。显式钉选渠道时限定候选范围。
-
-渠道级故障（认证、计费、传输失败）与模型级故障（404、限流、服务错误）分别记录进程内单调时钟冷却期（`Cooldowns`），重启清空，不等于永久禁用；内容审查拒答不触发冷却。并发控制由全局、渠道级与模型级三层信号量共同约束。
-
-## 产物与清理
-
-`files` 表按规范 `kind` 登记产物路径、字节数与 `sha256` 摘要，客户端按 OpenAPI 生成的 `KIND_URL`/`URL_KIND` 映射请求与校验。中文 PDF 缺失时仍可能保留译后源码或编译日志，客户端不得仅凭终态假定全部文件齐备。
-
-`server/sweep.py` 基于 `retention_days` 与 `retention_max_gb` 对终态任务执行过期与容量清理。用户文献收藏存储在 SQLite `kept_refs` 表中并保存条目快照，不受任务工作目录清理影响。任务删除同步清理数据库记录与产物目录；取消、恢复与清理流程均先停止新任务再等待活跃工作退出后释放资源。
-
-## 验证入口
-
-`tests/server/` 覆盖租户隔离、上传校验、路由与冷却、SSE 事件与单块重译；`scripts/export_openapi.py` 导出并校验后端 OpenAPI 与 `web/`、`zotero/` 生成契约零漂移；`scripts/server-smoke.sh` 验证真实 HTTP、SSE、产物清单与下载摘要。
+后台清理每 600 s 执行一轮：终态任务瘦身、`src.tar` 硬链接去重（`dedup_live_src_tars`）、按 `retention_days`/`retention_max_gb` 过期删除、缓存裁剪（90 天或 10 万行）与 SQLite WAL checkpoint；服务启动时额外清扫孤儿任务目录与 `upload-spool`。

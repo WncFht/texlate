@@ -1,59 +1,47 @@
-# 阅读器交互契约
+# 阅读器前端契约
 
-阅读器以 SolidJS 与直接集成的 `pdfjs-dist@6.3.289` 组合 PDF、HTML 与翻译进度视图。服务端契约见 [server.md](server.md)，双语定位契约见 [reader-alignment.md](reader-alignment.md)。本文描述阅读器跨组件的核心约束。
+`web/src/reader/` 以单向无环 DAG 组织：`readerStore → overlayHost → navController → commandBus / alignController`（`ReaderShell.tsx`，分栏比例持久化键 `SPLIT_PCT_KEY = "texlate.reader.splitPct"`）。窗格实现包括 `PdfPane`、`HtmlPane`、`DomPane` 与 `GuidePane`，浮层统一经 `ReaderOverlayHost` 挂载。
 
-## 翻译进度与重译
+## 翻译进行中视图边界
 
-任务进行中只展示阶段、计数与诊断。阅读器不订阅逐段正文，也不在后台轮询全文。打开已发布的文档时，按版本载入双语索引和 PDF。旧文档的异步响应不得覆盖新会话。
+任务未达终态前，`ReaderShell.tsx` 仅渲染 `TaskProgress`（`chrome/TaskProgress.tsx`）展示阶段步进、进度、排队位次、统计计数与棋盘格状态，不订阅也不轮询 `/api/task/{id}/chunks` 正文；仅在任务进入终态后加载阅读器与 `dual.json` 正文，或在用户显式触发单块重译时按游标定点轮询单个块。
 
-选区重译以当前文档版本和块 ID 指定目标。每个在途目标分别等待服务端确认发布，译文没变也能完成。完成后刷新阅读数据，旧标签页出现版本冲突时重新加载已发布稿。具体协议见[服务端契约](server.md)。
+## 工具栏、文献抽屉与引用卡
 
-## PDF 渲染架构（`web/src/reader/pdf/`）
+`chrome/Toolbar.tsx` 的外观选择器在原生 `<Dialog>` 内渲染 `<section class="paper-dialog">` 与 `<PaperPicker />` 并实时预览 `paperName(paperTheme.get())`。
 
-PDF 视图直接基于 `pdfjs-dist@6.3.289` 的文档与渲染管线组织为模块化会话层（会话生命周期、目的地索引、文本/锚点映射、引用卡片挂载、seq 对齐与纸面改色），自行管理页面视口、缩放、懒渲染与销毁清理，避免封装库劫持浏览器 hash 或导航状态。
+`cards/RefsPanel.tsx` 与 `cards/CiteCard.tsx` 共用服务端 `bib.json` 构建的单一索引（`cite/citations.ts::createBibIndex`，`canonRefId = canonArxivKey`）。抽屉提供 `all`/`kept` 双页签、超 5 条时启用搜索、收藏切换（`onToggleKeep`）、`.bib` 导出（`exportBibUrl`）、`canonArxivKey` 去重与逐条 `RefTaskChip`；批量翻译（`cite/citeTranslate.ts`，`REF_WARN_BIG = 15`）先走预检确认与鉴权提示，关闭流程（`confirm → authBox → close`）接入 `EscStack`。
 
-## 选区与命令
+## 选择、命令、浮栏与键盘栈
 
-在同一个 PDF 窗格的文本层中，普通单选区的复制命令使用浏览器选出的文本和 PDF.js 的 Unicode 规范化，去掉空字符。系统复制快捷键仍由 PDF.js 处理。排版换行、断词和跨页页码可能保留。跨页命令按文档顺序收集选区相交的已挂载文本层标记，重复块只计一次。折叠选区或跨越 PDF 窗格的范围不作为单侧 PDF 命令的输入。
+`cmd/commands.ts` 的 `Registry<CmdCtx>` 注册 6 条内建命令：`sel.copy`、`sel.copyPair`、`sel.find`、`cite.card`、`cite.jump` 与 `chunk.retx`；`state/copyLatexHost.ts` 另行注册 `sel.copyTex`。阅读器保留浏览器原生文本选区与原生右键菜单，不劫持 `contextmenu`；`FloatBar` 仅展示 `bar: true` 的命令。
 
-各 pane 使用原生 Selection 与浏览器原生右键菜单；统一命令注册表驱动划词浮动工具条与键盘快捷键。命令按命中语境与视图能力显式启用或隐藏，不对无 TeX 源码的视图承诺 LaTeX 源码复制。拖选期间抑制浮条并在松手后定位；失焦与 `pointercancel` 必须释放拖选状态。跨 pane 选择按各侧独立解析，不使用跨栏并集矩形定位工具条。
+`cmd/keymap.ts` 由 `ESC_ORDER = ["lightbox", "help", "refs", "card", "find", "sidebar", "sel", "sent"]` 与 `LAYER_SPEC` 单源定义各层模态性、输入内 Esc 行为、快捷键/查找屏蔽及抑制关系；已打开的原生 `<dialog open>` 拥有最高键盘所有权。
 
-`Esc` 按层栈关闭最上层弹层；输入控件内的编辑键不得被全局导航误消费。键盘 focus 与指针 hover 分开维护；悬浮卡支持焦点移入、`Esc` 关闭与离开宽限。
+## 公式与 LaTeX 复制
 
-## 引用与导航
+`cite/copyLatex.ts` 定义三级公式提取（`mathTexSync` 依次读 `chunk.ph`、`math[alttext]`、`.katex annotation[encoding='application/x-tex']`；皆无时懒加载 `mathml-to-latex` 并标 `approx: true`）与选区映射。安全红线：公式与 LaTeX 源码展示必须走纯文本渲染（`textContent` / Solid 文本节点插值，如 `LatexCard.tsx` 的 `<pre class="latex-src">{body()}</pre>`），`copyLatex.ts` 仅产出纯字符串，绝不使用 `innerHTML` 注入以防 XSS。
 
-阅读器以当前 reader 返回的文件版本和索引地址为准。切换 PDF 或 DOM 文档版本时保留阅读位置，清除不匹配的译块和句组坐标。新索引尚未到达或加载失败时，页面可先显示。同一版本刷新允许沿用匹配的已加载索引。
+选区映射方面：PDF 视图在存在 `sentmap v2` 时走 `pdfGeomapLatexForSelection` O(1) 直取（同公式无视 `sent`/`whole` 档位，句模式合并 `eo` 区间并展开占位符），否则回退 `pdfSeqsForText` token 模糊锚定后调用 `POST /api/task/{id}/latex`（`srccut`，见 [server.md](server.md)）。中文译文选区无法将 UTF-16 偏移量可靠映回英文 TeX 源码，因此在 HTML/DOM 译文侧（`zhSide`）与无 `geomap v2` 的 PDF 回退路径中一律强制降级为 `mode = "whole"`（整段返回）。`copyLatexHost.ts` 提供单例悬停公式微标、点击弹出 `LatexCard` 与 `Alt` 点击直拷；`copyText` 按 `navigator.clipboard.writeText` → 隐藏 `textarea` `execCommand` 降级。
 
-同一引用锚悬停显示文献卡片、点击执行跳转；触屏轻点先开卡片，由卡内动作触发跳转。滚动、缩放与页面销毁时释放卡片；显示延迟与离开宽限集中维护于常量模块。
+## PDF 会话、叠加层、导航与缩放
 
-每个 pane 维护独立内存导航栈：普通滚动不入栈，刻意跳转记录跳前活动位置。不使用会改写浏览器 URL hash 的 PDFHistory 驱动 SPA 内跳。PDF 内链串行解析，过期异步导航自动作废；目标不存在或跳前后位置相同时不产生幻影栈项，也不截断前进记录。
+| 模块                                        | 核心契约                                                                                                                                                                                 |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pdf/pdfSession.ts`                         | 封装 `pdfjs-dist@6.3`（禁用 `enableDetailCanvas` 防双 canvas 闪烁，按原/译分槽复用 `PDFWorker`，首屏后懒拉大纲/元数据）                                                                  |
+| `pdf/pdfDestIndex.ts`                       | 3 级懒加载命名目标与页内引用站点（Tier 1 视口 `±2` 页、Tier 2 单目标按需解析、Tier 3 `ensureAllPages`/`ensureAllDestPoints`），`CONTEXT_CONCURRENCY = 6`                                 |
+| `pdf/pdfAnchors.ts`                         | 串行导航队列（`createPdfNav` 拒绝将源 PDF 显式坐标数组直接传给对侧，必须经 `mapper` 转换）、⌘/Ctrl 检视（`createPdfInspect`）与落点闪烁（`createDestFlash`）                             |
+| `pdf/pdfCards.ts`                           | `CiteCard` 与 `UsagesCard` 经 `overlayHost` 统一渲染，按页/栏/坐标去重（`dedupeDestSites`），无文献源（`bibSource === "none"`）时不弹空卡，随 `bibIndex` 到达原地刷新 `aria-label`       |
+| `pdf/pdfSentOverlay.ts`                     | 位于 `<canvas>` 之上、`.textLayer` 之下的纯几何百分比层，兼容 `v: 1` `beads` 与 `v: 2` `sents`/`maths`（五槽：`hot`/`peer`/`active`/`flash`/`math`）                                     |
+| `pdf/pdfArxivOverlay.ts`                    | 只读扫描 `.textLayer` 渲染 `.arxiv-overlay` 链接，与原生 PDF arXiv 链接双向去重（`OVERLAP_RATIO = 0.35`，`data-arxiv-native="1"`），跳过旋转页                                           |
+| `pdf/pdfPinchHost.ts`、`logic/pinchZoom.ts` | `ZOOM_STEPS = [50, 75, 100, 125, 150, 200, 250, 300]`；`wheel`/`gesture*`/`touch*` 三路互斥（80 ms 尾抑制，忽略纯 `metaKey` 滚轮）；捏合采用 CSS `transform` 预览 + 结束时原子重排两阶段 |
 
-双语分栏模式可将刻意导航镜像至对侧，成对跳转共享配对标识，返回时各侧恢复各自跳前位，且该配对与日常滚动同步开关相互独立。目标 pane 未就绪时缓存最新镜像请求，较新的导航覆盖旧请求。
+`state/navController.ts` 持有单一配对 `NavStack`、1 s 防抖位置保存（含 `pagehide` `keepalive` 刷盘）、漂移跳回（`JUMPBACK_PX = 500`）以及单栏模式切回时的跨侧 `mapper` 回退。
 
-## 引用内容、收藏与翻译
+## 外观与 PDF 渲染主题
 
-卡片优先展示本地信息（`dual.json` 占位符中的 bibitem、PDF 目的地邻近文本或 HTML 文献节点）；服务端代理 Semantic Scholar 与 Crossref 提供机会型元数据增强，浏览器不随悬停直连上游。命中缓存与负缓存分别限流，上游失败优雅降级，不阻断阅读。
+`web/src/theme/catalog.ts` 定义 8 套 `UI_PALETTES`（`studio`、`classic`、`primer`、`radix`、`flexoki`、`cat`、`rose`、`onedark`）与 14 项 `PAPER_THEME_IDS`（`auto`、`none` + 6 浅色 `paper`/`sepia`/`flexoki`/`dawn`/`jade`/`snow` + 5 深色混合 `dark`/`onedark`/`github`/`mocha`/`rose` + `invertImages` 反色 `black`）。
 
-收藏写入 SQLite `kept_refs` 表，按任务与引用键保存条目快照，不因工作目录清理而丢失。`.bib` 导出优先提取原始 BibTeX，缺失结构化源时由快照合成；任务删除时同步清理对应收藏。
+`web/src/theme/preferences.ts` 持久化 `texlate-ui-palette`、`texlate-ui-theme` 与 `texlate-paper-theme`，通过 `watchAppearance` 同步跨标签页与 bfcache `pageshow`，并从 `--bg-canvas` 与 `--fg` 读取界面配色。`palette.ts` 的 `paperRenderMode` 输出 4 模式（`none`/`css-multiply`/`css-invert`/`dark-blend`），`readerPalette` 确保辅助色对比度 ≥ 4.5:1。
 
-可解析出 arXiv ID 的引用支持一键发起文献翻译：重复活跃任务自动收养，可重试终态允许再次启动，按钮状态接受终态任务重新进入活跃态。
-
-## LaTeX 复制
-
-`POST /api/task/{task_id}/latex` 依据 `seq`、源文件 span 与可选选区锚返回源码切片。租户校验与源码可用性优先判定；`arxiv_html` 无原始 TeX 源，返回 `no_latex_source`。源树、源码归档与派生回退逻辑位于 `server/reader/srccut.py`，绝不从渲染文本伪造逐字源码。
-
-原文选区支持句界裁剪或整段模式；译文侧无法将中文字符偏移直接映射回英文源码，统一回退整段。PDF 文本层模糊命中须在响应中如实返回 `approx`、`truncated` 与 `mode_used`。公式优先从 MathML `alttext` 或 KaTeX annotation 提取，近似结果显式标识；源码展示使用纯文本写入（如 `textContent`），禁止将论文 LaTeX 当作 HTML 注入。
-
-## 外观与主题
-
-界面主题 `texlate-ui-theme` 决定根节点的 `data-theme` 和原生控件明暗，默认跟随操作系统。界面配色 `texlate-ui-palette` 用 `data-palette` 选择浅色或深色方案下的控件、文字和状态颜色。设置页预览与页面使用同一套 CSS 变量。阅读纸色沿用 `texlate-paper-theme`，在阅读器容器上设置 `data-page-theme` 和文档颜色变量。`auto` 在根节点应用配色后读取 `--paper` 和 `--ink`，预览、PDF 和 HTML 正文共用这两个色值。`none` 保留 PDF 原色。指定纸色后，切换界面主题不会重绘 PDF。
-
-`web/src/theme/catalog.ts` 集中定义配色标识、名称和纸色参数。`preferences.ts` 管理浏览器偏好和跨标签同步，`palette.ts` 根据选择解析实际纸色。设置页和阅读器共用 `PaperPicker`，预览卡和正文使用相同的纸色解析函数。
-
-PDF 窗格等到 PDF.js 发出 `pagesinit` 并应用初始缩放后再恢复页内位置。双栏都有历史位置时，恢复期间暂停反向滚动同步，用户主动滚动后恢复联动。
-
-PDF 页面改色在文档实例级渲染路径上接入（`web/src/reader/pdf/blender.ts` 与 `pdfTheme.ts`），不篡改全局 Canvas 原型、不 fork `pdfjs-dist`。彩色图、照片与扫描页分别处理；切换外观触发页面与缩略图重绘。视觉改色仅影响阅读渲染，不改动可下载 PDF 文件。
-
-## 验证
-
-运行 `web/` 的 `typecheck`、`lint`、Vitest 单元测试与生产构建；导航栈、选区、源码复制与主题改色需结合浏览器端端到端验证。
+`pdf/pdfTheme.ts` 与 `pdf/blender.ts` 仅在 `dark-blend` 模式下给实例 `ctx` 挂载 `DarkBlender`（不污染全局 Canvas 原型，主 canvas 不开 `willReadFrequently`），利用模块级 64×64 CPU 探测画布区分彩色图（覆盖层 0.85）、双色图（背景/前景替换）与全页浅色扫描（反色）；其余模式全部走纯 CSS 合成。

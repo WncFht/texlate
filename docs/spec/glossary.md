@@ -1,66 +1,64 @@
 # 术语表与冻结名登记
 
-本仓词汇契约：修改持久化键、协议字段或跨包同名文件前先核对本文 §1 与 §3；编码风格与注释纪律见 [代码约定](../dev/conventions.md)。
+本仓词汇契约：修改持久化键、协议字段或跨包同名模块前先核对本文 §1 与 §3；编码风格与注释纪律见[代码约定](../dev/conventions.md)。
 
 ## 1. 冻结名（Wire / 持久化数据键）
 
-以下字段已落盘或作为跨端协议使用，修改会导致既有账本、缓存、共享包或客户端失读。**不得直接改名**；若需新语义，另起新名并按需处理迁移。
+以下名称已落盘或作为跨端协议使用，修改会导致既有缓存、共享包、数据库或客户端失读。**不得直接改名**；若需新语义，另起新名并按需处理迁移。
 
-| 名称                               | 位置                                       | 含义                                                                                                                                    | 落盘 / 消费点                             |
-| ---------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `arm`                              | bench `events.jsonl` 必填字段              | 评测实验臂（`mock`/`zh`/`perturb` 等评测对照分组）                                                                                      | `events.jsonl` cell/claim/asset 行        |
-| `id` / `idc`                       | bench `events.jsonl` 双字段                | 原始拼写 / 归一化拼写                                                                                                                   | cell/asset/claim/tombstone 行             |
-| `zone`                             | bench asset/tombstone 字段                 | vault 分区词（`pending`/`verified` 等）                                                                                                 | asset/tombstone 行                        |
-| `cat`                              | bench cell 字段                            | 终态细分枚举（`claimed`/`regen_gate`/`upstream-lost` 等）                                                                               | cell 行                                   |
-| `status` 词表（bench）             | `cell.status`                              | 终态 `ok`/`partial`/`clean`/`fail`/`reject`/`fault`/`dirty_pdf` + 可重试 `skip`/`error` + 内核态 `dedup`/`claimed`/`lost`/`unpaid_gate` | `bench/py/kernel/events.py`               |
-| asset `kind` / `state`             | bench asset 记录                           | kind: `zh`/`splice`/`state`/`layoutqc`/`pdf`/`report`；state: `pending`/`verified`/`tombstone`/`adopted`/`staged`                       | `bench/py/kernel/`                        |
-| lake `state`                       | bench `lake_cell.state`                    | `skeleton`/`hydrating`/`hydrated`/`pinned`/`raw_only`/`failed`/`evicted`/`empty`                                                        | `bench/py/kernel/`                        |
-| `qc_tier`                          | metrics 键 + `qc.json`                     | 版面质检严重度分级 `clean`/`warn`/`hard`                                                                                                | e2e 评测指标与产物                        |
-| `sentry:`                          | 编译失败归因 payload 前缀                  | 失控输出哨兵截杀归因 token（`sentry:<reason>`）                                                                                         | `core/sandbox.py`、`compile/log/judge.py` |
-| `spec_hash` / `fp` / `fp_input`    | bench 指纹键                               | spec/cell 指纹材料，变动将使既有评测缓存失效                                                                                            | `run_registered`/`cell_queued` 行         |
-| `run_seq` / `seq`                  | 序数双名                                   | run 序 / 段落或评测格序号                                                                                                               | 事件流与 `dual.json`                      |
-| `safe_id`                          | bench note / lake 路径                     | 文件系统安全 ID 形式                                                                                                                    | note 行、lake 目录名                      |
-| `canon_drift_of` / `import_src`    | bench 事件公共键                           | 归一化漂移 / 导入源标注                                                                                                                 | `COMMON_KEYS`                             |
-| `PIPELINE_VERSION` / `cache_scope` | 缓存与共享包键材                           | 管线与提示词版本指纹 / 缓存隔离口径（`shared`/`per_key`）                                                                               | `pipeline/share.py`                       |
-| `redirect_model`                   | `channels.json` `channels[].models[]` 字段 | 上游请求模型名（空串表示直发本地 `model` 名）                                                                                           | `channels/schema.py`                      |
-| `channels.json` 键面               | `channels[]` / `route` 字段集              | `{id,name,preset,base_url,protocol,models[],priority,max_concurrency,enabled,api_key,key_env,last_probe}` + `route{channel_id,model}`   | `channels/schema.py`（SCHEMA_VERSION=2）  |
-| `served_by`                        | 任务 `options` 审计键                      | 非首选候选成功服务时的 `{model@base_url: 次数}` 计数                                                                                    | `server/runner/tex.py`                    |
-| `channel_fallback`                 | 任务 warning 码                            | 渠道回退事件告警（按目标 `base_url` 每任务去重）                                                                                        | `server/runner/translators.py`            |
-| `KIND_URL` / `URL_KIND`            | 产物 DB kind ↔ 下载 URL 映射               | 后端 OpenAPI 导出至 `web/` 与 `zotero/` 生成枚举                                                                                        | `scripts/export_openapi.py`               |
+| 名称                                | 归属与当前值                                                      | 含义与消费点                                                                                                                                                                                                             |
+| ----------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `PIPELINE_VERSION`                  | `pipeline/share.py`（`PIPELINE_SCHEMA = "texlate-p2"`）           | 共享包与任务去重协议指纹；与包版本号 `__version__` 解耦，仅在产物协议演进时升级                                                                                                                                          |
+| `PROMPT_VERSION`                    | `llm/protocol/prompts.py`（`"xlat-prompt-2026-1228-sentgroups"`） | 提示词版本指纹，参与段级翻译缓存键计算                                                                                                                                                                                   |
+| `CACHE_SCHEMA_VERSION`              | `server/runner/state.py`（`"v3"`）                                | 服务端段级翻译缓存键前缀版本                                                                                                                                                                                             |
+| `SHARE_FORMAT`                      | `pipeline/share.py`（`"texlate-share/1"`）                        | 共享译文包 `manifest.json["format"]` 格式标识（不参与 `share_key` 哈希计算）                                                                                                                                             |
+| `cache_scope`                       | `pipeline/share.py`（`"shared"` / `"per_key"`）                   | 缓存隔离口径，由 `TEXLATE_CACHE_SCOPE` 控制；`per_key` 仅隔离 `cache_key_for`（任务去重键）与服务端段缓存，不影响与密钥无关的公开 `share_key` / 共享包                                                                   |
+| `GEOMAP_VERSION`                    | `compile/align/geomap.py`（`2`）                                  | `geomap v2` 双语对位旁车格式版本                                                                                                                                                                                         |
+| `SEQPOS_CACHE_VERSION`              | `compile/align/assemble.py`（`10`）                               | 对齐缓存格式版本                                                                                                                                                                                                         |
+| `BIB_SCHEMA_VERSION`                | `compile/bib/build.py`（`1`）                                     | 参考文献索引 JSON 顶层版本字段 `v`，由 `server/routers/{reader,refs}.py` 校验                                                                                                                                            |
+| `channels.json`（`SCHEMA_VERSION`） | `llm/channels/schema.py`（`2`）                                   | `ChannelsFile{version, channels[], route}`；`ChannelRecord` 含 `id/name/preset/base_url/protocol/models/priority/max_concurrency/enabled/api_key/key_env/clear_credentials/last_probe`；`RouteConfig{channel_id, model}` |
+| `redirect_model`                    | `llm/channels/schema.py`                                          | `ModelEntry{model, redirect_model, enabled, max_concurrency, reasoning_effort}` 的上游线名（空串时直发本地 `model`）                                                                                                     |
+| `served_by`                         | `server/runner/{tex,translate}.py`                                | 任务 `options` 系统审计键（`RESERVED_OPTION_KEYS` 之一），记录 `{model@base_url: 次数}`                                                                                                                                  |
+| `channel_fallback`                  | `server/runner/translators.py`                                    | 渠道回退任务 warning 码（按目标 `base_url` 每任务去重）                                                                                                                                                                  |
+| `KIND_URL` / `URL_KIND`             | `server/schemas/common.py`                                        | 产物 DB `kind` ↔ HTTP 下载后缀双向映射；由 `scripts/export_openapi.py` 导出至 `contracts/`、`web/src/api/` 与 `zotero/src/generated/`                                                                                    |
+| `kept_refs`                         | `server/store/kept.py`、`server/routers/refs.py`                  | SQLite 收藏引用表（`task_id`, `ref_key`, `payload`），单条 payload 上限 65,536 字节                                                                                                                                      |
+| `_SCHEMA_VERSION`                   | `server/store/common.py`（`7`）                                   | 服务端 SQLite 任务库 DDL 模式版本                                                                                                                                                                                        |
+| `sentry:`                           | `core/sandbox.py`、`compile/log/judge.py`                         | 失控输出哨兵截杀归因前缀（`sentry:<reason>`）                                                                                                                                                                            |
+| `cell_id`                           | `bench/runner.py`、`bench/{compile,e2e}_eval.py`                  | 扁平 `results.jsonl` 行标识与 `--resume` 去重键（`{id}\|{cond}\|{engine}` 或 `{id}\|{translator}\|{engine}`）                                                                                                            |
+| `fp_input`                          | `bench/corpus/dev.jsonl`                                          | 冻结清单可选输入指纹字段                                                                                                                                                                                                 |
 
 ## 2. 域词一词一义
 
-| 术语             | 规范含义                                                                                  | 说明                                                           |
-| ---------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `arm`（实验臂）  | 仅指 bench 评测实验对照组（ledger `arm` 字段）                                            | 业务代码中表示普通条件分支或模式时使用“分支/模式/路径”，勿挪用 |
-| `cell`（评测格） | bench 单篇论文 × 单实验条件的评测单元                                                     | 对应 ledger `cell` 事件                                        |
-| 三区             | `runs`（执行档案）/ `vault`（付费译文与产物）/ `lake`（免费源载荷）                       | 评测存储骨架，见 [bench-trizone.md](bench-trizone.md)          |
-| 账三层           | `events.jsonl`（追加事实源）→ `index.sqlite`（可重建投影）→ report（读面）                | 索引损坏可直接重建                                             |
-| `hydrate`        | lake 单元从 `skeleton` 物化为 `hydrated`                                                  | 反向操作为 `evict`                                             |
-| `claim`          | 付费调用认领记录（`acquire`/`release`/`reap`）                                            | 防止重复烧付费翻译                                             |
-| 本地名 / 线名    | 渠道模型条目的展示名 `model` 与实际发往上游的 `wire_model`（`redirect_model \|\| model`） | 探针发线名、报告按本地名归键                                   |
-| 哨兵（sentry）   | 编译子进程监控，检测页数或盒子日志失控并终止进程组                                        | 归因使用 `sentry:` 前缀                                        |
-| `canon` 双形     | `cat/id` 原始 arXiv ID 与 `cat--id` 文件系统安全形式                                      | 见 [arxiv-id-canon.md](arxiv-id-canon.md)                      |
+| 术语                | 规范含义                                                                                         | 说明                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------- |
+| 本地名 / 线名       | 渠道模型条目的展示名 `model` 与实际发往上游的 `wire_model`（`redirect_model \|\| model`）        | 探针发线名、报告按本地名归键             |
+| 哨兵（`sentry`）    | 编译子进程监控，检测页数或盒子日志失控并终止进程组                                               | 归因使用 `sentry:` 前缀                  |
+| `canon` 双形        | `core/ids.py::CanonId` 的规范形 `base`（`cat/id` 或 `YYMM.NNNNN`）与安全形 `safe()`（`cat--id`） | 跨端规则见[ID 归一化](arxiv-id-canon.md) |
+| `cell_id`（评测格） | 单篇论文 × 单条件/翻译臂 × 单引擎的扁平评测单元                                                  | 见[评测契约](benchmark.md)               |
+| `published_rev`     | 任务已对外发布的构建修订号                                                                       | 候选构建失败或重编译未过时不推进         |
 
 ## 3. 跨包同名模块与多义词登记表
 
 新增跨包同名模块须在两侧 docstring 明确区分职责并登记于此。
 
-| 名称          | 分布位置                                                                                          | 职责区分                                                                    |
-| ------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `channels`    | L1 `channels/` vs L3 `server/routers/channels.py` vs L3 `cli/channels.py`                         | 渠道数据层（schema/store/路由/冷却/探针）vs HTTP 路由薄壳 vs 命令行管理入口 |
-| `settings`    | `server/settings.py` vs `server/routers/settings.py` vs `server/schemas/settings.py`              | 服务端配置存储与策略 vs HTTP 路由 vs Pydantic DTO                           |
-| `share`       | L2 `pipeline/share.py` vs L3 `cli/share.py` vs L3 `server/routers/share.py`                       | 共享包键/打包/校验核心 vs CLI 命令 vs HTTP 路由                             |
-| `core`        | L0 `core/` vs `latex/segmenter/core.py` vs `latex/reconstruct/core.py` vs `server/runner/core.py` | 基础公共层 vs 分块器核心 vs 回写器核心 vs 任务运行器核心                    |
-| `prose`       | `latex/segmenter/common/prose.py` vs `xlat/validate/prose.py`                                     | LaTeX 散文判定原语 vs 译文散文质量/残英/长度校验规则                        |
-| `srccut`      | `server/reader/srccut.py` vs `server/routers/srccut.py` vs `server/schemas/srccut.py`             | 源码切片算法 vs HTTP 路由 vs Pydantic DTO                                   |
-| `validate`    | `latex/reconstruct/validate.py` vs `xlat/validate/` vs `server/validate.py`                       | 解析回写结构校验 vs 译文块级规则与拦截网 vs 服务端输入/URL 安全校验         |
-| `kernel`      | `bench/py/kernel/` vs `tests/bench_kernel/`                                                       | bench 账本内核 vs 对应测试套件                                              |
-| `clean`       | 编译判定 `Verdict.status == "clean"` vs 质检分级 `qc_tier == "clean"`                             | 编译无错误出 PDF vs 版面质检零异常                                          |
-| arXiv ID 归一 | Python `arxiv.locate`/`core` vs Web `web/src/` vs Zotero `modules/arxivId.ts`                     | 跨三端共享同一归一化语义，详见 [arxiv-id-canon.md](arxiv-id-canon.md)       |
+| 名称          | 分布位置                                                                                                                 | 职责区分                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `cache`       | `core/cache.py` vs `arxiv/cache.py` vs `server/store/cache.py`                                                           | 通用 LRU/TTL 缓存 vs arXiv 钉版源码缓存 vs 服务端分块翻译缓存仓储            |
+| `channels`    | `llm/channels/` vs `server/routers/channels.py` vs `cli/channels.py`                                                     | 渠道数据层（schema/store/路由/冷却/探针）vs HTTP 路由薄壳 vs 命令行管理入口  |
+| `core`        | `core/` vs `latex/gullet/core.py` vs `latex/segmenter/core.py` vs `latex/reconstruct/core.py` vs `server/runner/core.py` | 基础公共层 vs 宏展开核心 vs 分块器核心 vs 回写器核心 vs 任务运行器核心       |
+| `engine`      | `compile/engine/` vs `llm/engine/`                                                                                       | LaTeX 编译引擎与路由 vs 翻译管线执行引擎与状态修复                           |
+| `probe`       | `compile/project/probe.py` vs `llm/channels/probe.py`                                                                    | 目标文档编译探测 vs 渠道模型连通性探针                                       |
+| `prose`       | `latex/prose.py` vs `llm/validate/prose.py`                                                                              | LaTeX 散文判定原语 vs 译文散文质量、残英与长度校验规则                       |
+| `settings`    | `server/settings.py` vs `server/routers/settings.py` vs `server/schemas/settings.py`                                     | 服务端配置存储与策略 vs HTTP 路由 vs Pydantic DTO                            |
+| `share`       | `pipeline/share.py` vs `cli/share.py` vs `server/routers/share.py` vs `server/schemas/share.py`                          | 共享包键/打包/校验核心 vs CLI 命令 vs HTTP 路由 vs Pydantic DTO              |
+| `srccut`      | `server/reader/srccut.py` vs `server/routers/srccut.py` vs `server/schemas/srccut.py`                                    | 源码切片算法 vs HTTP 路由 vs Pydantic DTO                                    |
+| `state`       | `llm/engine/state.py` vs `server/runner/state.py`                                                                        | 翻译断点检查点状态 vs 服务端运行器任务/缓存辅助                              |
+| `tex`         | `compile/bib/tex.py` vs `llm/validate/tex.py` vs `server/runner/tex.py` vs `pipeline/tex/`                               | BibTeX TeX 工具 vs 译文 TeX 结构校验 vs 服务端 TeX 任务驱动 vs L2 TeX 主管线 |
+| `validate`    | `latex/reconstruct/validate.py` vs `llm/channels/validate.py` vs `llm/validate/`                                         | 解析回写结构校验 vs 渠道参数校验 vs 译文块级规则与拦截网                     |
+| arXiv ID 归一 | `core/ids.py` / `arxiv/id.py` vs `web/src/arxivId.ts` vs `zotero/src/modules/arxivId.ts`                                 | 跨三端共享同一归一化语义，详见[ID 归一化](arxiv-id-canon.md)                 |
 
 ## 4. 新标识符约定
 
-- 新数据键、epoch、run slug 与产物目录统一使用 `YYYY-MM-DD` 日期戳，禁止无语义的波次或批次代号。
+- 新数据键、run slug 与产物目录统一使用 `YYYY-MM-DD` 日期戳，避免无语义的波次或批次代号。
 - 功能演进以自说明功能名表达，不在业务文件名、测试名或注释中引入波次编号。
-- 修改持久化或跨端名称前：检索全仓引用 → 核对 §1 冻结表与 §3 登记表 → 同步更新代码、OpenAPI 生成契约与文档。
+- 修改持久化或跨端名称前：检索全仓引用 → 核对 §1 冻结表与 §3 登记表 → 同步更新代码、`scripts/export_openapi.py` 生成契约与文档。

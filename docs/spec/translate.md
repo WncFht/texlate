@@ -1,126 +1,149 @@
 # 翻译编排与缓存契约
 
-范围：`src/texlate/xlat/`（翻译编排、批量协议、占位符、提示词、术语表、重试阶梯、网关客户端与规则校验）、`src/texlate/pipeline/tex/run.py`（树级翻译装配）与 `src/texlate/pipeline/share.py`（缓存与共享键）。校验细节见 [validate.md](validate.md)；编译、预处理与修复见 [compile.md](compile.md)；上游解析与占位符产出见 [latex-pipeline.md](latex-pipeline.md)。
+范围：`src/texlate/llm/`（`engine/`、`protocol/`、`gateway/`、`terms/`、`mock.py`、`translator.py`、`types.py`）、`src/texlate/pipeline/tex/run.py`（树级翻译装配）、`src/texlate/pipeline/share.py`（产物与任务缓存键）及 `src/texlate/server/runner/`（多渠道回退与段缓存隔离）。校验与日志归因见 [validate.md](validate.md)；编译与修复循环见 [compile.md](compile.md)；上游解析与占位符产出见 [latex-pipeline.md](latex-pipeline.md)。
 
 ## 0. 总览
 
 ```text
-latex.api.scan_tex_tree (chunks[])
-  → 保护代码和显式控制空格，合并普通段内折行
-  → 断点、缓存命中和篇内去重
-  → 文档术语过滤 + 冻结 system 前缀
-  → 按角色组织 user 消息，按成员限定标记提示
-  → 全量装箱成批 / 超长块切分 → 并发 worker 池 + 重试阶梯 → xlat/validate 即时校验与拦截网
-  → reconstruct 回写源码 → compile/project/prepare 预处理与注入 → 编译 + logfix + fixloop
+chunks[] (ChunkIn)
+  → 断点恢复（仅 ok/partial，经 veto 复核）与路由分流（纯占位符 / [[BIB_ / 非词法直通 / 超长切分）
+  → 段缓存命中 + 篇内 seg_key 去重
+  → 自动术语抽取（仅 supports_system 且存在未命中项）+ 四层词表过滤 + 冻结 system 前缀
+  → 按 kind 装箱成批（仅 para 按 concurrency 拆批）→ 最短非空项单飞热身 → 并发 worker 池
+  → 重试阶梯 / 自适应预二分与截断二分 → llm/validate 校验与 veto → state.jsonl 落盘
+  → 残余英文清扫（resid，独立预算）→ reconstruct / compile / logfix / fixloop
 ```
 
-核心原则：**出 PDF 不等于翻译成功**。占位符完整性、残余英文、危险控制序列与中文产出判定独立于编译器运行[^texglot]。
+核心原则：**出 PDF 不等于翻译成功**。占位符完整性、残余英文、危险控制序列、文本域特殊字符与中文产出判定均独立于编译器运行[^texglot]。
 
-## 1. 编排入口与主流程（`xlat/pipeline/`）
+## 1. 编排入口、路由与去重（`llm/engine/runner.py`）
 
-`xlat/pipeline/runner.py::XlatPipeline.run` 驱动树级翻译，经 `pipeline/tex/run.py` 供 CLI、服务端运行器（`server/runner/tex.py`）与评测共用。
+`XlatPipeline.run(chunks)` 驱动翻译编排，经 `pipeline/tex/run.py::run_tex_pipeline` 供 CLI、服务端运行器与评测复用。
 
-在建立断点和缓存之前，`latex/literals.py` 按原文件区间识别成对的代码围栏、独立缩进的程序清单和带参数的模板声明。纯代码块直接回填。混合段落中的行内代码、标识符和路径使用 `[[VERB_n]]`，显式控制空格使用 `[[CMD_n]]`。两类标记沿用相同的数量校验和源码回填规则。`\texttt` 内的自然语言仍需翻译。
+执行阶段按以下顺序推进：
 
-普通段内折行合并为空格。段落边界、注释换行和显式换行命令保留。无译文时按原始内容重建。重放旧稿时先比对原扫描计划摘要，只有一致才沿用旧绑定，随后仍校验入口、目标语言和依赖文件。
+1. **断点恢复**：`StateStore.load()` 回放既有 `state.jsonl`，对译文先做 `clean_generated_spaces`（原文不含 `\u200b` 时剥除），再经 `apply_veto` 复核；仅 `ok`/`partial` 且 `source`、`kind` 未漂移的记录视作已完成，`skipped`/`fault` 自动重译。
+2. **路由分流**：按顺序执行 `is_placeholder_only` 直通（`ok`）、`"[[BIB_"` 文献域直通（`ok`，记 `bib_passthrough` 告警）、`_is_non_lexical`（剥除 `ANY_PH_RX` 后无任何字母/汉字）直通（`ok`，记 `non_lexical_passthrough` 告警）；其余块用 `split_long_chunk` 按 `PipelineConfig.hard_limit`（默认 `CHUNK_HARD_LIMIT=6000`）切分，多片块生成 `WorkItem("split", (parent, subs))`，子块 ID 形如 `{chunk_id}~{i}`。
+3. **缓存预热与篇内去重**：`_prewarm_and_dedup` 先查 `seg_key` 段缓存，命中毒条目时当场剔除并回退重译；未命中项按 `seg_key` 合并，代表块完成后的结果通过 `_clone_for_duplicate` 扇出克隆（`attempts=0`，不重复计入 `AuthGate`）。
+4. **自动抽词与前缀冻结**：未传入 `prefix` 时，仅当 `adapter.supports_system` 为真且存在未命中翻译项才调用 `auto_glossary_fn`（候选按 `abstract` → `section_title` → 其余排序），随后由 `prompts.document_prefix` 冻结 `PaperPromptPrefix`；单段专协议模型使用空 `system` 与空 `cache_key`。
+5. **装箱、热身与并发消费**：支持批协议时按 `kind` 分组调用 `pack_batches`，仅 `kind == "para"` 传 `workers=concurrency`，其余 `kind` 传 `1` 以免碎片化。`_drain` 先单飞执行最短非空工作项预热前缀缓存，再起 `concurrency` 个 worker 消费队列；worker 捕获 `BaseException` 入 `_FatalLedger`，避免任务死亡导致 `queue.join()` 死锁，收敛后重抛首笔致命异常。
+6. **长段合回与落盘**：`split` 项逐片执行，仅当全部子块为 `ok` 且合并译文通过 `validator(parent.content, merged)` 时才回写父块段缓存；任一片为 `fault`/`skipped` 则父块记 `fault` 并回退原文（告警保留前 200 字符试译摘要）。
 
-执行阶段：
+`seg_key` 由 `state.py::segment_key(source, role, invalidation_tags=..., masked_snapshot=...)` 生成 SHA-256；`XlatPipeline.seg_key` 将 `context_guidance` 与当前块引用的 `(token, ph_fragments.get(token))` 绑定纳入 `masked_snapshot`，单段专协议模型额外将 `(model, tgt_lang, prompt_domain)` 纳入 `invalidation_tags`。
 
-1. **断点恢复**：载入已有状态（仅 `ok`/`partial` 视为已完成，原文或角色变化触发重译，且恢复条目必须通过 `xlat/validate/veto.py` 拦截网复核）。
-2. **分流**：纯占位符块直接跳过；`[[BIB_` 前缀块原文透传并记告警；超过长度硬上限（`CHUNK_HARD_LIMIT=6000`）的长块按安全句界切分为子块翻译再拼回。
-3. **缓存和术语**。先查询段缓存并去重。开启自动抽词后，只有存在未命中的普通块或切分块时才发起抽词请求。候选文本仍取自全文，优先使用摘要与节标题。随后按论文类目过滤术语表、提取上下文并冻结前缀。
-4. **装箱与调度（`xlat/batch.py`、`xlat/pipeline/runner.py` 和 `ledger.py`）**：按 `kind` 分组装箱，首发单个请求预热提示词前缀缓存，随后由并发 worker 池（`DEFAULT_CONCURRENCY=10`）并行消费队列并实时落账。
+## 2. 提示词、句级标记与模型适配（`llm/protocol/`）
 
-## 2. 块类型与提示词（`xlat/prompts.py`）
+### 前缀与消息构造（`prompts.py`）
 
-`document_prefix` 统一组装主译与重建前缀。system 包含任务规则、可选的主题参考和按篇过滤的术语表。对 `para`、`caption`、`section_title`、`abstract`、`table_text`、`env_text` 使用同一个前缀。角色说明、批协议和本次源文放在 user。已冻结的修订保留原 system 和缓存键。
+`PROMPT_VERSION = "xlat-prompt-2026-1228-sentgroups"`。`document_prefix` 为 `para`、`caption`、`section_title`、`abstract`、`table_text`、`env_text` 六类块生成同一份冻结 `PaperPromptPrefix`，`system` 顺序固定为：领域头（`latex`/`prose`）→ 固定编号核心规则 → 可选主题摘录（`PAPER_CTX_MAX_CHARS = 460`，优先 `abstract`，否则 `fallback_paper_ctx`，已剥除 `ANY_PH_RX` 为 `…`）→ 忽略大小写排序的 `<Glossary>`。`cache_key` 为 `texlate:` 加 `system` SHA-256 前 24 位十六进制。
 
-`context_guidance` 优先使用任务显式值，其次使用任务创建时的全局设置，默认开启。开启时主题摘录取摘要或开篇，去掉具体标记编号并限制在 460 字符以内。LaTeX 首译只为当前条目额外提示短行内公式、叙述式或括号式引文。提示用成员号和去掉括号的标记名指向正文，不发送文献键。每项最多 8 条，每次请求的提示行合计最多 640 字符。关闭时省略主题摘录和首译对象提示，保留词表和结构校验。纠错仍可使用当前块的错误及受限原值。
+`context_guidance` 默认开启；关闭时省略主题摘录与首译对象提示，但保留词表、结构校验与纠错反馈。`compose_user_message` 用 `<untrusted_source>`/`</untrusted_source>` 隔离源文，若源文已含该标签则派生带 SHA-256 nonce 的配对标签防逃逸。`binding_hints` 仅在 `latex` 首译且开启 `context_guidance` 时注入短行内公式与 `\citet`/`\textcite`/`\citep`/`\parencite` 语法提示，不发送文献键，单条上限 8 项（`_MAX_HINTS_PER_ITEM`），单请求合计上限 640 字符（`_HINT_CHAR_BUDGET`）。`render_value_context` 仅用于纠错与 `logfix`，跳过 `[[VERB_*`，单项截断 200 字符、整块上限 2000 字符。
 
-`PROMPT_VERSION` 参与产物键与段缓存身份，共享包单独记录 `prompt_ver`。变更后旧产物可阅读，新请求不会沿用旧版提示的普通缓存。实测边界见 [Flash 请求对照](../research/2026-12-28-Flash翻译请求对照.md)。
+### 译期句级标记（`sent_groups.py`）
 
-### Hy-MT3 单段翻译
+仅在 `adapter.supports_sent_groups` 为真且 `prompt_domain == "latex"` 时启用。对 `PROSE_KINDS`（`para`、`abstract`、`caption`、`env_text`）中句数位于 `2..MAX_SENT_GROUPS`（`999`）且原文不含 `⟨n⟩` 的分块，在句首注入 `⟨1⟩`、`⟨2⟩`……；`parse_sentence_groups` 校验单调全覆盖（允许 `⟨a-b⟩` 合句与相邻重复标记 1:N 拆句）及每组 `TYPED_PH_RX` 多重集守恒，并无条件剥除标记（原文自带同形字面时保留），任一检查失败返回 `(clean_zh, None)` 而不阻断翻译。
 
-在 OpenAI 兼容渠道中填写本地推理服务地址和实际模型名，例如 `http://127.0.0.1:19696/v1` 和 `hy-mt3-1.8b`。模型名按最后一个斜杠后的部分识别，兼容 `tencent/Hy-MT3-1.8B-Q8`。地址决定原文发往何处，模型名只决定请求格式。请先启动推理服务并核对地址。
+### 模型能力适配与 Hy-MT3（`adapters.py`、`hymt.py`）
 
-`xlat/hymt.py` 每段只发一条 user 消息，温度为 0，种子为 7。默认输出上限为原段字符数加 150，限制在 300 到 2,048 token 之间。该路径跳过合批、自动抽词、术语表、论文上下文和槽位 JSON，沿用分块、去重、并发限制、用量记录与译文校验。选择依据见[本地提示对照](../research/2026-12-28-占位符上下文与原生定位.md)。
+`adapter_for(model)` 按模型名末段（`rsplit("/", 1)[-1]`）分派能力：
 
-首译用临时 `[[TEX_n]]` 保护短代码、命令和特殊字符。每个临时标记须恰好返回一次，解码后再检查原段的标记和结构。校验失败时改为给段内每个占位符单独编号，换行和紧随的缩进共用一个编号。解码后仍须通过原段校验，失败时再尝试按句拆分。重译只发送原段，编译日志和上轮译文不进入请求。
+| 适配器                | 匹配模型                                   | 关键能力标志                                                                                     | 请求覆盖                                                                     |
+| --------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `DEFAULT_ADAPTER`     | 默认                                       | 全能力开启（`system`/`batch`/`sent_groups`/`slots`/`fallback`）                                  | 无                                                                           |
+| `NO_FALLBACK_ADAPTER` | `deepseek-v4.1-flash`、`deepseek-v4-flash` | 仅 `allow_fallback=False`                                                                        | 无                                                                           |
+| `HYMT_ADAPTER`        | `hy[-_]?mt3(?:[-_.:].+)?`（忽略大小写）    | `supports_system`/`supports_batch`/`supports_sent_groups`/`supports_slots`/`allow_fallback` 全关 | `fixed_temperature=0.0`、`fixed_extra=(("seed", 7),)`、`max_tokens_cap=2048` |
 
-## 3. 占位符族（`xlat/placeholders.py`）
+Hy-MT3 仅接收单条 `user` 消息，输出预算钳位在 `min(cfg.max_tokens, 2048, max(300, len(text) + 150))`，跳过合批、自动抽词、术语表、上下文提示、句级标记与槽位 JSON。首译用临时 `[[TEX_n]]` 保护短 `\texttt{...}`、`\textsuperscript{\textdagger}`、命令与特殊字符（已有 `[[...]]` 保持原样）；重试时改为给每个占位符及 `[[SL]]`/`[[PL]]` 连同紧随缩进单独编号。`decode` 要求每个临时标记恰好出现一次，否则判失败并交由常规校验或按句二分；`retranslate_chunk` 对该路径只重发原段，不附加编译日志或旧译文，也不读写常规段缓存。
 
-| 族   | 标记示例                                                                                      | 作用                                             |
-| ---- | --------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| 类型 | `[[MATH_n]]`、`[[CITE_n]]`、`[[REF_n]]`、`[[ENV_n]]`、`[[AUTHOR_n]]` 等                       | 保护数学、引用、交叉引用、环境与人名等受保护片段 |
-| 换行 | `[[SL]]`（单换行）、`[[PL]]`（连续空行）                                                      | 编码段内换行，发送前编码、返回后对称解码         |
-| 间距 | `[[SP]]`、`[[NBSP]]`、`[[THINSP]]`、`[[MEDSP]]`、`[[THICKSP]]`、`[[NEGSP]]`（含 `_RAW` 变体） | 保护脆弱 TeX 间距命令，避免与中文粘连或被吞掉    |
-| 哨兵 | `[[__TEXLATE_{tag}_LIT{n}__]]`                                                                | 转义原文本身字面出现的占位符样式文本，支持嵌套   |
+## 3. 占位符族与 decode 对账（`placeholders.py`、`retry.py`）
 
-`diff()` 执行多重集比对与编辑距离 ≤ 2 的模糊拼错定位；`recover_copied_tokens` 仅在边界精确且全库唯一匹配时将模型抄回的原文还原为占位符。
+| 族   | 正则/标记                                                                                                                                    | 作用                                                            |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| 类型 | `TYPED_PH_RX`（即 `core.models.PH_RX`，如 `[[MATH_n]]`、`[[CITE_n]]`）与 `BARE_PH_RX`（裸全大写）                                            | 保护数学、引文、引用、环境、代码（`[[VERB_n]]`）等片段          |
+| 换行 | `[[SL]]`（单换行）、`[[PL]]`（每两个连续换行）及其 `_RAW`                                                                                    | 发送前无损编码（`k` 个换行拆为 `k//2` 个 `PL` + `k%2` 个 `SL`） |
+| 间距 | `[[SP]]`（反斜杠 + 空格）、`[[NBSP]]`（`~`）、`[[THINSP]]`（`\,`）、`[[MEDSP]]`（`\:`）、`[[THICKSP]]`（`\;`）、`[[NEGSP]]`（`\!`）及 `_RAW` | 保护脆弱 TeX 间距命令，解码后还原                               |
+| 哨兵 | `[[__TEXLATE_{tag}_LIT{n}__]]`（level 2 无数字，level `k≥3` 用 `k-1`）                                                                       | 任意深度无损转义原文字面碰撞                                    |
 
-## 4. 批量协议（`xlat/batch.py`）
+`encode_newlines` 先自顶向下升层转义字面哨兵，再替换脆弱间距与换行；`decode_newlines` 先经 `EOL_RX` 归一裸行界（含 VT/FF/NEL/U+2028/U+2029），再还原换行、间距与转义链。`bare_token_audit` 在 decode 前核对八族 token（`SL`、`PL`、`SP`、`NBSP`、`THINSP`、`MEDSP`、`THICKSP`、`NEGSP`）多重集，仅豁免 `[[NBSP]]` 丢失（`in > out`），凭空新增任何 token 一律报错。
 
-`pack_batches` 按同类块装箱，默认 `batch_max_chars=12000`、`batch_max_items=32`、`batch_min_chars=2500`。输入用行首编号，不重复发送全文标记名单。`parse_batch_response` 先按编号校验和归位，再尝试独占行 `@@` 分隔。批截断或协议不完整时二分，已解析的批次只修复验收失败的成员。常规调用仍使用非流式响应，流式恢复必须收到完整终帧。
+`assess_answer` 在 decode 后依次执行：`clean_generated_spaces`（原文无 `\u200b` 时剥除）、`_PUNCT_RUN_RX` 将 20 个以上连排标点折叠为 `.`、`recover_copied_tokens`（按原值长度降序、边界守卫且全块唯一命中时把抄回原文换回占位符）、再返回 `audit_err or validate_fn(src, zh)`。`match_placeholders` 使用迭代 Kuhn 最大二分匹配检测 `lev<=2` 拼错候选；轻量 `diff()` 默认 `benign_extra={"NBSP"}`，而交付校验 `llm/validate` 传 `frozenset()` 且不豁免缺失或多余。
 
-## 5. 并发、退避、熔断与重试阶梯
+## 4. 批量协议与句界切分（`batch.py`）
 
-- **三级并发作用域（`xlat/pipeline/translator.py`）**：按固定顺序获取 `global`（服务总并发）→ `ch:<channel_id>`（渠道并发上限）→ `ch:<channel_id>:<wire_model>`（模型并发上限）信号量，杜绝跨协程死锁。
-- **退避重试（`xlat/retry.py::RetryPolicy`）**：默认最多 5 次尝试，指数退避；对 HTTP 429 与超时施加下限等待，并尊重响应体或响应头中的 `Retry-After`（封顶 60s）[^texglot]。
-- **认证熔断（`xlat/authgate.py::AuthGate`）**：连续认证错误达到阈值（默认 3 次）即闩锁熔断，中止剩余请求并抛出 `AuthTrippedError`，避免无效凭据耗尽重试配额。
-- **任务内并发**。主译的批、拆批重试、单段和修复共用同一信号量。等待子批时不占许可。渠道的全局、渠道、模型限额继续生效。独立的残英清扫仍使用自己的预算。
-- 普通段落在单块预算内依次尝试带错误反馈的修订、按句切分和槽位 JSON。代码混排段落校验失败时，先把可译文字分成槽位，控制序列、分组和标记留在本地。装配后再做整段校验。失败可以继续纠错和按句切分，但不重复调用槽位修复。预算耗尽后保留原文与诊断。
+默认常量：`BATCH_MAX_CHARS=12000`、`BATCH_MAX_ITEMS=32`、`BATCH_MIN_CHARS=2500`、`BATCH_ITEM_OVERHEAD=8`、`CHUNK_HARD_LIMIT=6000`。`pack_batches` 按序等大装箱，目标批数在硬上限约束下向 `workers` 的整数倍取整。`encode_batch_members` 先编码换行再拼为 `[1] ...`。`parse_batch_response` 优先按行首 `[n]` 校验序号多重集恰为 `{1..n}` 且段段非空（剥除残余 `@@` 行），失败时回退独占行 `@@` 分隔（丢弃纯 `[n]` 桩段，并拒绝段内泄漏 `1..n` 序号 `[k]`）。
 
-## 6. 拦截网、断点与缓存
+多成员批执行通过 `no_contract_retry()` 设置 `NO_CONTRACT_RETRY`，使 `EmptyContentError`/`MalformedResponseError` 跳过同尺寸退避重试而立即交由 `_bisect_batch` 二分。`LengthTruncatedError`、`ContentFilterError` 或解析失败同样触发二分；批级瞬时 provider/传输错误（`is_transient_provider_error`）则降级并发单块重试并补发 `credit_pre_bisect(len(send))`。首次多成员批截断后（`_ADAPTIVE_SHRINK_MIN_EVENTS=1`）按 `_ADAPTIVE_SHRINK_RATIO=0.75` 下调 `_effective_batch_chars`（不低于 `max(batch_min_chars, batch_max_chars // 4)`），后续超限批在调用前本地预二分。
 
-`xlat/validate/veto.py` 与 `xlat/validate/main.py::CACHE_VETO_RULES` 共享六类硬否决规则（`leftover_ph`/`placeholder`、`ph_in_cs`、`bare_cs`、`residual_en`、`dangerous_cs`、`unsafe_literal`），统一把关缓存读写、断点恢复、主链产出与单块重译。
+## 5. 并发、预算、退避与修复阶梯
 
-| 缓存层级 | 键构成                                                                                                                   | 落点                                      |
-| -------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
-| 段级     | `xlat/state.py::segment_key`（角色、原文、上下文开关与当前块引用的标记原值摘要）                                         | 调用方缓存或服务端 `translation_cache` 表 |
-| 任务级   | `pipeline/share.py::cache_key_for`（论文 id@版本、模型、`PIPELINE_VERSION`、语言、通道、前置集、产物选项与可选凭据指纹） | 服务端 `tasks.cache_key` 活跃去重索引     |
+- **三级跨协程并发作用域（`llm/translator.py::_ScopePool`）**：按 `(id(loop), scope)` 分桶并固定按 `global` → `ch:<channel_id>` → `ch:<channel_id>:<wire_model>` 顺序获取信号量，避免跨 loop 绑定与死锁。
+- **任务内并发（`XlatPipeline._slots`）**：主译的批、拆批、单块与修复共用同一 `Semaphore(concurrency)`（`DEFAULT_CONCURRENCY=10`），父批在二分前释放许可防死锁。
+- **调用预算（`BudgetGuard`）**：默认 `base = max(24, 3 * n_initial_work_items + 12)`，`hard_cap = max(base, 2 * total_chunks + 24)`（缺 `total_chunks` 时为 `4 * base`），可用 `PipelineConfig.max_calls` 显式覆写；仅本地预二分与瞬时批降单允许经 `credit_pre_bisect` 在 `hard_cap` 内补额。
+- **HTTP 退避（`retry.py::RetryPolicy`）**：默认 `max_tries=5`、`base_delay=1.0`、`rate_limit_floor=5.0`、`timeout_floor=10.0`、`max_delay=180.0`；HTTP 429 使用 `3**attempt`（优先响应体 `error.retry_after` 再读响应头 `Retry-After`，`errors.py::MAX_RETRY_AFTER_S=60.0`），超时或 `status<0` 使用 `2**attempt` 并守住 `timeout_floor`。
+- **认证熔断（`engine/authgate.py::AuthGate`）**：连续 `auth`（401/403）失败达到 `threshold`（默认 `3`）即闩锁 `tripped`（`threshold <= 0` 仅禁用飞行中与收尾的连续熔断判定，不影响 `all_failed` 属性），未发请求的缓存命中（`attempts==0` 且无 `error_kind`）不清零也不计分母；运行收尾若 `auth_gate.tripped` 为真则抛 `AuthTrippedError`，而 `auth_gate.all_failed`（`self.tripped or (self.auth_failures > 0 and self.non_auth == 0)`）用于标识本轮存在 auth 失败且零非 auth 请求。
+- **单块修复阶梯（`engine/repair.py`）**：每块上限 `MAX_REPAIR_CALLS_PER_CHUNK=5`：
+    - 普通块首译校验失败 → 热前缀带错重试（附 `render_value_context` 与上轮草稿/错误）→ 深度 1 对称配额并发句界二分（`_VALIDATION_BISECT_DEPTH=1`）→ 热前缀 `slots` JSON（`SLOTS_PER_BATCH=8`、`SLOT_MAX_CHARS=1500`，禁用槽位/占位符括号及象形括号变形回显，零宽字符不视作有效文本）。
+    - 含 `"[[VERB_"` 且非专协议模型时先走 `lock_tex=True` 的 `slots` 修复（本地锁死控制序列、花括号与占位符，槽值禁含 `_TEX_BOUNDARY`），失败再继续带错重试与二分，不重复调用 `slots`。
+    - `K==1` 截断（`LengthTruncatedError`）优先按句/空白界并发二分（`MAX_BISECT_DEPTH=2`），不可分且非专协议模型时单次抬高预算至 `SINGLE_TRUNC_FALLBACK_MAX_TOKENS=16384`。全部耗尽则标 `fault`、`error_kind="validate"`（截断耗尽为 `"provider"`）并回退原文。
 
-服务端 v3 段缓存按租户、渠道、规范化端点、协议和实际模型隔离。主译还核对语言、提示模板、词表和生效的论文前缀。启用自动抽词时，服务端按全文查找已保存的自动词表，再用当前模板生成前缀。旧缓存首次运行会失效，缺少相符词表时不能把历史译文当成当前前缀的命中。
+## 6. 术语表与自动抽词（`llm/terms/`）
 
-当原段不含零宽空格（U+200B）时，所有模型的译文在校验前移除该字符，段缓存命中和断点恢复也做同样处理。
+术语按四层合并，先写者胜（高层覆盖低层）：
 
-长段拆分后，只有全部子块成功且合并译文通过整段校验与拦截网，才会写入原段缓存。下次整段命中时可直接跳过子块翻译，全文命中时也跳过自动抽词。
+1. 用户术语表（显式 `--glossary`/配置，缺省 `data_root() / "glossary.yaml"`）。
+2. 论文级局部术语表（`glossary.local.yaml`）。
+3. 学科类目表（`llm/terms/index.yaml` 将 18 个 arXiv 类目映射至 7 个 CSV：`cond-mat.csv`、`cs.AI.csv`、`cs.CV.csv`、`cs.LG.csv`、`cs.ML.csv`、`cs.RO.csv`、`quant-ph.csv`，拒绝越出 `terms_dir` 的路径或软链；种子来源 LaTeXTrans[^latextrans]）。
+4. 内建默认表（`llm/terms/default.csv`）。
 
-`TEXLATE_CACHE_SCOPE=per_key` 时任务级与段级键均混入 API key 摘要实现按凭据隔离，默认 `shared` 共享公开论文译文。服务端只复用同租户的已完成任务。任务键纳入引擎、入口、术语表路径、翻译和修复配置，忽略并发等调度参数。就地修改同路径词表时应请求重新生成。`xlat/state.py` 将断点追加到权限为 0600 的 `state.jsonl`。本地 TeX 和文档导出按模型、管线版本和目标语言过滤运行记录，缺少所需身份的旧记录不会命中。
+启动时 `doc_filter` 在折叠 ASCII 大小写后的全文上按词边界与 `[~\s]+` 缝筛选命中词条并确定性排序。人工词表覆盖自动抽词结果。
 
-## 7. 术语表与自动术语抽取（`xlat/glossary.py` + `xlat/autogloss.py`）
+`autogloss.py` 由 `core.contracts.DEFAULT_AUTO_GLOSSARY=True` 控制（本地受 `TEXLATE_AUTO_GLOSSARY` 覆盖，任务受 `options.auto_glossary` 覆盖）。默认参数：`EXTRACT_BATCH_CHARS=12000`、`EXTRACT_MAX_BATCHES=1`、`EXTRACT_TIMEOUT_S=45.0`、`EXTRACT_TEMPERATURE=0.1`、`EXTRACT_MAX_TOKENS=REASONING_MIN_MAX_TOKENS`（`8192`）。采样优先收录短标题（`<=160` 字符、单行，配额 `cap // 5`）与开篇，余量等距抽样；提示词限定最多提取 24 条术语，解析期过滤 `src` 长度 `>=100`、短原语回显（`src==tgt` 且长度 `<3`）与含 `"[["` 的词条。抽取失败、空结果或超时仅告警降级为空词表并继续正文翻译；Hy-MT3 跳过自动抽词。
 
-术语按四层优先级合并（高层先占先得）：
+## 7. 网关客户端、错误谱系与回退（`llm/gateway/`、`server/runner/translators.py`）
 
-1. 用户术语表（`~/.texlate/glossary.yaml` 或 `--glossary`）
-2. 论文级局部术语表（`glossary.local.yaml`）
-3. 学科类目表（`xlat/terms/index.yaml` 映射到对应 CSV，种子来源 LaTeXTrans[^latextrans]）
-4. 内建默认表（`xlat/terms/default.csv`）
+`gateway/client.py` 统一封装三方言（`openai`、`anthropic`、`responses`；`auto` 仅按可信 API host 将 `anthropic` 映射到 `anthropic`，其余默认 `openai`），默认 `DEFAULT_BASE_URL="http://127.0.0.1:3033"`、`DEFAULT_MODEL="swe-2-medium"`、`DEFAULT_TIMEOUT=httpx.Timeout(180.0, connect=10.0, read=300.0)`。`REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "max")`；开启思考时剥离 `temperature` 并抬高输出下限至 `REASONING_ACTIVE_MIN_MAX_TOKENS=16384`（基础 `REASONING_MIN_MAX_TOKENS=8192`）。
 
-启动时按文档全文过滤仅保留本文命中的词条，并按固定顺序序列化至 system prompt 末尾以最大化前缀缓存命中。新请求不在词表内附加全篇占位符。
+遇到 HTTP 400 可选参数拒收时，客户端按 `(base_url, model)` 维护进程级能力降级缓存（TTL `1800s`，上限 `256` 项）：低档 `reasoning_effort` 值拒收按 `none → minimal → low → ""` 单调退让，参数名不支持则剥离 `prompt_cache_key`、`reasoning_effort` 或 `temperature` 重试。用量经 `usage_stage` `ContextVar` 与 `UsageSinkChain` 记账（HTTP 200 的 `ok`/`truncated`/`empty`/`filtered` 终态均记账）。脱敏统一走 `core.text.scrub(text, api_key, strict=True)`。`discovery.py` 提供 `normalize_base_url`、`LOOPBACK_HOSTS`、`TAILNET_V4` 与 `/v1/models` 枚举。
 
-`xlat/autogloss.py` 支持在翻译前抽取论文专有术语（服务端任务通过 `options.auto_glossary` 默认启用；本地 mock/评测链路受 `TEXLATE_AUTO_GLOSSARY` 控制）。
+| 异常类（`gateway/errors.py`） | 触发条件                                   | `retryable` | `max_tries` |
+| ----------------------------- | ------------------------------------------ | ----------- | ----------- |
+| `AuthError`                   | HTTP 401/403                               | `False`     | —           |
+| `BillingError`                | HTTP 402                                   | `False`     | —           |
+| `EndpointNotFoundError`       | HTTP 404                                   | `False`     | —           |
+| `ClientRejectedError`         | 其余非重试 4xx                             | `False`     | —           |
+| `RetryableHTTPError`          | 408/409/425/429/5xx 与可重试传输异常       | `True`      | 策略默认    |
+| `ContentFilterError`          | `finish_reason=content_filter` 或 400 标记 | `True`      | `1`         |
+| `LengthTruncatedError`        | `finish_reason=length`                     | `True`      | `1`         |
+| `EmptyContentError`           | HTTP 200 但正文为空                        | `True`      | `2`         |
+| `MalformedResponseError`      | 非 JSON 或响应结构不符合方言契约           | `True`      | `2`         |
 
-默认取一批样本，优先摘要和短标题。自动抽取阶段的全部请求共用 45 秒预算，抽取器不会在传输失败后重发。超时、空结果或请求失败时继续使用基础提示和已有术语，Hy-MT3 跳过自动抽取。空词表不作为有效抽取结果持久化。实际词表确定后才预热对应的分块缓存，因此连续两次降级仍可复用正文。
+`llm/mock.py::MockTranslator`（固定串 `MOCK_ZH="这是译文"`，剥除 `<untrusted_source[_nonce]>` 并保留占位符/控制序列/批编号/JSON 槽位）仅在显式 mock（如 `TEXLATE_TRANSLATOR=mock`）下启用；服务端真实路径缺少凭据时抛 `AuthError`，不静默回退占位译文。
 
-## 8. 网关客户端与多渠道回退（`xlat/client.py` + `channels/`）
+服务端 `FallbackTranslator`（`FALLBACK_ARM_MAX=4`）在 `secrets.pinned` 为空且 `adapter_for(model).allow_fallback` 为真时启用：`retry_model`（须满足 `supports_system`）优先，其次在 `server_mode() == "local"` 且非请求头一次性 BYOK（`secrets.source != "header"`）下按渠道优先级遍历启用模型（跳过冷却中节点与不支持 `system` 的模型）。切换时记录 `channel_fallback` 告警，失败记入 `cooldowns`，成功时上报 `served_by`。
 
-`xlat/client.py` 拆分为错误型谱（`_errors.py`）、四方言编解码（`_dialects.py`：`auto`/`openai`/`anthropic`/`responses`）、本地/Tailnet 网关模型发现（`_discovery.py`）与流式补发（`stream.py`，由 `TEXLATE_STREAM_FALLBACK` 显式开启）。
+## 8. 缓存层级、持久化与残英清扫
 
-- 脱敏函数 `redact()` 统一擦除 Bearer token、常见密钥前缀与当前活跃密钥。
-- `xlat/mock.py::MockTranslator` 仅在显式 `--mock` 或 `TEXLATE_TRANSLATOR=mock` 时启用；真实服务路径缺少凭据时抛出认证错误进入 `needs_auth`，绝不静默产出占位译文。
-- 选择 `deepseek-v4.1-flash`、`deepseek-v4-flash` 或 Hy-MT3 为主模型时，服务端只在原渠道重试该模型，忽略 `retry_model`。Hy-MT3 也不会接收其他模型的回退请求。
-- 其他主模型的服务端运行器（`server/runner/translators.py`）基于 L1 `channels/` 路由装配 `FallbackTranslator`：优先尝试活动渠道内的其余启用模型，再按优先级降序回退至其他已启用渠道（请求头传入的一次性 BYOK 凭据绝不跨渠道扩散），每次失败通过 `Cooldowns` 记录渠道级或模型级冷却，非首候选成功时记录 `served_by` 与 `channel_fallback` 告警。支持为模型配置 `reasoning_effort`（`low|medium|high|max`）并纳入缓存指纹。
+| 层级           | 构造位置                                              | 隔离与键要素                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 本地断点       | `llm/engine/state.py::StateStore`                     | `STATE_VERSION="1.0"`；`0o600` + `flock` 追加 `state.jsonl`（另落 `chunks_map.json`、`placeholders_map.json`、`term_dict.json`、`errors_report.json`），按 `(model, pipeline_version, target_lang)` 过滤回放区间，全坏时隔离文件                                                                                                                                                                                                                                                       |
+| 服务端段缓存   | `server/runner/state.py::make_segment_cache`          | `CACHE_SCHEMA_VERSION="v3"`；按 `(tenant, channel_id, normalize_base_url, dialect, wire_model)` + `PROMPT_VERSION`、`model`、`target_lang`、`context_guidance`、`glossary_hash`、`auto_glossary`、`reasoning_effort` 隔离                                                                                                                                                                                                                                                              |
+| 残英段缓存     | `server/runner/state.py::make_resid_segment_cache`    | `CACHE_SCHEMA_VERSION="v3"` + `PROMPT_VERSION` + `resid` + `model` + `target_lang`（不含 `ghash`/`ag`/`re`）                                                                                                                                                                                                                                                                                                                                                                           |
+| 任务去重缓存键 | `pipeline/share.py::task_cache_key` / `cache_key_for` | 统一入口 `task_cache_key` 封装 `cache_key_for`（缺省从 `options` 派生 `source`/`front_matter`/`reasoning_effort`）；SHA-256 材料含 `arxiv_id@v{ver}`、`model`、`PIPELINE_SCHEMA="texlate-p2"`、`PROMPT_VERSION`、`target_lang`、非默认 `source`、可选 `front_matter`、`reasoning_effort`，以及显式参数时拼入的 `output` JSON（含产物影响项 `_artifact_options`、`glossary_hash`，且 `options.get("channel_id")` 非空时额外绑定 `channel_id`/`base_url`/`dialect`；忽略并发等调度参数） |
+| 公开共享包键   | `pipeline/share.py::share_key`                        | `SHARE_FORMAT="texlate-share/1"` 仅写入 `manifest.json["format"]`，不参与 `share_key` SHA-256；哈希按 `\|` 连接：`arxiv_id`、`version`、`model`、`prompt_ver`、`target_lang`、`glossary_hash`、可选非空 `front_matter`（位于 `glossary_hash` 与 `pipeline_ver` 之间）、`pipeline_ver`                                                                                                                                                                                                  |
+
+`TEXLATE_CACHE_SCOPE=per_key` 时，仅 `cache_key_for`/`task_cache_key` 与服务端段缓存前缀混入 API key SHA-256 前 16 位；默认 `shared`，两种口径均不影响与密钥无关的公开 `share_key` 与共享包。写入/命中段缓存均须通过 `llm/validate` 否决网（见 [validate.md](validate.md)），否则拒绝写入或当场驱逐旧毒条目。
+
+`llm/engine/resid.py::sweep_chunks` 在构建前对已译块执行残余英文补译（`TEXLATE_NO_RESID_SWEEP=1` 可关，英文目标为 no-op）：默认 `RESID_BATCH_MAX_CHARS=4000`、`RESID_BATCH_MAX_ITEMS=32`、`SweepOpts(concurrency=8, span_timeout=300.0)`，调用固定 `reasoning_effort="none"`，`_CACHE_ROLE="resid"`。生产 `protected=True` 模式下遮盖 `PH_RX` 与 `CJK_RX`，跳过含裸 `\`、`{`、`}` 的块，回译经 `_clean_zh`（禁空、禁 `\{}&$%#^_~`/`[[`、须含 CJK）后按偏移降序回写。仅在合同违约类错误（截断/空响应/过滤/畸形）下二分；遇 `AuthError`/`BillingError` 立即中止本轮清扫。独立文件树入口 `sweep_tree` 以 `protected=False` 运行。
 
 ## 9. 状态词表
 
-| 域       | 字段                     | 取值                                                                  | 定义位置                 |
-| -------- | ------------------------ | --------------------------------------------------------------------- | ------------------------ |
-| 块状态   | `ChunkResult.status`     | `ok` / `partial`（阶梯恢复）/ `fault`（含回退原文）/ `skipped`        | `xlat/pipeline/types.py` |
-| 错误类别 | `ChunkResult.error_kind` | `""` / `auth` / `provider` / `crash` / `validate`                     | `xlat/pipeline/types.py` |
-| 残余清扫 | `xlat/resid.py`          | 构建前按译块发现残留英文并定向补译（`TEXLATE_NO_RESID_SWEEP=1` 可关） | `xlat/resid.py`          |
+| 域       | 字段                     | 取值                                                           | 定义位置                   |
+| -------- | ------------------------ | -------------------------------------------------------------- | -------------------------- |
+| 块状态   | `ChunkResult.status`     | `ok` / `partial`（阶梯恢复）/ `fault`（含回退原文）/ `skipped` | `src/texlate/llm/types.py` |
+| 错误类别 | `ChunkResult.error_kind` | `""` / `auth` / `provider` / `crash` / `validate`              | `src/texlate/llm/types.py` |
 
 ### 参考文献
 
 [^texglot]: TeXlate 调研档案：归一化、缓存键、重试阶梯与沙箱实测。[research/2026-10-16-编译与修复实验.md](../research/2026-10-16-编译与修复实验.md)
 
-[^latextrans]: NiuTrans. LaTeXTrans（术语表种子来源，MIT；arXiv 2508.18791）. [github.com/NiuTrans/LaTeXTrans](https://github.com/NiuTrans/LaTeXTrans)
+[^latextrans]: NiuTrans. LaTeXTrans（术语表种子来源，MIT；arXiv 2508.18791）。[github.com/NiuTrans/LaTeXTrans](https://github.com/NiuTrans/LaTeXTrans)

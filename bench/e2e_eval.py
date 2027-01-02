@@ -44,7 +44,7 @@ from texlate.llm.terms.glossary import Glossary, TermEntry, load_table
 from texlate.pipeline.config import RunConfig
 from texlate.pipeline.tex import base_condition, run_tex_pipeline
 
-#: Six leak-regex families (single source from docs/spec/corpus.md).
+#: Six leak-regex families (contract documented in docs/spec/benchmark.md).
 LEAK_PATTERNS: dict[str, re.Pattern[str]] = {
     "dollar": re.compile(r"\$"),
     "cite_family": re.compile(r"\\cite[a-zA-Z]*"),

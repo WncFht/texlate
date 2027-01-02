@@ -16,18 +16,17 @@ TeXlate 将 arXiv LaTeX 源码翻译并重编译成中文 PDF，提供双语阅�
 
 ## 当前契约
 
-| 文档                                                                                           | 内容                           |
-| ---------------------------------------------------------------------------------------------- | ------------------------------ |
-| [架构](spec/architecture.md)                                                                   | 管线、模块责任与部署边界       |
-| [前后端与执行架构审计](research/2026-10-18-前后端与执行架构审计.md)                            | 重构边界、技术选型与迁移依据   |
-| [arXiv 获取](spec/arxiv-source.md) · [ID 归一化](spec/arxiv-id-canon.md)                       | 源码、版本、缓存与安全解包     |
-| [解析](spec/latex-pipeline.md) · [翻译](spec/translate.md) · [校验](spec/validate.md)          | 块、占位符、重试与回写         |
-| [编译与修复](spec/compile.md)                                                                  | 引擎、判定、规则与沙箱         |
-| [服务端](spec/server.md)                                                                       | 任务、凭据、渠道、上传与留存   |
-| [阅读器](spec/reader.md) · [对齐](spec/reader-alignment.md) · [解码器](spec/seqpos-decoder.md) | 导航、引用、源码复制与双语定位 |
-| [语料](spec/corpus.md) · [评测](spec/benchmark.md)                                             | 样本、分层、指标与评测器       |
-| [评测账本与资产](spec/bench-trizone.md) · [版面质检](spec/layoutqc.md)（已退役）               | 历史口径，仅作研究与决策追溯   |
-| [术语与冻结名](spec/glossary.md)                                                               | 数据键、协议名称与同名对象     |
+| 文档                                                                                  | 内容                           |
+| ------------------------------------------------------------------------------------- | ------------------------------ |
+| [架构](spec/architecture.md)                                                          | 管线、模块责任与部署边界       |
+| [前后端与执行架构审计](research/2026-10-18-前后端与执行架构审计.md)                   | 重构边界、技术选型与迁移依据   |
+| [arXiv 获取](spec/arxiv-source.md) · [ID 归一化](spec/arxiv-id-canon.md)              | 源码、版本、缓存与安全解包     |
+| [解析](spec/latex-pipeline.md) · [翻译](spec/translate.md) · [校验](spec/validate.md) | 块、占位符、重试与回写         |
+| [编译与修复](spec/compile.md)                                                         | 引擎、判定、规则与沙箱         |
+| [服务端](spec/server.md)                                                              | 任务、凭据、渠道、上传与留存   |
+| [阅读器](spec/reader.md) · [对齐](spec/reader-alignment.md)                           | 导航、引用、源码复制与双语定位 |
+| [评测](spec/benchmark.md)                                                             | 样本、分层、指标与评测器       |
+| [术语与冻结名](spec/glossary.md)                                                      | 数据键、协议名称与同名对象     |
 
 ## 开发
 
