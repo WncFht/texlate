@@ -207,7 +207,7 @@ export default function TaskRow(props: {
                 <span class="task-title" title={rowTitle()}>
                     {rowTitle()}
                 </span>
-                <Show when={!readable()}>
+                <Show when={!readable() || !isTerminal(props.task.status)}>
                     <span class={`task-status st-${props.task.status}`}>
                         {props.task.status === "partial"
                             ? t.home.sourceOnly
@@ -248,23 +248,14 @@ export default function TaskRow(props: {
                         when={
                             !isPaperRow() &&
                             readable() &&
-                            props.task.status !== "done"
+                            props.task.status === "partial"
                         }
                     >
                         <span
                             class="task-partial"
                             title={props.task.error?.message}
                         >
-                            {props.task.status === "partial"
-                                ? t.home.partialRead
-                                : t.status[props.task.status]}
-                        </span>
-                    </Show>
-                    <Show when={!isTerminal(props.task.status)}>
-                        <span>
-                            {t.status[props.task.stage ?? props.task.status] ??
-                                props.task.stage ??
-                                props.task.status}
+                            {t.home.partialRead}
                         </span>
                     </Show>
                     <Show when={!isPaperRow() && showLang()}>

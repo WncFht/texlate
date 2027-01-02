@@ -120,6 +120,16 @@ export function indexBestByArxiv<T extends TaskRow>(
 export const paperLabel = (task: TaskRow) =>
     task.title || task.arxiv_id || task.source_name || task.task_id;
 
+const taskRank = (status: TaskStatus): number =>
+    isTerminal(status) ? 2 : status === "queued" ? 1 : 0;
+
+/** 列表与首页活动行共享排序：运行中 > 排队中 > 终态，同档按创建时间倒序。 */
+export function compareTasks(a: TaskRow, b: TaskRow): number {
+    return (
+        taskRank(a.status) - taskRank(b.status) || b.created_at - a.created_at
+    );
+}
+
 export function searchWords(query: string): string[] {
     const trimmed = query.trim();
     if (!trimmed) return [];

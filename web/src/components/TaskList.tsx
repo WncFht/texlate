@@ -23,6 +23,7 @@ import Link from "./Link";
 import TaskRow, { RETRYABLE } from "./TaskRow";
 import { parseArxivId } from "../arxivId";
 import {
+    compareTasks,
     groupPapers,
     canRead,
     matchesPaper,
@@ -160,13 +161,7 @@ export default function TaskList(props: Props) {
             }
         }),
     );
-    const sorted = createMemo(() =>
-        [...props.tasks].sort(
-            (a, b) =>
-                Number(isTerminal(a.status)) - Number(isTerminal(b.status)) ||
-                b.created_at - a.created_at,
-        ),
-    );
+    const sorted = createMemo(() => [...props.tasks].sort(compareTasks));
     const allEditionsByPaper = createMemo(() =>
         groupPapers(sorted().filter(canRead)),
     );

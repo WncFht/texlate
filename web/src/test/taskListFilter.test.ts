@@ -778,4 +778,26 @@ describe("论文库交付与查找", () => {
         expect(mocks.remove).toHaveBeenCalledTimes(1);
         expect(mocks.remove).toHaveBeenCalledWith("a5");
     });
+
+    it("运行中任务排在较晚提交的排队任务之前，且非终态状态不重复展示", () => {
+        renderList([
+            snap("q1", {
+                title: "Queued Later",
+                status: "queued",
+                created_at: 2_000,
+                progress: 0,
+            }),
+            snap("r1", {
+                title: "Running Earlier",
+                status: "translating",
+                stage: "translating",
+                created_at: 1_000,
+                progress: 65,
+            }),
+        ]);
+        expect(titles()).toEqual(["Running Earlier", "Queued Later"]);
+        const runningRow = rows()[0];
+        const label = t.status.translating;
+        expect(runningRow.textContent?.split(label).length).toBe(2);
+    });
 });

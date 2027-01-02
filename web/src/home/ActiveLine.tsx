@@ -5,14 +5,22 @@ import { createMemo, Show } from "solid-js";
 import { isTerminal } from "../api/client";
 import Link from "../components/Link";
 import { fmt, t } from "../i18n";
+import { compareTasks, paperLabel } from "../library";
 import { taskStore } from "../stores/tasks";
 
 export default function ActiveLine() {
-    /** 进行中任务（提示行）：首个挂标题给上下文，点行进 #/tasks */
+    /** 进行中任务（提示行）：优先在跑任务，其次排队任务；点行进 #/tasks */
     const activeTasks = createMemo(() =>
         taskStore.tasks().filter((x) => !isTerminal(x.status)),
     );
-    const firstActive = () => activeTasks()[0];
+    const firstActive = createMemo(() => {
+        const list = activeTasks();
+        return list.length
+            ? list.reduce((best, cur) =>
+                  compareTasks(cur, best) < 0 ? cur : best,
+              )
+            : undefined;
+    });
 
     return (
         <Show when={activeTasks().length > 0}>
@@ -28,7 +36,7 @@ export default function ActiveLine() {
                 <Show when={firstActive()}>
                     {(fa) => (
                         <span class="home-active-first">
-                            {fa().title || fa().arxiv_id || fa().task_id}
+                            {paperLabel(fa())}
                             <Show when={fa().progress > 0}>
                                 {" "}
                                 {fa().progress}%
