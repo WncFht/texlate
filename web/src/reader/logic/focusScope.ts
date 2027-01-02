@@ -55,7 +55,11 @@ export function useFocusScope(opts: FocusScopeOpts): void {
             const last = focusables[focusables.length - 1]!;
             const active = doc.activeElement;
             if (e.shiftKey) {
-                if (active === first || active === root || !root.contains(active)) {
+                if (
+                    active === first ||
+                    active === root ||
+                    !root.contains(active)
+                ) {
                     e.preventDefault();
                     last.focus({ preventScroll: true });
                 }

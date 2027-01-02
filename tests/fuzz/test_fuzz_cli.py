@@ -1058,6 +1058,7 @@ class TestExport:
     ) -> None:
         """``TEXLATE_TRANSLATOR=gateway`` 无 key → exit 2 显式拒（对照组）。"""
         monkeypatch.setenv("TEXLATE_TRANSLATOR", "gateway")
+        monkeypatch.setenv("TEXLATE_DATA_DIR", str(tmp_path / "empty-data"))
         epub = tmp_path / "b.epub"
         epub.write_bytes(_epub_blob())
         result = _RUNNER.invoke(app, ["export", str(epub)])
@@ -1278,7 +1279,7 @@ class TestTools:
         monkeypatch.setattr(
             toolchain,
             "install_tool",
-            lambda _spec: called.append(True) or Path("/fake/t"),
+            lambda _spec, **_kw: called.append(True) or Path("/fake/t"),
         )
         result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         _clean(result)
@@ -1299,7 +1300,7 @@ class TestTools:
         monkeypatch.setattr(
             toolchain,
             "install_tool",
-            lambda _spec: called.append(True) or Path("/fake/t"),
+            lambda _spec, **_kw: called.append(True) or Path("/fake/t"),
         )
         result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         _clean(result)

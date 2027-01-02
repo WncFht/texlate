@@ -196,8 +196,7 @@ export function attachPdfPinchHost(deps: PdfPinchHostDeps): {
                 window.cancelAnimationFrame(pinchRaf);
                 pinchRaf = 0;
             }
-            const last =
-                p && !cancelled ? computePinchTransform(p) : null;
+            const last = p && !cancelled ? computePinchTransform(p) : null;
             abort();
             if (cancelled || !p || !last || !deps.canSync()) return;
             if (Math.abs(p.curScale - p.s0) < 0.005) {

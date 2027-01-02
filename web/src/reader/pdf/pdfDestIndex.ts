@@ -598,8 +598,7 @@ export function createPdfDestIndex(deps: {
         allAnnotScanned: () => {
             const total = deps.numPages();
             return (
-                allAnnotDone() ||
-                (total > 0 && annotScannedPages.size >= total)
+                allAnnotDone() || (total > 0 && annotScannedPages.size >= total)
             );
         },
         scanWindow,

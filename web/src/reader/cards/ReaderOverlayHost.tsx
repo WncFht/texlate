@@ -86,7 +86,8 @@ export default function ReaderOverlayHost(props: ReaderOverlayHostProps) {
                                 usagesCount={c().usagesCount?.()}
                                 onToggleKeep={
                                     citeKey()
-                                        ? () => props.store.toggleKeep(citeKey())
+                                        ? () =>
+                                              props.store.toggleKeep(citeKey())
                                         : undefined
                                 }
                                 onTranslate={() => {

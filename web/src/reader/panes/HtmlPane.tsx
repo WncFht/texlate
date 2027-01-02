@@ -103,9 +103,7 @@ export default function HtmlPane(props: HtmlPaneProps) {
         ) ?? null;
 
     const firstCiteKey = (el: Element | null): string =>
-        (el?.getAttribute("data-key") ?? "")
-            .split(",")[0]
-            ?.trim() ?? "";
+        (el?.getAttribute("data-key") ?? "").split(",")[0]?.trim() ?? "";
 
     const openHtmlCiteCard = (
         el: Element,
@@ -311,8 +309,7 @@ export default function HtmlPane(props: HtmlPaneProps) {
                 openHtmlCiteCard(cr, key);
                 return true;
             }
-            if (el.closest("[data-bib-key]"))
-                return openUsages(el, el, "cmd");
+            if (el.closest("[data-bib-key]")) return openUsages(el, el, "cmd");
             return false;
         },
         inspectDestAt: (x, y) => {

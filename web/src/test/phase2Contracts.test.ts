@@ -525,7 +525,12 @@ describe("Phase 2 Neon Review 回归：三槽失效 / 全局 token / onClose 语
 
             // hasBlockingLayer 覆盖 sidebar；单次外部 pointerdown 先关 card、保留 sidebar 并置只读 clickSuppressed
             ov.setSidebarOpen(true);
-            ov.setCard({ kind: "cite", rect: dummyRect, refKey: "k3", onJump: vi.fn() });
+            ov.setCard({
+                kind: "cite",
+                rect: dummyRect,
+                refKey: "k3",
+                onJump: vi.fn(),
+            });
             expect(ov.hasBlockingLayer()).toBe(true);
             document.body.dispatchEvent(
                 new Event("pointerdown", { bubbles: true }),

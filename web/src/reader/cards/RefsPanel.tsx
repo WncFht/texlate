@@ -60,7 +60,9 @@ const entrySub = (e: BibEntry, meta: Props["meta"]): string => {
             : "";
     const venue = m?.venue ?? e.venue;
     const year = m?.year ?? e.year;
-    return [authStr, venue, year ? String(year) : ""].filter(Boolean).join(" · ");
+    return [authStr, venue, year ? String(year) : ""]
+        .filter(Boolean)
+        .join(" · ");
 };
 
 export default function RefsPanel(props: Props) {

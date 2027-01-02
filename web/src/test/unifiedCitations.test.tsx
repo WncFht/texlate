@@ -94,7 +94,9 @@ describe("pdfCards reactive usagesCount and aria-label refresh", () => {
 
         const [ver, setVer] = createSignal(0);
         const [allDone, setAllDone] = createSignal(false);
-        const [bibIdx, setBibIdx] = createSignal<BibIndex | undefined>(undefined);
+        const [bibIdx, setBibIdx] = createSignal<BibIndex | undefined>(
+            undefined,
+        );
         const destSites = new Map([
             [
                 "cite.0@vaswani17",
@@ -295,14 +297,16 @@ describe("RefsPanel kept tabs, export, dedupe & empty states", () => {
         expect(host.textContent).toContain("Alpha Paper");
         expect(host.textContent).not.toContain("Alpha Paper Dup");
         expect(
-            host.querySelector<HTMLAnchorElement>("a[download]")?.getAttribute(
-                "href",
-            ),
+            host
+                .querySelector<HTMLAnchorElement>("a[download]")
+                ?.getAttribute("href"),
         ).toBe("/api/task/t1/refs.bib?keys=a1");
 
         // Translate all dedupes 2401.00001v1 and v2 into 1 item
         const btns = [...host.querySelectorAll<HTMLButtonElement>("button")];
-        btns.find((b) => b.textContent?.includes(t.citeTran.translateAll))!.click();
+        btns.find((b) =>
+            b.textContent?.includes(t.citeTran.translateAll),
+        )!.click();
         await Promise.resolve();
         expect(preflightSpy).toHaveBeenCalledTimes(1);
         expect(preflightSpy.mock.calls[0]![0]).toHaveLength(1);

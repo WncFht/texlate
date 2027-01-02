@@ -4,7 +4,12 @@
 
 import { createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { api, type DualChunk } from "../../api/client";
-import { canonArxivKey, isArxivHref, isSameArxiv, parseArxivId } from "../../arxivId";
+import {
+    canonArxivKey,
+    isArxivHref,
+    isSameArxiv,
+    parseArxivId,
+} from "../../arxivId";
 import { refViewOf } from "../../library";
 import { settingsStore } from "../../stores/settings";
 import { taskStore } from "../../stores/tasks";

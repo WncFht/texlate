@@ -57,11 +57,11 @@ export function CiteCardBody(props: BodyProps) {
         if (!cur) return false;
         return Boolean(
             cur.title ||
-                cur.tldr ||
-                cur.citationCount != null ||
-                cur.venue ||
-                cur.year ||
-                cur.authors?.length,
+            cur.tldr ||
+            cur.citationCount != null ||
+            cur.venue ||
+            cur.year ||
+            cur.authors?.length,
         );
     };
     const subLine = () => {

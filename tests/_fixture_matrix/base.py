@@ -174,8 +174,10 @@ def run_fixture(
 ) -> FixtureScan:
     """parse + identity/假译文重建一次（原型 ``parse_one``+``rebuild_metrics`` 合体）。"""
     t0 = time.perf_counter()
-    signal.signal(signal.SIGALRM, _alarm)
-    signal.alarm(timeout_s)
+    use_alarm = hasattr(signal, "SIGALRM")
+    if use_alarm:
+        signal.signal(signal.SIGALRM, _alarm)
+        signal.alarm(timeout_s)
     try:
         res = parse_file(path, flatten=True, top_dir=top_dir)
     except ParseTimeoutError:
@@ -188,7 +190,8 @@ def run_fixture(
             name=name, ok=False, wall_ms=ms, error=f"{type(e).__name__}: {e}"
         )
     finally:
-        signal.alarm(0)
+        if use_alarm:
+            signal.alarm(0)
     ms = round((time.perf_counter() - t0) * 1000, 1)
     recon = reconstruct(res)
     translated = {c.id: fake_translation(c, i) for i, c in enumerate(res.chunks)}

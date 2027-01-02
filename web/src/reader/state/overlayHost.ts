@@ -454,8 +454,7 @@ export function createOverlayHost(initialDeps: OverlayHostDeps = {}) {
         if (target instanceof Element && target.closest(MODAL_SURFACE_SEL)) {
             return;
         }
-        const isTouch =
-            (e as PointerEvent).pointerType === "touch";
+        const isTouch = (e as PointerEvent).pointerType === "touch";
         if (cur) {
             if (cardContains(cur, target)) return;
             if (cardTriggerContains(cur, target)) return;

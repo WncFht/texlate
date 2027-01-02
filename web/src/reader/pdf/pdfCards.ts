@@ -46,10 +46,7 @@ export interface PdfCardsDeps {
 }
 
 export interface PdfCards {
-    openCard(
-        a: Element,
-        via?: "hover" | "tap" | "focus" | "cmd",
-    ): boolean;
+    openCard(a: Element, via?: "hover" | "tap" | "focus" | "cmd"): boolean;
     openUsagesFor(
         target: Element | string | null,
         anchor: Element | null,
@@ -156,9 +153,7 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
                 hoverCtl?.reset();
                 if (activeToken === token) activeToken = 0;
             },
-            onShowUsages: showUsages
-                ? () => openUsagesFor(dest, a)
-                : undefined,
+            onShowUsages: showUsages ? () => openUsagesFor(dest, a) : undefined,
             usagesCount: () => {
                 deps.destIndex.version();
                 if (!deps.destIndex.allAnnotScanned()) return undefined;
@@ -421,7 +416,10 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
     };
 
     const ANCHOR_SEL = "section.linkAnnotation a[href^='#']";
-    const applyAnchorLabel = (a: HTMLAnchorElement, idx: BibIndex | undefined) => {
+    const applyAnchorLabel = (
+        a: HTMLAnchorElement,
+        idx: BibIndex | undefined,
+    ) => {
         const dest = destOf(a);
         if (!dest) return;
         deps.destIndex.destNames.add(dest);
@@ -483,7 +481,8 @@ export const usePdfCards = (deps: PdfCardsDeps): PdfCards => {
                 const lane = destLane(a);
                 const dest = destOf(a);
                 if (!lane || !dest) return null;
-                if (lane === "bib" && deps.bibSource?.() === "none") return null;
+                if (lane === "bib" && deps.bibSource?.() === "none")
+                    return null;
                 return { key: a, payload: { lane, anchor: a, dest } };
             },
             onOpen(hit, _trig, via) {

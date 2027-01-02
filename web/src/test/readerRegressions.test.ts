@@ -18,7 +18,10 @@ import {
     createPositionMapper,
     type Alignment,
 } from "../reader/logic/alignment";
-import { createPdfDestIndex, type PdfDocLike } from "../reader/pdf/pdfDestIndex";
+import {
+    createPdfDestIndex,
+    type PdfDocLike,
+} from "../reader/pdf/pdfDestIndex";
 import { MCID_BASE } from "../reader/pdf/pdfSeq";
 import {
     DarkBlender,

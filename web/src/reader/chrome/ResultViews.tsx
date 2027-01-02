@@ -1,13 +1,7 @@
 // ResultViews —— 合并终态面板主体（ResultBody）+ 分享打包视图（ShareBlock）+
 // 快捷键帮助浮层（HelpOverlay）。纯展示 JSX 件；retry/htmlFallback/sharePack 状态工厂归 readerStore。
 
-import {
-    createSignal,
-    For,
-    onCleanup,
-    Show,
-    type JSX,
-} from "solid-js";
+import { createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import type { SharePackResponse, TaskSnapshot } from "../../api/client";
 import Icon from "../../components/Icon";
 import {

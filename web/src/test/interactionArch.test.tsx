@@ -132,7 +132,9 @@ describe("1. 原子切卡与只读 clickSuppressed（零漏判、零毒化、顺
             );
             expect(ov.activeCard()).toBeNull();
             expect(ov.isClickSuppressed()).toBe(true);
-            blankInPane.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+            blankInPane.dispatchEvent(
+                new Event("pointerdown", { bubbles: true }),
+            );
             ov.setCard({
                 kind: "latex",
                 side: "original",
@@ -621,39 +623,35 @@ describe("5. 异步三态、FindBar pending/切窗格、引用去重与 startDra
         } as ReaderInfo);
         vi.spyOn(api, "files").mockResolvedValue({ artifacts: {} });
 
-        const fetchMock = vi
-            .fn()
-            .mockImplementation((url: string) => {
-                if (url.includes("bib.json")) {
-                    const calls = fetchMock.mock.calls.filter((c) =>
-                        String(c[0]).includes("bib.json"),
-                    ).length;
-                    if (calls === 1) {
-                        return Promise.resolve({
-                            ok: false,
-                            status: 500,
-                            json: async () => ({}),
-                        });
-                    }
+        const fetchMock = vi.fn().mockImplementation((url: string) => {
+            if (url.includes("bib.json")) {
+                const calls = fetchMock.mock.calls.filter((c) =>
+                    String(c[0]).includes("bib.json"),
+                ).length;
+                if (calls === 1) {
                     return Promise.resolve({
-                        ok: true,
-                        status: 200,
-                        json: async () => ({
-                            v: 1,
-                            source: "bbl",
-                            has_bib_src: true,
-                            entries: [
-                                { key: "k1", label: "[1]", text: "Alpha" },
-                            ],
-                        }),
+                        ok: false,
+                        status: 500,
+                        json: async () => ({}),
                     });
                 }
                 return Promise.resolve({
-                    ok: false,
-                    status: 404,
-                    json: async () => ({}),
+                    ok: true,
+                    status: 200,
+                    json: async () => ({
+                        v: 1,
+                        source: "bbl",
+                        has_bib_src: true,
+                        entries: [{ key: "k1", label: "[1]", text: "Alpha" }],
+                    }),
                 });
+            }
+            return Promise.resolve({
+                ok: false,
+                status: 404,
+                json: async () => ({}),
             });
+        });
         vi.stubGlobal("fetch", fetchMock);
 
         const metaSpy = vi.spyOn(api, "refsMeta").mockResolvedValue({
@@ -760,10 +758,39 @@ describe("5. 异步三态、FindBar pending/切窗格、引用去重与 startDra
     });
 
     it("dedupeDestSites 先排序再合并乱序/同行重叠框，UsagesCard 显示 totalUsageHits 与 ×N 徽标", () => {
-        const sA = { page: 1, y: 100, frac: 0.2, fx: 0.36, rect: [0.34, 0.19, 0.38, 0.21] as [number, number, number, number] };
-        const sB = { page: 1, y: 100, frac: 0.2, fx: 0.3, rect: [0.28, 0.19, 0.32, 0.21] as [number, number, number, number] };
-        const sBridge = { page: 1, y: 100, frac: 0.201, fx: 0.33, rect: [0.319, 0.19, 0.341, 0.21] as [number, number, number, number] };
-        const sP2 = { page: 2, y: 200, frac: 0.5, fx: 0.4, rect: [0.38, 0.49, 0.42, 0.51] as [number, number, number, number] };
+        const sA = {
+            page: 1,
+            y: 100,
+            frac: 0.2,
+            fx: 0.36,
+            rect: [0.34, 0.19, 0.38, 0.21] as [number, number, number, number],
+        };
+        const sB = {
+            page: 1,
+            y: 100,
+            frac: 0.2,
+            fx: 0.3,
+            rect: [0.28, 0.19, 0.32, 0.21] as [number, number, number, number],
+        };
+        const sBridge = {
+            page: 1,
+            y: 100,
+            frac: 0.201,
+            fx: 0.33,
+            rect: [0.319, 0.19, 0.341, 0.21] as [
+                number,
+                number,
+                number,
+                number,
+            ],
+        };
+        const sP2 = {
+            page: 2,
+            y: 200,
+            frac: 0.5,
+            fx: 0.4,
+            rect: [0.38, 0.49, 0.42, 0.51] as [number, number, number, number],
+        };
         // 不同输入排列（模拟 CiteCard 原始序 vs UsagesCard 排序序）结果完全一致
         expect(dedupeDestSites([sA, sB, sBridge, sP2])).toEqual(
             dedupeDestSites([sBridge, sA, sB, sP2]),
@@ -771,7 +798,13 @@ describe("5. 异步三态、FindBar pending/切窗格、引用去重与 startDra
         expect(
             dedupeDestSites([
                 sB,
-                { page: 1, y: 100, frac: 0.201, fx: 0.34, rect: [0.319, 0.19, 0.36, 0.21] },
+                {
+                    page: 1,
+                    y: 100,
+                    frac: 0.201,
+                    fx: 0.34,
+                    rect: [0.319, 0.19, 0.36, 0.21],
+                },
                 sP2,
             ]),
         ).toHaveLength(2);
@@ -783,8 +816,20 @@ describe("5. 异步三态、FindBar pending/切窗格、引用去重与 startDra
                     text: "Cited twice in one sentence.",
                     zhText: null,
                     anchors: [
-                        { id: "k1", ord: 0, chunkOrd: -1, charOff: -1, seq: null },
-                        { id: "k1", ord: 1, chunkOrd: -1, charOff: -1, seq: null },
+                        {
+                            id: "k1",
+                            ord: 0,
+                            chunkOrd: -1,
+                            charOff: -1,
+                            seq: null,
+                        },
+                        {
+                            id: "k1",
+                            ord: 1,
+                            chunkOrd: -1,
+                            charOff: -1,
+                            seq: null,
+                        },
                     ],
                     block: null,
                     order: 0,
@@ -805,8 +850,12 @@ describe("5. 异步三态、FindBar pending/切窗格、引用去重与 startDra
             ),
             document.body,
         );
-        expect(document.body.querySelector(".usage-card-count")?.textContent).toContain("2");
-        expect(document.body.querySelector(".usage-card-hits")?.textContent).toBe("×2");
+        expect(
+            document.body.querySelector(".usage-card-count")?.textContent,
+        ).toContain("2");
+        expect(
+            document.body.querySelector(".usage-card-hits")?.textContent,
+        ).toBe("×2");
         dispose();
     });
 
@@ -817,7 +866,10 @@ describe("5. 异步三态、FindBar pending/切窗格、引用去重与 startDra
         const onEnd = vi.fn();
 
         const mkPtr = (type: string, button = 0, pointerId = 7) => {
-            const e = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
+            const e = new Event(type, {
+                bubbles: true,
+                cancelable: true,
+            }) as PointerEvent;
             Object.defineProperties(e, {
                 pointerType: { value: "mouse" },
                 button: { value: button },
@@ -827,7 +879,9 @@ describe("5. 异步三态、FindBar pending/切窗格、引用去重与 startDra
             return e;
         };
 
-        expect(startDrag(mkPtr("pointerdown", 2), { onMove, onEnd })).toBeNull();
+        expect(
+            startDrag(mkPtr("pointerdown", 2), { onMove, onEnd }),
+        ).toBeNull();
         const stop = startDrag(mkPtr("pointerdown", 0, 7), { onMove, onEnd });
         expect(stop).not.toBeNull();
         window.dispatchEvent(mkPtr("pointermove", 0, 9)); // 不同 pointerId 忽略

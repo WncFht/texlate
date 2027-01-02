@@ -151,7 +151,9 @@ describe("themeTokens: meta theme-color 与偏好同步边界", () => {
             "utf8",
         );
         expect(css).toContain("@supports (appearance: base-select)");
-        expect(css).toMatch(/^\s*select,\s*\n\s*select::picker\(select\)\s*\{/m);
+        expect(css).toMatch(
+            /^\s*select,\s*\n\s*select::picker\(select\)\s*\{/m,
+        );
         expect(css).not.toMatch(/select\.tx-select/);
     });
 });

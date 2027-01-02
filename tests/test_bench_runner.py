@@ -75,6 +75,7 @@ def _fake_compile_result(wdir: Path, main_rel: str) -> SimpleNamespace:
         timed_out=False,
         killed_signal=None,
         sentry_reason=None,
+        reference_aux=lambda: None,
         parsed_log=None,
         deps=[],
         workdir=wdir,
@@ -557,10 +558,16 @@ def test_e2e_eval_metrics_sabotage_and_include_base(
         name = "hjfy-pdflatex"
         family = "hjfy-pdflatex"
 
+        def detect(self) -> Path:
+            return Path("/fake/hjfy-pdflatex")
+
         def compile(self, wdir: Path, main_rel: str, **_kw: object) -> SimpleNamespace:
             return _fake_compile_result(wdir, main_rel)
 
+    import texlate.pipeline.tex.compile as compile_mod  # noqa: PLC0415 -- test-local monkeypatch target
+
     monkeypatch.setattr(run_mod, "engine_for", lambda _eng: _FakeEngine())
+    monkeypatch.setattr(compile_mod, "engine_for", lambda _eng: _FakeEngine())
     work_dir = tmp_path / "work"
     rec = e2e_eval.eval_paper(
         src_dir,

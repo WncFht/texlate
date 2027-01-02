@@ -94,8 +94,7 @@ function sameEdition(prev: ReaderInfo, next: ReaderInfo): boolean {
 }
 
 type IndexFetchResult<T> =
-    | { ok: true; data: T }
-    | { ok: false; status: number };
+    { ok: true; data: T } | { ok: false; status: number };
 
 async function fetchIndexResult<T>(
     url: string,
@@ -882,10 +881,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         );
     });
 
-    const applyBibResult = (
-        bibKey: string,
-        res: IndexFetchResult<BibDoc>,
-    ) => {
+    const applyBibResult = (bibKey: string, res: IndexFetchResult<BibDoc>) => {
         if (res.ok) {
             bibRetryAfter = 0;
             setBib(res.data);
@@ -1166,8 +1162,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     });
 
     const bibIndex = createMemo(() => createBibIndex(bib()));
-    const bibSource = () =>
-        bibState() === "absent" ? "none" : bib()?.source;
+    const bibSource = () => (bibState() === "absent" ? "none" : bib()?.source);
 
     const ensureBib = (force = false) => {
         if (!wantSecondary()) {

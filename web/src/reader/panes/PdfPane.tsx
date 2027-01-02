@@ -32,10 +32,7 @@ import {
     type PdfSentOverlay,
 } from "../pdf/pdfSentOverlay";
 import { createPdfArxivOverlay } from "../pdf/pdfArxivOverlay";
-import {
-    createPdfDestIndex,
-    type PdfDocLike,
-} from "../pdf/pdfDestIndex";
+import { createPdfDestIndex, type PdfDocLike } from "../pdf/pdfDestIndex";
 import {
     attachWheelForward,
     createDestFlash,

@@ -32,7 +32,10 @@ import {
     type TaskEventHandlers,
 } from "../api/client";
 import { createEffect, createRoot, createSignal } from "solid-js";
-import { createReaderStore, createTaskRetry } from "../reader/state/readerStore";
+import {
+    createReaderStore,
+    createTaskRetry,
+} from "../reader/state/readerStore";
 import { settingsStore } from "../stores/settings";
 import { MAX_SSE_TASKS, taskStore } from "../stores/tasks";
 import { downloadItems } from "../taskFiles";
@@ -123,9 +126,7 @@ describe("readerStore keptKeys 隔离与并发 load-merge", () => {
     it("两个 readerStore 实例互不泄漏且 load() 返回时保留先发的乐观 toggle", async () => {
         let resolveLoad!: (v: { keys: string[] }) => void;
         mocks.refsKept
-            .mockImplementationOnce(
-                () => new Promise((r) => (resolveLoad = r)),
-            )
+            .mockImplementationOnce(() => new Promise((r) => (resolveLoad = r)))
             .mockResolvedValueOnce({ keys: ["b1"] });
         mocks.refsKeepPut.mockResolvedValue(undefined);
         vi.spyOn(api, "reader").mockResolvedValue({
@@ -134,9 +135,7 @@ describe("readerStore keptKeys 隔离与并发 load-merge", () => {
             documents: {},
             reading: {},
         });
-        vi.spyOn(api, "snapshot").mockResolvedValue(
-            snap("taskM", "done"),
-        );
+        vi.spyOn(api, "snapshot").mockResolvedValue(snap("taskM", "done"));
 
         let dA!: () => void;
         let sA!: ReturnType<typeof createReaderStore>;
