@@ -145,7 +145,23 @@ def _protect_key_warns(  # noqa: PLR0913, PLR0917 -- warn helper context
         )
 
 
-def _handle_protect_cs(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- unified cite/ref/url/protect scanner
+def _scan_expand_delim(cur: TokCursor, delim: Tok) -> int | None:
+    """在展开组内按 token 匹配同行逐字定界符；命中返回闭定界符结束字节位。"""
+    for _ in range(_GRP_SCAN_CAP):
+        y = cur.next()
+        if y is None or y.kind == "eol_par":
+            return None
+        if y.kind == "space" and "\n" in cur.file_texts[y.pos[0]][y.pos[1] : y.pos[2]]:
+            return None
+        if delim.kind == "cs":
+            if y.kind == "cs":
+                return y.pos[2]
+        elif y.kind == delim.kind and y.text == delim.text:
+            return y.pos[2]
+    return None
+
+
+def _handle_protect_cs(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- unified cite/ref/url/protect scanner
     seg: Segmenter,
     t: Tok,
     cur: TokCursor,
@@ -153,8 +169,8 @@ def _handle_protect_cs(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- uni
     *,
     mand: int,
     verbatim: bool = False,
-) -> tuple[bool, int, tuple[int, int] | None]:
-    """在任意 ``TokCursor`` 上读取保护命令参数；返回 ``(ok, byte_end, key_span)``。"""
+) -> int:
+    """在任意 ``TokCursor`` 上读取保护命令参数；返回 ``byte_end``。"""
     fid, _a, b = t.pos
     end = b
     x = cur.peek(0)
@@ -173,26 +189,12 @@ def _handle_protect_cs(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- uni
             lim = eol if eol >= 0 else len(ftext)
             end = e + 1 if 0 <= e < lim else lim
             cur.skip_to_byte(fid, end)
-            return True, end, None
-        # 展开组内按 token 匹配同定界符
-        for _ in range(_GRP_SCAN_CAP):
-            y = cur.next()
-            if y is None or y.kind == "eol_par":
-                cur.rewind(m_v)
-                return False, b, None
-            if (
-                y.kind == "space"
-                and "\n" in cur.file_texts[y.pos[0]][y.pos[1] : y.pos[2]]
-            ):
-                cur.rewind(m_v)
-                return False, b, None
-            if x.kind == "cs":
-                if y.kind == "cs":
-                    return True, y.pos[2], None
-            elif y.kind == x.kind and y.text == x.text:
-                return True, y.pos[2], None
+            return end
+        end_v = _scan_expand_delim(cur, x)
+        if end_v is not None:
+            return end_v
         cur.rewind(m_v)
-        return False, b, None
+        return b
 
     key_span: tuple[int, int] | None = None
     unmatched = getattr(cur, "unmatched_open", None)
@@ -239,7 +241,7 @@ def _handle_protect_cs(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- uni
         break
     if cur.is_stream:
         _protect_key_warns(seg, t, fid, end, typ, key_span)
-    return True, end, key_span
+    return end
 
 
 def _skip_spaces_cursor(cur: TokCursor) -> Tok | None:
@@ -455,9 +457,8 @@ def _scan_cond_operands(  # noqa: C901, PLR0911, PLR0912 -- unevaluable TeX \if*
 class _Scanners:
     """共享单份扫描原语（由 ``DispatchEngine`` 组合）。"""
 
-    def _stream_protect_cs(  # noqa: PLR0913 -- stream protect helper
-        self,
-        seg: Segmenter,
+    def _stream_protect_cs(
+        self: Segmenter,
         t: Tok,
         cur: StreamCursor,
         typ: PhType,
@@ -466,14 +467,11 @@ class _Scanners:
         verbatim: bool = False,
     ) -> None:
         fid = t.pos[0]
-        _ok, end, _ks = _handle_protect_cs(
-            seg, t, cur, typ, mand=mand, verbatim=verbatim
-        )
-        seg._cover_ph(fid, end, typ, gap=t)  # noqa: SLF001
+        end = _handle_protect_cs(self, t, cur, typ, mand=mand, verbatim=verbatim)
+        self._cover_ph(fid, end, typ, gap=t)
 
     def _scan_verb(  # noqa: C901, PLR0911, PLR0912, PLR0915 -- verb/lstinline stream+expand
-        self,
-        seg: Segmenter,
+        self: Segmenter,
         t: Tok,
         cur: TokCursor,
         out_expand: list[str] | None = None,
@@ -482,23 +480,25 @@ class _Scanners:
         fid = t.pos[0]
         name = t.text
         m = cur.mark()
+        m_d = m
         d = cur.next()
         if d is not None and name.startswith("verb") and d.text == "*":
+            m_d = cur.mark()
             d = cur.next()
         if name == "lstinline":
             while d is not None and d.kind in ("space", "eol_par"):
+                m_d = cur.mark()
                 d = cur.next()
             if d is not None and d.kind == "other" and d.text == "[":
-                # 回退 d 以让 read_group 从开 '[' 读取
-                cur.rewind(m)
-                while (pk := cur.peek(0)) is not None and pk is not d:
-                    cur.next()
+                cur.rewind(m_d)
                 hit = read_group(cur, brace=False, stop_on_par=not cur.is_stream)
                 if hit is not None:
                     d = _skip_ws_nl_cursor(cur)
+                    m_d = cur.mark()
                     if d is not None:
                         cur.next()
                 else:
+                    m_d = cur.mark()
                     d = cur.next()
         if d is None or d.kind in ("space", "eol_par"):
             cur.rewind(m)
@@ -510,32 +510,29 @@ class _Scanners:
                 if e is None:
                     cur.rewind(m)
                     return False
-                seg._protect_span(PhType.VERB, fid, t.pos[1], e, src=cur.src)  # noqa: SLF001
+                self._protect_span(PhType.VERB, fid, t.pos[1], e, src=cur.src)
                 cur.skip_to_byte(fid, e)
                 return True
             delim = ftext[d.pos[1]]
             close = ftext.find(delim, d.pos[1] + 1)
             eol = ftext.find("\n", d.pos[1] + 1)
             if close < 0 or (0 <= eol < close):
-                cons0 = seg._cons(fid)  # noqa: SLF001
-                vspan = seg._cover_to(fid, t.pos[2])  # noqa: SLF001
-                seg._rappend(  # noqa: SLF001
-                    seg._gap_surface(fid, cons0, t.pos[1]) + "\\" + name,  # noqa: SLF001
-                    seg.vt.slice(vspan.start, vspan.end),
+                cons0 = self._cons(fid)
+                vspan = self._cover_to(fid, t.pos[2])
+                self._rappend(
+                    self._gap_surface(fid, cons0, t.pos[1]) + "\\" + name,
+                    self.vt.slice(vspan.start, vspan.end),
                     vspan,
                 )
                 cur.rewind(m)
                 return True
             end = close + 1
-            seg._protect_span(PhType.VERB, fid, t.pos[1], end, src=cur.src)  # noqa: SLF001
+            self._protect_span(PhType.VERB, fid, t.pos[1], end, src=cur.src)
             cur.skip_to_byte(fid, end)
             return True
         # 展开组内
         if d.kind == "lbrace":
-            # 回退开 '{'（不重复重放 \verb*/\lstinline 前导）交由 read_group 匹配
-            cur.rewind(m)
-            while (pk := cur.peek(0)) is not None and pk is not d:
-                cur.next()
+            cur.rewind(m_d)
             hit = read_group(cur, brace=True, stop_on_par=True)
             if hit is None:
                 cur.rewind(m)
@@ -543,32 +540,14 @@ class _Scanners:
             assert out_expand is not None  # noqa: S101
             out_expand.append(_tok_surface(t) + _surfs(advance_slice_from(cur, m)))
             return True
-        for _ in range(_GRP_SCAN_CAP):
-            y = cur.next()
-            if y is None or y.kind == "eol_par":
-                cur.rewind(m)
-                return False
-            if (
-                y.kind == "space"
-                and "\n" in cur.file_texts[y.pos[0]][y.pos[1] : y.pos[2]]
-            ):
-                cur.rewind(m)
-                return False
-            if d.kind == "cs":
-                if y.kind == "cs":
-                    assert out_expand is not None  # noqa: S101
-                    out_expand.append(
-                        _tok_surface(t) + _surfs(advance_slice_from(cur, m))
-                    )
-                    return True
-            elif y.kind == d.kind and y.text == d.text:
-                assert out_expand is not None  # noqa: S101
-                out_expand.append(_tok_surface(t) + _surfs(advance_slice_from(cur, m)))
-                return True
+        if _scan_expand_delim(cur, d) is not None:
+            assert out_expand is not None  # noqa: S101
+            out_expand.append(_tok_surface(t) + _surfs(advance_slice_from(cur, m)))
+            return True
         cur.rewind(m)
         return False
 
-    def _on_math_stream(self, seg: Segmenter, t: Tok, cur: StreamCursor) -> None:  # noqa: C901, PLR0912, PLR0915
+    def _on_math_stream(self: Segmenter, t: Tok, cur: StreamCursor) -> None:  # noqa: C901, PLR0912, PLR0915
         fid, _a, b = t.pos
         disp = False
         nxt = cur.peek(0)
@@ -640,22 +619,24 @@ class _Scanners:
                 continue
             body.append(x)
         if end_tok is None:
-            vspan = seg._cover_ph(  # noqa: SLF001
+            vspan = self._cover_ph(
                 fid, nxt.pos[2] if (disp and nxt is not None) else b, PhType.CMD, gap=t
             )
-            seg.state.warnings.append(ScanWarning("unpaired_dollar", vspan.start, "$"))
+            self.state.warnings.append(ScanWarning("unpaired_dollar", vspan.start, "$"))
             if body:
                 if x is None and cur.src.eof_pops:
-                    seg._flush_run(len(seg.vt))  # noqa: SLF001
-                    tail = seg._cover_to(fid, len(seg.file_texts[fid]))  # noqa: SLF001
-                    seg._emit(tail.start, tail.end)  # noqa: SLF001
+                    self._flush_run(len(self.vt))
+                    tail = self._cover_to(fid, len(self.file_texts[fid]))
+                    self._emit(tail.start, tail.end)
                 else:
                     cur.unread(body)
             return
-        seg._cover_ph(fid, end_tok.pos[2], PhType.DMATH if disp else PhType.MATH, gap=t)  # noqa: SLF001
+        self._cover_ph(
+            fid, end_tok.pos[2], PhType.DMATH if disp else PhType.MATH, gap=t
+        )
 
     def _on_math_delim_stream(
-        self, seg: Segmenter, t: Tok, cur: StreamCursor, closer: str
+        self: Segmenter, t: Tok, cur: StreamCursor, closer: str
     ) -> None:
         fid = t.pos[0]
         m = cur.mark()
@@ -663,16 +644,16 @@ class _Scanners:
             x = cur.next()
             if x is None or x.kind == "eol_par":
                 cur.rewind(m)
-                seg._rappend_tok(t)  # noqa: SLF001
+                self._rappend_tok(t)
                 return
             if x.kind == "cs" and x.text == closer:
                 pht = PhType.DMATH if closer == "]" else PhType.MATH
-                seg._cover_ph(fid, x.pos[2], pht, gap=t)  # noqa: SLF001
+                self._cover_ph(fid, x.pos[2], pht, gap=t)
                 return
             if x.kind == "cs" and x.text in _MATH_TEXTARG:
                 skip_math_textarg(cur)
 
-    def _handle_href_stream(self, seg: Segmenter, t: Tok, cur: StreamCursor) -> None:
+    def _handle_href_stream(self: Segmenter, t: Tok, cur: StreamCursor) -> None:
         fid = t.pos[0]
         m = cur.mark()
         ph_start = -1
@@ -681,32 +662,32 @@ class _Scanners:
             hit = read_group(cur, brace=False, unmatched_open=cur.unmatched_open)
             if hit is None:
                 cur.rewind(m)
-                seg._rappend_tok(t)  # noqa: SLF001
+                self._rappend_tok(t)
                 return
             ph_start = hit[0].pos[1]
             x = _skip_spaces_cursor(cur)
         if x is not None and x.kind == "lbrace":
-            e = match_brace(seg.file_texts[fid], x.pos[1], verbatim=True)
+            e = match_brace(self.file_texts[fid], x.pos[1], verbatim=True)
             if e is not None:
                 if ph_start < 0:
                     ph_start = x.pos[1]
                 cur.next()
-                seg._cover_gap(fid, t.pos[1])  # noqa: SLF001
-                vpre = seg._cover_to(fid, ph_start)  # noqa: SLF001
-                s_pre = seg.vt.slice(vpre.start, vpre.end)
-                seg._rappend(s_pre, s_pre, vpre)  # noqa: SLF001
-                seg._cover_ph(fid, e, PhType.HREF)  # noqa: SLF001
+                self._cover_gap(fid, t.pos[1])
+                vpre = self._cover_to(fid, ph_start)
+                s_pre = self.vt.slice(vpre.start, vpre.end)
+                self._rappend(s_pre, s_pre, vpre)
+                self._cover_ph(fid, e, PhType.HREF)
                 cur.skip_to_byte(fid, e)
                 return
         cur.rewind(m)
-        seg._rappend_tok(t)  # noqa: SLF001
+        self._rappend_tok(t)
 
     def _handle_input_stream(  # noqa: C901, PLR0912, PLR0915 -- input filename forms
-        self, seg: Segmenter, t: Tok, cur: StreamCursor, name: str
+        self: Segmenter, t: Tok, cur: StreamCursor, name: str
     ) -> None:
 
         fid, _a, b = t.pos
-        if seg.in_arg:
+        if self.in_arg:
             mand = 2 if name in IMPORT2_CMDS else 1
             m = cur.mark()
             x = _skip_spaces_cursor(cur)
@@ -715,9 +696,9 @@ class _Scanners:
                 _, qend = read_quoted_toks(cur, x)
                 if qend is None:
                     cur.rewind(m)
-                    self._stream_protect_cs(seg, t, cur, PhType.CMD, mand=mand)
+                    self._stream_protect_cs(t, cur, PhType.CMD, mand=mand)
                     return
-                seg._cover_ph(fid, qend, PhType.CMD, gap=t)  # noqa: SLF001
+                self._cover_ph(fid, qend, PhType.CMD, gap=t)
                 return
             if (
                 x is not None
@@ -726,19 +707,19 @@ class _Scanners:
             ):
                 cur.next()
                 _, end = read_fname_toks(cur, x)
-                seg._cover_ph(fid, end, PhType.CMD, gap=t)  # noqa: SLF001
+                self._cover_ph(fid, end, PhType.CMD, gap=t)
                 return
             if x is not None and x.kind == "lbrace":
                 hit = read_group(cur, brace=True, unmatched_open=cur.unmatched_open)
                 if hit is not None and any(tk.kind == "cs" for tk in hit[1]):
-                    seg.state.input_dyn += 1
+                    self.state.input_dyn += 1
                 cur.rewind(m)
-                self._stream_protect_cs(seg, t, cur, PhType.CMD, mand=mand)
+                self._stream_protect_cs(t, cur, PhType.CMD, mand=mand)
                 return
             if x is not None and x.kind == "cs":
-                seg.state.input_dyn += 1
+                self.state.input_dyn += 1
             cur.rewind(m)
-            self._stream_protect_cs(seg, t, cur, PhType.CMD, mand=mand)
+            self._stream_protect_cs(t, cur, PhType.CMD, mand=mand)
             return
         end = b
         fname = ""
@@ -750,8 +731,8 @@ class _Scanners:
                 op_t, _inner, cl_t = hit
                 end = cl_t.pos[2]
                 if name in IMPORT2_CMDS:
-                    if "\\" in seg.file_texts[fid][op_t.pos[2] : cl_t.pos[1]]:
-                        seg.state.input_dyn += 1
+                    if "\\" in self.file_texts[fid][op_t.pos[2] : cl_t.pos[1]]:
+                        self.state.input_dyn += 1
                     m2 = cur.mark()
                     y = _skip_ws_nl_cursor(cur)
                     if y is not None and y.kind == "lbrace":
@@ -759,7 +740,7 @@ class _Scanners:
                             cur, brace=True, unmatched_open=cur.unmatched_open
                         )
                         if hit2 is not None:
-                            fname = seg.file_texts[fid][
+                            fname = self.file_texts[fid][
                                 hit2[0].pos[2] : hit2[2].pos[1]
                             ].strip()
                             end = hit2[2].pos[2]
@@ -768,7 +749,7 @@ class _Scanners:
                     else:
                         cur.rewind(m2)
                 else:
-                    fname = seg.file_texts[fid][op_t.pos[2] : cl_t.pos[1]].strip()
+                    fname = self.file_texts[fid][op_t.pos[2] : cl_t.pos[1]].strip()
             else:
                 cur.rewind(m)
         elif x is not None and x.kind in ("letter", "other") and x.text == '"':
@@ -786,23 +767,23 @@ class _Scanners:
             fname = "".join(t2.text for t2 in ftoks)
         elif x is not None and x.kind == "cs":
             cur.next()
-            seg.state.input_dyn += 1
+            self.state.input_dyn += 1
             end = x.pos[2]
         else:
             cur.rewind(m)
-        vspan = seg._cover_to(fid, end)  # noqa: SLF001
-        seg._flush_run(vspan.start)  # noqa: SLF001
-        seg._emit(vspan.start, vspan.end)  # noqa: SLF001
+        vspan = self._cover_to(fid, end)
+        self._flush_run(vspan.start)
+        self._emit(vspan.start, vspan.end)
         if fname and "\\" in fname:
-            seg.state.input_dyn += 1
+            self.state.input_dyn += 1
         elif fname:
-            seg.state.inputs.append((vspan.start, strip_fname_quotes(fname)))
+            self.state.inputs.append((vspan.start, strip_fname_quotes(fname)))
 
     def _handle_protect_block_stream(
-        self, seg: Segmenter, t: Tok, cur: StreamCursor
+        self: Segmenter, t: Tok, cur: StreamCursor
     ) -> None:
         fid, _a, b = t.pos
-        if t.text in _PROSE_BLOCK_NAMES and seg._mine_prose_block(t, cur, fid, b):  # noqa: SLF001
+        if t.text in _PROSE_BLOCK_NAMES and self._mine_prose_block(t, cur, fid, b):
             return
         end = b
         m = cur.mark()
@@ -824,24 +805,24 @@ class _Scanners:
             cur.rewind(m)
         if end > b:
             end = _keyval_tail_end(cur, end)
-        seg._cover_gap(fid, t.pos[1])  # noqa: SLF001
-        vspan, body = seg._cover_text(fid, end)  # noqa: SLF001
-        if seg.in_arg:
-            seg._rappend_ph(seg._ph(PhType.AUTHOR, body), vspan)  # noqa: SLF001
+        self._cover_gap(fid, t.pos[1])
+        vspan, body = self._cover_text(fid, end)
+        if self.in_arg:
+            self._rappend_ph(self._ph(PhType.AUTHOR, body), vspan)
             return
-        seg._flush_run(vspan.start)  # noqa: SLF001
-        seg._emit_ph(PhType.AUTHOR, vspan.start, vspan.end, body)  # noqa: SLF001
+        self._flush_run(vspan.start)
+        self._emit_ph(PhType.AUTHOR, vspan.start, vspan.end, body)
 
     def _handle_boundary_stream(
-        self, seg: Segmenter, t: Tok, cur: StreamCursor, name: str
+        self: Segmenter, t: Tok, cur: StreamCursor, name: str
     ) -> None:
         fid, _a, b = t.pos
         kind = DIMEN_TAIL_KIND.get(name)
         tail_end = scan_tex_tail_cursor(cur, fid, b, kind) if kind is not None else None
         spec = BOUNDARY_TAIL.get(name)
-        if seg.in_arg:
+        if self.in_arg:
             if tail_end is not None:
-                seg._cover_ph(fid, tail_end, PhType.CMD, gap=t)  # noqa: SLF001
+                self._cover_ph(fid, tail_end, PhType.CMD, gap=t)
             elif spec is not None:
                 m = cur.mark()
                 res = read_args(
@@ -853,12 +834,12 @@ class _Scanners:
                     unmatched_open=cur.unmatched_open,
                 )
                 if any(a.present and a.fe > a.fs for a in res.args):
-                    seg._cover_ph(fid, res.end, PhType.CMD, gap=t)  # noqa: SLF001
+                    self._cover_ph(fid, res.end, PhType.CMD, gap=t)
                 else:
                     cur.rewind(m)
-                    self._stream_protect_cs(seg, t, cur, PhType.CMD, mand=0)
+                    self._stream_protect_cs(t, cur, PhType.CMD, mand=0)
             else:
-                self._stream_protect_cs(seg, t, cur, PhType.CMD, mand=0)
+                self._stream_protect_cs(t, cur, PhType.CMD, mand=0)
             return
         end = b
         if tail_end is not None:
@@ -877,15 +858,14 @@ class _Scanners:
                 end = res.end
             else:
                 cur.rewind(m)
-        vspan = seg._cover_to(fid, end)  # noqa: SLF001
-        seg._flush_run(vspan.start)  # noqa: SLF001
-        seg._emit(vspan.start, vspan.end)  # noqa: SLF001
+        vspan = self._cover_to(fid, end)
+        self._flush_run(vspan.start)
+        self._emit(vspan.start, vspan.end)
         if name == "item":
-            seg.force_chunk = True
+            self.force_chunk = True
 
     def _handle_cond_stream(
-        self,
-        seg: Segmenter,
+        self: Segmenter,
         t: Tok,
         cur: StreamCursor,
         name: str,
@@ -894,7 +874,7 @@ class _Scanners:
         if isinstance(m_entry, MacroDef):
             mand = sum(1 for p in m_entry.spec if p.kind is ParamKind.MAND)
             self._stream_protect_cs(
-                seg, t, cur, PhType.COND if seg.in_arg else PhType.CMD, mand=mand
+                t, cur, PhType.COND if self.in_arg else PhType.CMD, mand=mand
             )
             return
         fid, _a, b = t.pos
@@ -919,14 +899,14 @@ class _Scanners:
                 cur.rewind(m)
                 break
             end = hit[2].pos[2]
-        if seg.in_arg:
-            seg._cover_ph(fid, end, PhType.COND, gap=t)  # noqa: SLF001
+        if self.in_arg:
+            self._cover_ph(fid, end, PhType.COND, gap=t)
             return
-        seg._flush_run(len(seg.vt))  # noqa: SLF001
-        vspan = seg._cover_to(fid, end)  # noqa: SLF001
-        seg._emit(vspan.start, vspan.end)  # noqa: SLF001
+        self._flush_run(len(self.vt))
+        vspan = self._cover_to(fid, end)
+        self._emit(vspan.start, vspan.end)
 
-    def _handle_accent_stream(self, seg: Segmenter, t: Tok, cur: StreamCursor) -> None:
+    def _handle_accent_stream(self: Segmenter, t: Tok, cur: StreamCursor) -> None:
         fid = t.pos[0]
         m = cur.mark()
         end = -1
@@ -948,18 +928,18 @@ class _Scanners:
             end = x.pos[2]
         if end < 0:
             if hit_eof and cur.src.eof_pops:
-                seg._rappend_tok(t)  # noqa: SLF001
-                seg._flush_run(len(seg.vt))  # noqa: SLF001
-                tail = seg._cover_to(fid, len(seg.file_texts[fid]))  # noqa: SLF001
-                seg._emit(tail.start, tail.end)  # noqa: SLF001
+                self._rappend_tok(t)
+                self._flush_run(len(self.vt))
+                tail = self._cover_to(fid, len(self.file_texts[fid]))
+                self._emit(tail.start, tail.end)
                 return
             cur.rewind(m)
-            seg._rappend_tok(t)  # noqa: SLF001
+            self._rappend_tok(t)
             return
-        seg._cover_ph(fid, end, PhType.CMD, gap=t)  # noqa: SLF001
+        self._cover_ph(fid, end, PhType.CMD, gap=t)
 
     def _handle_opaque_stream(
-        self, seg: Segmenter, t: Tok, cur: StreamCursor, m_entry: object
+        self: Segmenter, t: Tok, cur: StreamCursor, m_entry: object
     ) -> None:
         fid, _a, b = t.pos
         gspec = (
@@ -977,7 +957,7 @@ class _Scanners:
             unmatched_open=cur.unmatched_open,
         )
         end = res.end
-        ka = _keyarg_tail(seg, m_entry, cur.src)
+        ka = _keyarg_tail(self, m_entry, cur.src)
         if ka is not None:
             kres = read_args(
                 cur,
@@ -991,18 +971,17 @@ class _Scanners:
             )
             end = max(end, kres.end)
             if not any(x.kind == "lbrace" for a in kres.args for x in a.raw_toks):
-                seg.state.warnings.append(
-                    ScanWarning("keyarg_unbound", len(seg.vt), f"\\{ka} 尾参缺席")
+                self.state.warnings.append(
+                    ScanWarning("keyarg_unbound", len(self.vt), f"\\{ka} 尾参缺席")
                 )
-        prose_args = seg._prose_args_gated(t.text, t, fid, res.args, "opaque")  # noqa: SLF001
-        seg._cover_gap(fid, t.pos[1])  # noqa: SLF001
-        seg._emit_prose_args(fid, prose_args, PhType.MACRO)  # noqa: SLF001
+        prose_args = self._prose_args_gated(t.text, t, fid, res.args, "opaque")
+        self._cover_gap(fid, t.pos[1])
+        self._emit_prose_args(fid, prose_args, PhType.MACRO)
         end = _keyval_tail_end(cur, end)
-        seg._cover_ph(fid, end, PhType.MACRO)  # noqa: SLF001
+        self._cover_ph(fid, end, PhType.MACRO)
 
     def _handle_unknown_stream(  # noqa: C901, PLR0911
-        self,
-        seg: Segmenter,
+        self: Segmenter,
         t: Tok,
         cur: StreamCursor,
         name: str = "",
@@ -1015,10 +994,10 @@ class _Scanners:
             cur, fid, b, kind if kind is not None else "assign"
         )
         if tail_end is not None:
-            seg._cover_ph(fid, tail_end, PhType.CMD, gap=t)  # noqa: SLF001
+            self._cover_ph(fid, tail_end, PhType.CMD, gap=t)
             return
         if m_entry is not None:
-            ka = _keyarg_tail(seg, m_entry, cur.src)
+            ka = _keyarg_tail(self, m_entry, cur.src)
             if ka is not None:
                 m_pk = cur.mark()
                 x = _skip_spaces_cursor(cur)
@@ -1036,7 +1015,6 @@ class _Scanners:
                 typ = _cite_ref_type(ka) or _PROTECT_TYP.get(ka, PhType.CMD)
                 if bound:
                     self._stream_protect_cs(
-                        seg,
                         t,
                         cur,
                         typ,
@@ -1044,20 +1022,20 @@ class _Scanners:
                         verbatim=ka in ("url", "path"),
                     )
                     return
-                seg.state.warnings.append(
-                    ScanWarning("keyarg_unbound", len(seg.vt), f"\\{nm}→\\{ka} 参缺席")
+                self.state.warnings.append(
+                    ScanWarning("keyarg_unbound", len(self.vt), f"\\{nm}→\\{ka} 参缺席")
                 )
-                seg._cover_ph(fid, b, typ, gap=t)  # noqa: SLF001
+                self._cover_ph(fid, b, typ, gap=t)
                 return
         if m_entry is None:
             if nm in FOREACH_NAMES and t.gen == 0:
                 fe_end = scan_foreach_tail_cursor(cur, fid, b)
                 if fe_end is not None:
-                    seg._cover_ph(fid, fe_end, PhType.CMD, gap=t)  # noqa: SLF001
+                    self._cover_ph(fid, fe_end, PhType.CMD, gap=t)
                     return
             e = _tables.REGISTRY.fallback_cmd(nm)
             if e is not None:
-                seg._handle_argspec_cs(t, cur, e)  # noqa: SLF001
+                self._handle_argspec_cs(t, cur, e)
                 return
         m_pr = cur.mark()
         res = read_args(
@@ -1071,25 +1049,25 @@ class _Scanners:
         )
         if not any(a.present and a.fe > a.fs for a in res.args):
             cur.rewind(m_pr)
-            seg._rappend_tok(t)  # noqa: SLF001
+            self._rappend_tok(t)
             return
         if (
             nm not in _SWALLOW_ARG_NAMES
             and nm not in _DEAD_ARG_NAMES
             and nm not in _DEAD_TAIL_NAMES
-            and any(seg._arg_body_shaped(a) for a in res.args if a.present)  # noqa: SLF001
+            and any(self._arg_body_shaped(a) for a in res.args if a.present)
         ):
-            seg.state.warnings.append(
-                ScanWarning("body_arg_replay", len(seg.vt), f"\\{nm}")
+            self.state.warnings.append(
+                ScanWarning("body_arg_replay", len(self.vt), f"\\{nm}")
             )
             cur.rewind(m_pr)
-            seg._cover_ph(fid, b, PhType.CMD, gap=t)  # noqa: SLF001
+            self._cover_ph(fid, b, PhType.CMD, gap=t)
             return
-        prose_args = seg._prose_args_gated(nm, t, fid, res.args, "probe")  # noqa: SLF001
-        seg._cover_gap(fid, t.pos[1])  # noqa: SLF001
+        prose_args = self._prose_args_gated(nm, t, fid, res.args, "probe")
+        self._cover_gap(fid, t.pos[1])
         end = _keyval_tail_end(cur, res.end)
-        seg._emit_prose_args(fid, prose_args, PhType.CMD)  # noqa: SLF001
-        seg._cover_ph(fid, end, PhType.CMD)  # noqa: SLF001
+        self._emit_prose_args(fid, prose_args, PhType.CMD)
+        self._cover_ph(fid, end, PhType.CMD)
 
     # ------------------------------------------------- 展开组/桥接游标扫描（共享原语）
 

@@ -256,9 +256,8 @@ class _ProseMine:
             *,
             flags: SiteFlags | None = None,
         ) -> str: ...
-        def _stream_protect_cs(  # noqa: PLR0913 -- protocol stub matching _Scanners
-            self,
-            seg: Segmenter,
+        def _stream_protect_cs(
+            self: Segmenter,
             t: Tok,
             cur: StreamCursor,
             typ: PhType,
@@ -606,7 +605,7 @@ class _ProseMine:
             mand = sum(
                 s.kind in (ParamKind.MAND, ParamKind.VERB, ParamKind.NAME) for s in spec
             )
-            self._stream_protect_cs(self, t, cur, PhType.CMD, mand=mand, verbatim=True)
+            self._stream_protect_cs(t, cur, PhType.CMD, mand=mand, verbatim=True)
             return
         if e.policy == "literal":
             self._rappend_tok(t)

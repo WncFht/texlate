@@ -321,7 +321,7 @@ class _Env:
         hit = self._find_pair_end(cur, name, close)
         if hit is None:
             self.state.warnings.append(ScanWarning("unclosed_env", t.pos[1], name))
-            self._handle_unknown_stream(self, t, cur, name, m)
+            self._handle_unknown_stream(t, cur, name, m)
             return
         self._cover_gap(fid, t.pos[1])
         v_begin = self._cover_to(fid, t.pos[2])

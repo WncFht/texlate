@@ -343,7 +343,7 @@ class _Dispatch(_Scanners):
             if self._pending_opt_depth == 0:
                 self._pending_cs_flag = SiteFlags.NONE
             if name in _VERB_LIKE:
-                if not self._scan_verb(self, t, cur):
+                if not self._scan_verb(t, cur):
                     self._rappend_tok(t)
                 return
             if name == "begin":
@@ -354,11 +354,10 @@ class _Dispatch(_Scanners):
                 return
             fam = _cite_ref_type(name)
             if fam is not None:
-                self._stream_protect_cs(self, t, cur, fam, mand=_cite_ref_mand(name))
+                self._stream_protect_cs(t, cur, fam, mand=_cite_ref_mand(name))
                 return
             if name in PROTECT_NAMES:
                 self._stream_protect_cs(
-                    self,
                     t,
                     cur,
                     _PROTECT_TYP.get(name, PhType.CMD),
@@ -367,16 +366,16 @@ class _Dispatch(_Scanners):
                 )
                 return
             if name == "href":
-                self._handle_href_stream(self, t, cur)
+                self._handle_href_stream(t, cur)
                 return
             if name in INPUT_CMDS:
-                self._handle_input_stream(self, t, cur, name)
+                self._handle_input_stream(t, cur, name)
                 return
             if name in CHUNK_ARG_NAMES:
                 self._handle_chunk_arg(t, cur, name)
                 return
             if name in PROTECT_BLOCK_NAMES:
-                self._handle_protect_block_stream(self, t, cur)
+                self._handle_protect_block_stream(t, cur)
                 return
             if name in TRANSPARENT_HEAD_SPEC:
                 hit = self._try_head_spec(t, cur, fid, b, name)
@@ -394,18 +393,18 @@ class _Dispatch(_Scanners):
                     self._pending_cs_flag = _cmd_site_flag(name)
                     self._rappend_tok(t)
                 else:
-                    self._handle_unknown_stream(self, t, cur, name)
+                    self._handle_unknown_stream(t, cur, name)
                 return
             if name in TRANSPARENT_NAMES:
                 self._pending_cs_flag = _cmd_site_flag(name)
                 self._rappend_tok(t)
                 return
             if name in BOUNDARY_NAMES:
-                self._handle_boundary_stream(self, t, cur, name)
+                self._handle_boundary_stream(t, cur, name)
                 return
             if name == "endinput":
                 if self.in_arg:
-                    self._stream_protect_cs(self, t, cur, PhType.CMD, mand=0)
+                    self._stream_protect_cs(t, cur, PhType.CMD, mand=0)
                     return
                 vspan = self._cover_to(fid, len(self.file_texts[fid]))
                 self._flush_run(vspan.start)
@@ -414,13 +413,13 @@ class _Dispatch(_Scanners):
                 return
             m_entry = self._resolve_macro(cur.src, name)
             if isinstance(m_entry, IfSetter) or COND_RX.match(name):
-                self._handle_cond_stream(self, t, cur, name, m_entry)
+                self._handle_cond_stream(t, cur, name, m_entry)
                 return
             if name == "[":
-                self._on_math_delim_stream(self, t, cur, "]")
+                self._on_math_delim_stream(t, cur, "]")
                 return
             if name == "(":
-                self._on_math_delim_stream(self, t, cur, ")")
+                self._on_math_delim_stream(t, cur, ")")
                 return
             if name in _MATH_CLOSE_CS:
                 self._rappend_tok(t)
@@ -435,7 +434,7 @@ class _Dispatch(_Scanners):
                 self._rappend_tok(t)
                 return
             if _accent_cs(name):
-                self._handle_accent_stream(self, t, cur)
+                self._handle_accent_stream(t, cur)
                 return
             if _inline_lit_cs(name):
                 if name == "$":
@@ -451,16 +450,16 @@ class _Dispatch(_Scanners):
                 self._handle_env_end(t, cur, cast("MacroDef | None", m_entry))
                 return
             if kind in ("opaque", "math"):
-                self._handle_opaque_stream(self, t, cur, m_entry)
+                self._handle_opaque_stream(t, cur, m_entry)
                 return
             if name in PAIR_BLOCK_ALL:
                 self._handle_pair_block(t, cur, name, m_entry)
                 return
-            self._handle_unknown_stream(self, t, cur, name, m_entry)
+            self._handle_unknown_stream(t, cur, name, m_entry)
             return
         if t.kind == "mathshift":
             self._reset_pending_flags()
-            self._on_math_stream(self, t, cur)
+            self._on_math_stream(t, cur)
             return
         if t.kind == "eol_par":
             self._reset_pending_flags()
@@ -822,7 +821,7 @@ class _ExpandRunner(_Scanners):
             name = t.text
             if name in _VERB_LIKE:
                 verb_buf: list[str] = []
-                if self._scan_verb(seg, t, cur, verb_buf):
+                if seg._scan_verb(t, cur, verb_buf):  # noqa: SLF001
                     _cat_surf(out, self._ph(PhType.VERB, verb_buf[0]))
                     continue
                 _cat_surf(out, _tok_surface(t))
