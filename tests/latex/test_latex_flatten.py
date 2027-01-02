@@ -123,14 +123,6 @@ def test_includestandalone_same_shell(tmp_path: Path) -> None:
     assert "documentclass" not in res.vtex
 
 
-def test_catchfilebetweentags(tmp_path: Path) -> None:
-    r"""``\CatchFileBetweenTags\cs{f}{tag}`` 提取 ``%<*tag>``…``%</tag>`` 区。"""
-    _w(tmp_path, "tags.tex", "PRE\n%<*mytag>\nTAGGED BODY\n%</mytag>\nPOST\n")
-    res = _parse_src("\\CatchFileBetweenTags\\cs{tags}{mytag}", tmp_path)
-    assert "TAGGED BODY" in res.vtex
-    assert "PRE" not in res.vtex
-
-
 def test_comment_input_not_expanded(tmp_path: Path) -> None:
     r"""注释掉的 ``\input`` 不展开（铁律 3）。"""
     _w(tmp_path, "ghost.tex", "GHOST MUST NOT APPEAR")

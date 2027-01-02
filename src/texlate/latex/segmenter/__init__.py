@@ -1,32 +1,21 @@
-r"""Segmenter: ``next_expanded()`` token stream consumer."""
+r"""Segmenter: ``next_expanded()`` 统一游标单内核消费者。"""
 
 from __future__ import annotations
 
-from texlate.latex.gullet import (
-    Gullet,
-)
-from texlate.latex.model import (
-    ScanResult,
-    ScanState,
-)
-from texlate.latex.placeholder import (
-    PlaceholderIssuer,
-)
+from texlate.latex.gullet import Gullet
+from texlate.latex.model import ScanResult, ScanState
+from texlate.latex.placeholder import PlaceholderIssuer
 
-from .args import _Args
-from .common import (
-    _doc_begin_of,
-)
 from .core import _Core
+from .dispatch import _Dispatch
 from .env import _Env
-from .group import _Group
-from .mainloop import _MainLoop
-from .pending import _Pending
+from .prose_mine import _ProseMine
+from .util import _doc_begin_of
 
 __all__ = ["Segmenter", "parse_tex", "scan_tex"]
 
 
-class Segmenter(_Core, _Group, _Pending, _MainLoop, _Env, _Args):
+class Segmenter(_Core, _Dispatch, _Env, _ProseMine):
     r"""token 流 → pieces/chunks，单遍正向且不抛异常。"""
 
 

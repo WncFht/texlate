@@ -329,16 +329,18 @@ def test_ctan_zero_protect_isolated_from_protect_names() -> None:
 
 
 def test_segmenter_pending_delims_and_opt_group() -> None:
-    r"""R2：分段器正确处理可选 ``g``（含嵌套花括、不误吞 ``[...]``）、必选 ``r()``/``r[)`` 与跨组 ``UNTIL_GROUP``。"""
-    from texlate.latex.segmenter.common.slots import (  # noqa: PLC0415
-        _aspec_elem,
-        _pend_slot_of,
-    )
+    r"""R2：统一游标正确处理可选 ``g``（含嵌套花括、不误吞 ``[...]``）、必选 ``r()``/``r[)`` 与跨组 ``UNTIL_GROUP``。"""
+    from texlate.latex.cursor import SliceCursor, read_args  # noqa: PLC0415
 
-    p_g = compile_xparse("g")[0]
-    assert _pend_slot_of(p_g) == "d{}"
-    ws_g = _aspec_elem(p_g, "skip", None, single_ok=True)
-    assert (ws_g.kind, ws_g.open_c, ws_g.close_c) == ("dpair", "{", "}")
+    sp_g = compile_xparse("g")
+    cur_g = SliceCursor(list(Mouth("{a{b}} rest", 0)), ["{a{b}} rest"])
+    res_g = read_args(cur_g, sp_g, strict=False)
+    assert res_g.args[0].present is True
+    assert "".join(t.text for t in res_g.args[0].toks) == "a{b}"
+
+    cur_b = SliceCursor(list(Mouth("[Bracket] rest", 0)), ["[Bracket] rest"])
+    res_b = read_args(cur_b, sp_g, strict=False)
+    assert res_b.args[0].present is False
 
     doc = (
         "\\documentclass{article}\n"
@@ -373,3 +375,30 @@ def test_segmenter_pending_delims_and_opt_group() -> None:
     assert "Stay r2" in chunks
     assert "prefix" not in chunks
     assert "Keep three." in chunks
+
+
+def test_tail_scan_dimexpr_and_glueexpr() -> None:
+    r"""LL(1) ``scan_tex_tail`` 支持 ``\dimexpr``/``\glueexpr`` 含括号算术与可选 ``\relax``。"""
+    from texlate.latex.segmenter.tail_scan import scan_tex_tail  # noqa: PLC0415
+
+    cases = [
+        (r"\dimexpr(\textwidth-2cm)/2\relax", "dimen"),
+        (r"\glueexpr 1em plus 2pt minus 1pt\relax", "dimen"),
+        (r"=\dimexpr 10pt + 2\baselineskip\relax", "assign"),
+    ]
+    for expr, kind in cases:
+        assert scan_tex_tail(expr + " prose", 0, kind) == len(expr), expr
+
+    doc = (
+        "\\documentclass{article}\\begin{document}\n"
+        "Before this expression sentence has enough words "
+        "\\hskip\\dimexpr(\\textwidth-2cm)/2\\relax "
+        "and \\vskip\\glueexpr 1em plus 2pt minus 1pt\\relax "
+        "after prose sentence continues with enough words.\n"
+        "\\end{document}\n"
+    )
+    res = parse_tex(doc)
+    joined = "\n".join(c.content for c in res.chunks)
+    assert "textwidth" not in joined
+    assert "Before this expression" in joined
+    assert "after prose sentence" in joined

@@ -1,4 +1,4 @@
-r"""``latex.segmenter.common.tok``: token 源抽象。"""
+r"""``latex/segmenter/tok``: token 源协议与子扫固定队列源。"""
 
 from __future__ import annotations
 
@@ -6,8 +6,6 @@ from collections import deque
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from texlate.latex.gullet import ScopeMacroTable
     from texlate.latex.mouth import Mouth, Tok
 
@@ -25,9 +23,7 @@ class TokenSource(Protocol):
     pop_seq: int
     push_seq: int
     unmatched_open: set[tuple[tuple[int, int, int], int]] | None
-    """``_collect_group`` 无配对 memo；展开流无界不可 memo → Gullet 恒 ``None``。"""
     eof_pops: bool
-    """``read()`` 耗尽是否已弹栈——``True`` 时 ``unread`` 会建 file_id<0 合成源。"""
 
     def next_expanded(self) -> Tok | None:
         """拉取下一枚展开后 token。"""
@@ -71,7 +67,7 @@ class TokenSource(Protocol):
 
 
 class _ListSource:
-    """in_arg 子扫用的固定 token 队列源。"""
+    """``in_arg`` 子扫用的固定 token 队列源。"""
 
     macros: ScopeMacroTable | None = None
     pop_seq = 0
@@ -152,43 +148,3 @@ class _ListSource:
         for _ in range(i):
             q.popleft()
         return end if end > t.pos[2] else None
-
-
-class _Unpull(Protocol):
-    def __call__(self, x: Tok | None = None) -> None: ...
-
-
-def _is_arg_stop(x: Tok | None, fid: int | None = None, *, par: bool = True) -> bool:
-    return (
-        x is None
-        or (par and x.kind == "eol_par")
-        or (fid is not None and (x.gen > 0 or x.pos[0] != fid))
-    )
-
-
-def _pull_cursor(
-    src: TokenSource, fid: int, pulled: list[Tok], committed: Callable[[], int]
-) -> tuple[_Unpull, Callable[[], Tok | None]]:
-
-    def unpull(x: Tok | None = None) -> None:
-        tail = pulled[committed() :]
-        if x is not None:
-            tail = [*tail, x]
-        if tail:
-            src.unread(tail)
-        del pulled[committed() :]
-
-    def peek() -> Tok | None:
-        while True:
-            x = src.read()
-            if x is None:
-                return None
-            if x.kind == "space":
-                pulled.append(x)
-                continue
-            if _is_arg_stop(x, fid):
-                src.unread([x])
-                return None
-            return x
-
-    return unpull, peek

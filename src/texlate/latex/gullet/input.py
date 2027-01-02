@@ -12,7 +12,6 @@ from typing import (
 
 from texlate.core.encoding import decode_tex
 from texlate.latex.inputs import (
-    extract_tag_region,
     read_input_blob,
     resolve_input,
     strip_doc_shell,
@@ -47,10 +46,9 @@ class _Input:
             self.unread(self._trace)
             return True, None
 
-    def _do_input(self: Gullet, trig: Tok, name: str) -> Tok | None:  # noqa: C901, PLR0912, PLR0915 -- \input family syntax variants
+    def _do_input(self: Gullet, trig: Tok, name: str) -> Tok | None:  # noqa: C901, PLR0912 -- \input family syntax variants
         trace = self._trace = []
         shell = False
-        tag: str | None = None
         fname: str | None = None
         if name in ("input", "include", "@input"):
             if name in ("input", "@input"):
@@ -75,13 +73,6 @@ class _Input:
         elif name == "InputIfFileExists":
             grp = self._req_grouping(trace, "{", "}")
             fname = _surface(grp).strip()
-        elif name == "CatchFileBetweenTags":
-            t = self._rt_skip(trace)
-            if t is not None and t.kind != "cs":
-                self._pushback(trace, t)
-            g1 = self._req_grouping(trace, "{", "}")
-            g2 = self._req_grouping(trace, "{", "}")
-            fname, tag = _surface(g1).strip(), _surface(g2).strip()
         if fname is not None:
             fname = strip_fname_quotes(fname)
         if not fname or "\\" in fname:
@@ -102,15 +93,8 @@ class _Input:
             raise ArgMismatch from None
         if shell:
             sub = strip_doc_shell(sub)
-        if tag is not None:
-            region = extract_tag_region(sub, tag)
-            if region is None:
-                self._warn("missing_input", trig, f"tag:{tag}@{fname}", path=fname)
-                raise ArgMismatch
-            sub = region
         self.push_source(sub, hit)
-        tag_text = f"input_tag:{hit}:{tag}" if tag is not None else f"input:{hit}"
-        return self._consumed(tag_text, trig, trace)
+        return self._consumed(f"input:{hit}", trig, trace)
 
     def _read_bare_filename(self: Gullet, trace: list[Tok]) -> str | None:
         t = self._rt(trace)

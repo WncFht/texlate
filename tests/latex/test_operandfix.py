@@ -21,18 +21,13 @@ inputtail（0697124）只排 ``INPUT_SCAN_CMDS``∪``{endinput}``——operandce
 每条过公共不变式（``reconstruct == tex`` + 校验零告警 + 无缝平铺）。
 """
 
-import re
-
 from _segkit import ph_bodies, scan_prose
 from _segkit import (
     scan_art as scan,
 )
 from conftest import blob
 
-from texlate.latex.segmenter.common import _OPERAND_CS
-
-_OPERAND_CS_RX = re.compile(_OPERAND_CS)
-
+from texlate.latex.segmenter.tail_scan import is_operand_cs
 
 # ----------------------------------------------------------- 终止符集成员钉版
 
@@ -67,7 +62,7 @@ def test_scan_stop_membership() -> None:
         "kern",
         "relax",
     ):
-        assert not _OPERAND_CS_RX.match("\\" + name), name
+        assert not is_operand_cs(name), name
     for name in (
         "count",
         "dimen",
@@ -91,7 +86,7 @@ def test_scan_stop_membership() -> None:
         "everypar",
         "foo",
     ):
-        assert _OPERAND_CS_RX.match("\\" + name), name
+        assert is_operand_cs(name), name
 
 
 def test_if_family_pattern_excluded() -> None:
@@ -99,9 +94,9 @@ def test_if_family_pattern_excluded() -> None:
     ``\if`` 光杆同排；``\newif`` 造的自定义条件子（``\iffoo``/``\iff``）
     全带 ``if`` 前缀故同排。"""
     for name in ("if", "ifnum", "ifx", "ifodd", "ifcase", "iftoggle", "iffoo"):
-        assert not _OPERAND_CS_RX.match("\\" + name), name
+        assert not is_operand_cs(name), name
     # 名界守护：``if`` 模式只锚名首——``if`` 出现在名中的普通 cs 不误伤
-    assert _OPERAND_CS_RX.match("\\myifhandler")
+    assert is_operand_cs("myifhandler")
 
 
 # ----------------------------------------------------------- setbox 族孤儿修复

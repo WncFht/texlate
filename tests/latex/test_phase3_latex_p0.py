@@ -11,7 +11,14 @@ r"""Phase 3 Track 1（LaTeX 侧）P0 回归与高 ROI arXiv 保真单测。
 from __future__ import annotations
 
 from texlate.latex.api import parse_tex
-from texlate.latex.argspec import ArgParam, ParamKind
+from texlate.latex.argspec import ArgParam, ArgSpecIR, ParamKind
+from texlate.latex.cursor import (
+    BridgeCursor,
+    SliceCursor,
+    StreamCursor,
+    read_args,
+    read_group,
+)
 from texlate.latex.mouth import Mouth, Tok
 from texlate.latex.reconstruct import (
     cjk_glue_fix,
@@ -22,8 +29,7 @@ from texlate.latex.reconstruct import (
     splice_emit_issues,
 )
 from texlate.latex.reconstruct.mark import _pending_arg, _pending_opt_arg
-from texlate.latex.segmenter import Segmenter
-from texlate.latex.segmenter.common import _ListSource
+from texlate.latex.segmenter.tok import _ListSource
 from texlate.latex.tables import PROTECTED_ENVS, REGISTRY
 
 # ---------------------------------------------------------------- P0 #1: emit / fix / core / mark
@@ -153,48 +159,48 @@ def _lex(s: str, fid: int = 0) -> list[Tok]:
 
 
 def test_grp_bal_and_open_tail_track_nested_braces_in_brackets() -> None:
-    """``_grp_bal`` / ``_grp_open_tail`` / ``_absorb_grp_tail`` 同步跟踪 ``g_depth``。"""
+    """``read_group`` 与 ``BridgeCursor`` 同步跟踪 ``[...]`` 内嵌套 ``{...}``。"""
     toks = _lex("[a {b] c} d] tail", fid=0)
-    end = Segmenter._grp_bal(toks, 0, brace=False)  # noqa: SLF001
-    assert end is not None
+    cur = SliceCursor(toks, ["[a {b] c} d] tail"])
+    hit = read_group(cur, brace=False, stop_on_par=True)
+    assert hit is not None
     # 应匹配到外层闭合 ``]`` 而非 ``{b]`` 内的 ``]``
-    assert toks[end - 1].text == "]"
-    assert "".join(t.text for t in toks[:end]) == "[a {b] c} d]"
+    assert hit[2].text == "]"
+    assert "".join(t.text for t in [hit[0], *hit[1], hit[2]]) == "[a {b] c} d]"
 
-    # 跨界场景：前半截留在 ``{`` 内部（g_depth=1），后半截含 ``] } ]``
+    # 跨界场景：前半截留在 ``{`` 内部，后半截含 ``] } ]``
     head_toks = _lex("[a {b", fid=0)
-    tail_state = Segmenter._grp_open_tail(head_toks, 0, brace=False)  # noqa: SLF001
-    assert tail_state == ("grp", False, 1, 1)
-
     rest_toks = _lex("] c} d] after", fid=0)
-    src = _ListSource(rest_toks)
-    got = Segmenter._absorb_grp_tail(  # noqa: SLF001
-        src, 0, brace=tail_state[1], depth=tail_state[2], g_depth=tail_state[3]
-    )
-    assert got is not None
-    assert "".join(t.text for t in got) == "] c} d]"
-    nxt = src.read()
+    head = SliceCursor(head_toks, ["[a {b", "] c} d] after"])
+    tail = StreamCursor(_ListSource(rest_toks), ["[a {b", "] c} d] after"])
+    bridge = BridgeCursor(head, tail, origin_fid=0)
+    hit2 = read_group(bridge, brace=False, stop_on_par=True)
+    assert hit2 is not None
+    assert "".join(t.text for t in bridge.absorbed_tail) == "] c} d]"
+    nxt = tail.peek(0)
     assert nxt is not None
 
 
 def test_args_tok_delimited_d_r_stops_at_eol_par() -> None:
-    """``_args_tok`` ``d/D/r/R`` 遇 ``eol_par`` 立即熔断回吐，不跨段 runaway。"""
-    seg = Segmenter.__new__(Segmenter)
+    """``read_args`` ``d/D/r/R`` 遇 ``eol_par`` 立即熔断回滚，不跨段 runaway。"""
     toks = [
         Tok("other", "(", (0, 0, 1)),
         Tok("letter", "a", (0, 1, 2)),
         Tok("eol_par", "\n\n", (0, 2, 4)),
         Tok("other", ")", (0, 4, 5)),
     ]
-    src = _ListSource(toks)
-    args, end = seg._args_tok(  # noqa: SLF001
-        src, 0, [ArgParam(ParamKind.DELIM_REQ, open_ch="(", close_ch=")")], 0
+    cur = StreamCursor(_ListSource(toks), ["(a\n\n)"])
+    res = read_args(
+        cur,
+        ArgSpecIR((ArgParam(ParamKind.DELIM_REQ, open_ch="(", close_ch=")"),)),
+        strict=False,
     )
-    assert args == []
-    assert end == 0
-    # 全部 token 应按原序退回流中
+    assert res.args == ()
+    assert res.matched is False
+    assert res.end == 0
+    # 全部 token 应按原序留在游标中
     replayed = []
-    while (t := src.read()) is not None:
+    while (t := cur.next()) is not None:
         replayed.append(t)
     assert [t.text for t in replayed] == ["(", "a", "\n\n", ")"]
 

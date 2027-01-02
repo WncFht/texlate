@@ -1,29 +1,59 @@
-r"""``latex/gullet`` 参数读取与 ``invoke`` 代入。"""
+r"""``latex/gullet`` 参数读取适配器与 ``invoke`` 代入（复用唯一 ``cursor.read_args``）。"""
 
 from __future__ import annotations
 
-from typing import (
-    TYPE_CHECKING,
-)
+from collections import deque
+from typing import TYPE_CHECKING
 
 from texlate.latex.argspec import ParamKind
-from texlate.latex.mouth import (
-    Tok,
+from texlate.latex.cursor import (
+    read_args,
+    read_balanced,
+    read_grouping,
 )
+from texlate.latex.mouth import Tok
 
-from .entries import (
-    ArgMismatch,
-    MacroDef,
-)
-from .tokutil import (
-    _tok_eq,
-    expand_def,
-)
+from .entries import ArgMismatch, MacroDef
+from .tokutil import expand_def
 
 if TYPE_CHECKING:
-    from texlate.latex.gullet import (
-        Gullet,
-    )
+    from texlate.latex.gullet import Gullet
+
+
+class _RawArgStream:
+    """将 ``Gullet`` 原始 token 流与 ``trace`` 适配为 4 方法 ``ArgStream``。"""
+
+    def __init__(self, gullet: Gullet, trace: list[Tok]) -> None:
+        self._g = gullet
+        self._trace = trace
+        self._ahead: deque[Tok] = deque()
+
+    def peek(self, k: int = 0) -> Tok | None:
+        while len(self._ahead) <= k:
+            t = self._g.read()
+            if t is None:
+                return None
+            self._ahead.append(t)
+        return self._ahead[k]
+
+    def next(self) -> Tok | None:
+        t = self._ahead.popleft() if self._ahead else self._g.read()
+        if t is not None:
+            self._trace.append(t)
+        return t
+
+    def mark(self) -> int:
+        return len(self._trace)
+
+    def rewind(self, m: int) -> None:
+        if m < len(self._trace):
+            self._ahead.extendleft(reversed(self._trace[m:]))
+            del self._trace[m:]
+
+    def flush(self) -> None:
+        if self._ahead:
+            self._g.unread(list(self._ahead))
+            self._ahead.clear()
 
 
 class _Args:
@@ -43,85 +73,18 @@ class _Args:
         trace.pop()
         self.unread([t])
 
-    def _read_undelimited(self: Gullet, trace: list[Tok]) -> list[Tok]:
-        t = self._rt_skip(trace)
-        if t is None:
-            raise ArgMismatch
-        if t.kind == "lbrace":
-            return self._read_balanced(trace)
-        if t.kind == "mathshift":
-            out = [t]
-            while True:
-                t2 = self._rt(trace)
-                if t2 is None:
-                    return out
-                out.append(t2)
-                if t2.kind == "mathshift":
-                    return out
-        if t.kind == "eol_par":
-            self._pushback(trace, t)
-            raise ArgMismatch
-        return [t]
-
     def _read_balanced(self: Gullet, trace: list[Tok]) -> list[Tok]:
-        out: list[Tok] = []
-        level = 1
-        while True:
-            t = self._rt(trace)
-            if t is None:
-                return out
-            if t.kind == "lbrace":
-                level += 1
-            elif t.kind == "rbrace":
-                level -= 1
-                if level == 0:
-                    return out
-            out.append(t)
+        return read_balanced(_RawArgStream(self, trace))
 
-    def _read_grouping(  # noqa: C901, PLR0912 -- self-delimited group matching
+    def _read_grouping(
         self: Gullet, trace: list[Tok], open_c: str, close_c: str
     ) -> list[Tok] | None:
-        t = self._rt_skip(trace)
-        if t is None:
-            return None
-        if open_c == "{":
-            if t.kind != "lbrace":
-                self._pushback(trace, t)
-                return None
-        elif t.kind == "cs" or t.text != open_c:
-            self._pushback(trace, t)
-            return None
-        out: list[Tok] = []
-        level = 1
-        depth = 0
-        brace_form = close_c == "}"
-        same_delim = open_c == close_c and not brace_form
-        while True:
-            t2 = self._rt(trace)
-            if t2 is None:
-                raise ArgMismatch
-            if t2.kind != "cs":
-                if not brace_form and t2.kind == "lbrace":
-                    depth += 1
-                elif not brace_form and t2.kind == "rbrace" and depth > 0:
-                    depth -= 1
-                elif depth == 0:
-                    if brace_form:
-                        if t2.kind == "lbrace":
-                            level += 1
-                        elif t2.kind == "rbrace":
-                            level -= 1
-                            if level == 0:
-                                return out
-                    elif same_delim and t2.text == close_c:
-                        return out
-                    elif t2.text == open_c:
-                        level += 1
-                    elif t2.text == close_c:
-                        level -= 1
-                        if level == 0:
-                            return out
-            out.append(t2)
+        stream = _RawArgStream(self, trace)
+        try:
+            hit = read_grouping(stream, open_c, close_c, strict=True)
+            return None if hit is None else hit[1]
+        finally:
+            stream.flush()
 
     def _req_grouping(
         self: Gullet, trace: list[Tok], open_c: str, close_c: str
@@ -130,37 +93,6 @@ class _Args:
         if grp is None:
             raise ArgMismatch
         return grp
-
-    def _read_delimited(self: Gullet, trace: list[Tok], delim: list[Tok]) -> list[Tok]:
-        if not delim:
-            raise ArgMismatch
-        out: list[Tok] = []
-        k = len(delim)
-        while True:
-            t = self._rt(trace)
-            if t is None:
-                raise ArgMismatch
-            if t.kind == "lbrace":
-                grp = self._read_balanced(trace)
-                out.append(t)
-                out.extend(grp)
-                out.append(Tok("rbrace", "}", grp[-1].pos if grp else t.pos))
-                continue
-            out.append(t)
-            if len(out) >= k and all(_tok_eq(out[-k + j], delim[j]) for j in range(k)):
-                del out[-k:]
-                return out
-
-    def _read_until_lbrace(self: Gullet, trace: list[Tok]) -> list[Tok]:
-        out: list[Tok] = []
-        while True:
-            t = self._rt(trace)
-            if t is None:
-                raise ArgMismatch
-            if t.kind == "lbrace":
-                self._pushback(trace, t)
-                return out
-            out.append(t)
 
     def _read_star(self: Gullet, trace: list[Tok], char: str) -> list[Tok]:
         t = self._rt_skip(trace)
@@ -175,85 +107,42 @@ class _Args:
         if t is not None and (t.kind == "cs" or t.text != "="):
             self._pushback(trace, t)
 
-    def _invoke(  # noqa: C901, PLR0912, PLR0915 -- spec arg kind dispatch
-        self: Gullet, trig: Tok, m: MacroDef
-    ) -> list[Tok]:
+    def _invoke(self: Gullet, trig: Tok, m: MacroDef) -> list[Tok]:
         if not m.spec:
             return self._stamp_call_origin(expand_def(m.body, {}, trig), trig)
-        trace = self._trace
+        stream = _RawArgStream(self, self._trace)
+        try:
+            bound = read_args(stream, m.spec, strict=True)
+        finally:
+            stream.flush()
         params: dict[int, list[Tok] | None] = {}
         slot = 0
-        for a in m.spec:
-            k = a.kind
-            if k is ParamKind.NAME:
+        for arg in bound.args:
+            p = arg.param
+            if p is None or p.kind in (ParamKind.NAME, ParamKind.LITERAL):
                 continue
-            if k is ParamKind.LITERAL:
-                if a.delim_toks:
-                    t = self._rt(trace)
-                    if t is None or not _tok_eq(t, a.delim_toks[0]):
-                        raise ArgMismatch
-                if a.brace_after:
-                    t2 = self._rt(trace)
-                    if t2 is None or t2.kind != "lbrace":
-                        raise ArgMismatch
-                    self._pushback(trace, t2)
-                continue
-            if k is ParamKind.EMBEL:
-                n_emb = len(a.embel_chars)
-                pos_map = {ch: idx for idx, ch in enumerate(a.embel_chars)}
-                bound: list[list[Tok] | None] = [
-                    list(a.embel_defaults[i]) if i < len(a.embel_defaults) else None
-                    for i in range(n_emb)
-                ]
-                seen: set[str] = set()
-                while len(seen) < n_emb:
-                    t = self._rt_skip(trace)
-                    if (
-                        t is None
-                        or t.kind == "cs"
-                        or t.text not in pos_map
-                        or t.text in seen
-                    ):
-                        if t is not None:
-                            self._pushback(trace, t)
-                        break
-                    seen.add(t.text)
-                    bound[pos_map[t.text]] = self._read_undelimited(trace)
-                for val in bound:
+            if p.kind is ParamKind.EMBEL:
+                for val in arg.embel_vals:
                     slot += 1
-                    params[slot] = val
+                    params[slot] = list(val) if val is not None else None
                 continue
             slot += 1
-            if k is ParamKind.MAND:
-                params[slot] = self._read_undelimited(trace)
-            elif k in (ParamKind.OPT, ParamKind.DELIM_OPT, ParamKind.OPT_GROUP):
-                grp = self._read_grouping(trace, a.open_ch or "[", a.close_ch or "]")
-                if grp is None and a.default_toks is not None:
-                    grp = list(a.default_toks)
-                params[slot] = grp
-            elif k is ParamKind.DELIM_REQ:
-                if a.default_toks is not None:
-                    grp = self._read_grouping(trace, a.open_ch, a.close_ch)
-                    params[slot] = list(a.default_toks) if grp is None else grp
-                else:
-                    params[slot] = self._req_grouping(trace, a.open_ch, a.close_ch)
-            elif k in (ParamKind.STAR, ParamKind.TEST):
-                params[slot] = self._read_star(trace, a.test_ch or "*")
-            elif k is ParamKind.UNTIL:
-                params[slot] = self._read_delimited(trace, list(a.delim_toks))
-                if a.brace_after:
-                    t2 = self._rt(trace)
-                    if t2 is None or t2.kind != "lbrace":
-                        raise ArgMismatch
-                    self._pushback(trace, t2)
-            elif k is ParamKind.UNTIL_GROUP:
-                params[slot] = self._read_until_lbrace(trace)
+            if (
+                p.kind
+                in (
+                    ParamKind.OPT,
+                    ParamKind.DELIM_OPT,
+                    ParamKind.OPT_GROUP,
+                )
+                and not arg.present
+                and p.default_toks is None
+            ):
+                params[slot] = None
             else:
-                raise ArgMismatch
+                params[slot] = list(arg.toks)
         return self._stamp_call_origin(expand_def(m.body, params, trig), trig)
 
     def _stamp_call_origin(self: Gullet, out: list[Tok], trig: Tok) -> list[Tok]:
-        # 将直接产物的 origin 扩到整调用区间；嵌套展开与 gen=0 实参保留原 origin
         last = self._trace[-1] if self._trace else None
         if (
             trig.origin is not None

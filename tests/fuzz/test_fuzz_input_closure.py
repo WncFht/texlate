@@ -471,16 +471,6 @@ def test_fuzz_input_forms_hit_miss(tmp_path: Path) -> None:
                 "\\InputIfFileExists{nosuch}{T}{E}",
                 f"HIT{i}",
             ),
-            (
-                "\\CatchFileBetweenTags\\cs{tags}{tg}",
-                "\\CatchFileBetweenTags\\cs{nosuch}{tg}",  # 缺件
-                f"TAG{i}",
-            ),
-            (
-                "\\CatchFileBetweenTags\\cs{tags}{tg}",
-                "\\CatchFileBetweenTags\\cs{tags}{notag}",  # 件存签缺
-                f"TAG{i}",
-            ),
         ]
         form, miss, expected = soup_pick(rng, cases)
         g = Gullet(form, root_dir=str(root))

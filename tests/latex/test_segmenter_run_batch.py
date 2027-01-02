@@ -24,14 +24,15 @@ import pytest
 from conftest import DOC, check_invariants, chunk_text
 
 from texlate.latex import parse_tex
+from texlate.latex.cursor import StreamCursor
 from texlate.latex.gullet import Gullet
 from texlate.latex.model import ScanResult, ScanState
 from texlate.latex.mouth import CatTable, Mouth
 from texlate.latex.placeholder import PlaceholderIssuer
 from texlate.latex.segmenter import Segmenter
-from texlate.latex.segmenter.common import _ListSource
 from texlate.latex.segmenter.core import _Core
-from texlate.latex.segmenter.mainloop import _MainLoop
+from texlate.latex.segmenter.dispatch import _Dispatch
+from texlate.latex.segmenter.tok import _ListSource
 
 
 def _digest(res: ScanResult) -> tuple:
@@ -55,7 +56,7 @@ def _scan_pair(
     """同输入跑 batched / 强制 fallback 两臂——两臂皆过公共不变量。"""
     res_new = parse_tex(tex)
     check_invariants(res_new, tex)
-    monkeypatch.setattr(_MainLoop, "_text_run_end", _force_off)
+    monkeypatch.setattr(_Dispatch, "_text_run_end", _force_off)
     res_old = parse_tex(tex)
     check_invariants(res_old, tex)
     return res_new, res_old
@@ -147,12 +148,12 @@ def test_tokbuf_replay_forces_fallback() -> None:
     toks = [g.read() for _ in range(3)]  # a,b,c——产出后 m.i=3
     g.unread(toks)
     ta = g.read()
-    assert seg._text_run_end(ta, g) is None  # noqa: SLF001 — tokbuf=[b,c] 且 i=3≠1
+    assert seg._text_run_end(ta, StreamCursor(g, g.file_texts)) is None  # noqa: SLF001 — tokbuf=[b,c] 且 i=3≠1
     tb = g.read()
-    assert seg._text_run_end(tb, g) is None  # noqa: SLF001 — tokbuf=[c] 且 i=3≠2
+    assert seg._text_run_end(tb, StreamCursor(g, g.file_texts)) is None  # noqa: SLF001 — tokbuf=[c] 且 i=3≠2
     tc = g.read()
     # tokbuf 排空 + i==pos[2]——'c' 是最新鲜 token，run "def x" 照常批
-    assert seg._text_run_end(tc, g) == len("abcdef x")  # noqa: SLF001
+    assert seg._text_run_end(tc, StreamCursor(g, g.file_texts)) == len("abcdef x")  # noqa: SLF001
 
 
 def test_non_top_mouth_token_falls_back() -> None:
@@ -163,7 +164,7 @@ def test_non_top_mouth_token_falls_back() -> None:
     t = g.read()  # 'a' [0,1)
     m = g.inputs[-1]
     m.i = 5  # 模拟 i 已前进（拉参预读）——i≠t.pos[2] → None
-    assert seg._text_run_end(t, g) is None  # noqa: SLF001
+    assert seg._text_run_end(t, StreamCursor(g, g.file_texts)) is None  # noqa: SLF001
 
 
 # ------------------------------------------------------------- _ListSource 臂
@@ -180,7 +181,7 @@ def test_listsource_merges_contiguous_with_inner_space() -> None:
     seg = _seg_for(g)
     src = _list_src("ab cd")
     head = src.next_expanded()  # 'a'
-    assert seg._text_run_end(head, src) == len("ab cd")  # noqa: SLF001
+    assert seg._text_run_end(head, StreamCursor(src, ["ab cd"])) == len("ab cd")  # noqa: SLF001
     assert src.next_expanded() is None  # b,sp,c,d 全出队合并
 
 
@@ -191,7 +192,7 @@ def test_listsource_space_tail_not_merged() -> None:
     seg = _seg_for(g)
     src = _list_src("ab ")
     head = src.next_expanded()
-    assert seg._text_run_end(head, src) == len("ab")  # noqa: SLF001 — 'b' 并入即停
+    assert seg._text_run_end(head, StreamCursor(src, ["ab "])) == len("ab")  # noqa: SLF001 — 'b' 并入即停
 
 
 def test_listsource_tab_space_not_merged() -> None:
@@ -201,7 +202,7 @@ def test_listsource_tab_space_not_merged() -> None:
     seg = _seg_for(g)
     src = _list_src("a\tb")
     head = src.next_expanded()  # 'a'
-    assert seg._text_run_end(head, src) is None  # noqa: SLF001
+    assert seg._text_run_end(head, StreamCursor(src, ["a\tb"])) is None  # noqa: SLF001
 
 
 def test_listsource_folded_gap_not_merged() -> None:
@@ -211,7 +212,7 @@ def test_listsource_folded_gap_not_merged() -> None:
     seg = _seg_for(g)
     src = _list_src("a  b")
     head = src.next_expanded()  # 'a'
-    assert seg._text_run_end(head, src) is None  # noqa: SLF001
+    assert seg._text_run_end(head, StreamCursor(src, ["a  b"])) is None  # noqa: SLF001
 
 
 # ------------------------------------------------------------- 边界语义
@@ -261,7 +262,7 @@ def test_batch_actually_skips_tokenization(monkeypatch: pytest.MonkeyPatch) -> N
     res_new = parse_tex(tex)
     batched_calls = calls
     calls = 0
-    monkeypatch.setattr(_MainLoop, "_text_run_end", _force_off)
+    monkeypatch.setattr(_Dispatch, "_text_run_end", _force_off)
     res_old = parse_tex(tex)
     base_calls = calls
     assert _digest(res_new) == _digest(res_old)

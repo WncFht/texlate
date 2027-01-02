@@ -3,7 +3,6 @@ r"""``\input`` 族路径解析、tar 伪装闸、document 壳剥离与标签区�
 from __future__ import annotations
 
 import errno
-import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -98,14 +97,3 @@ def read_input_blob(path: str) -> bytes:
     if is_tar_disguised(blob):
         raise OSError(errno.EINVAL, "tar archive disguised as tex", path)
     return blob
-
-
-def extract_tag_region(tex: str, tag: str) -> str | None:
-    r"""``\CatchFileBetweenTags`` 的标签区提取：``%<*tag>`` … ``%</tag>``。"""
-    start_rx = re.compile(r"%\s*<\*?" + re.escape(tag) + r">")
-    end_rx = re.compile(r"%\s*</" + re.escape(tag) + r">")
-    s = start_rx.search(tex)
-    if not s:
-        return None
-    e = end_rx.search(tex, s.end())
-    return tex[s.end() : e.start() if e else len(tex)]

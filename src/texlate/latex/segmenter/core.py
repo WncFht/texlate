@@ -1,14 +1,12 @@
-r"""``latex/segmenter`` 状态与账本核心：覆盖/run/piece/flush/展开组。"""
+r"""``latex/segmenter/core``: 状态与账本核心（覆盖/run/piece/flush/展开组收口）。"""
 
 from __future__ import annotations
 
-from bisect import (
-    bisect_left,
-    bisect_right,
-)
+from bisect import bisect_left, bisect_right
 from typing import TYPE_CHECKING
 
 from texlate.core.texscan import needs_seam_space
+from texlate.latex.cursor import BridgeCursor, SliceCursor, StreamCursor
 from texlate.latex.model import (
     Chunk,
     PhType,
@@ -18,34 +16,23 @@ from texlate.latex.model import (
     ScanWarning,
     Span,
 )
-from texlate.latex.placeholder import (
-    PH_RX,
-)
-from texlate.latex.tables import (
-    CHUNK_MAX,
-    CHUNK_MIN,
-    CS_RX,
-    NONALPHA_RX,
-)
+from texlate.latex.placeholder import PH_RX
+from texlate.latex.tables import CHUNK_MAX, CHUNK_MIN, CS_RX, NONALPHA_RX
 
-from .common import (
+from .util import (
     _COMMENT_GAP_RX,
     _LEAD_WS_RX,
     _TRAIL_WS_RX,
-    TokenSource,
     _EnvDeadTok,
     _pick_cut,
     _RunItem,
+    _tok_surface,
     _Vtex,
 )
 
 if TYPE_CHECKING:
-    from texlate.latex.mouth import (
-        Tok,
-    )
+    from texlate.latex.mouth import Tok
     from texlate.latex.segmenter import Segmenter
-
-r"""``Segmenter`` 状态与账本核——覆盖/run/piece/flush/展开组。"""
 
 
 class _Core:
@@ -59,7 +46,6 @@ class _Core:
         mined: bool = False,
         gen: int = 0,
     ) -> None:
-        r"""初始化分段器；``mined`` 在保护环境体内照常分派而不建 run chunk。"""
         self.state = state
         self.in_arg = in_arg
         self.mined = mined
@@ -112,7 +98,6 @@ class _Core:
     def _cover_text(self, fid: int, end: int) -> tuple[Span, str]:
         a = self._cons(fid)
         if end <= a:
-            # 回放/乱序已覆盖，零宽锚在当前 vtex 末而非文件位 a
             return Span(len(self.vt), len(self.vt)), ""
         text = self.file_texts[fid][a:end]
         sp = self.vt.cover(text)
@@ -120,14 +105,12 @@ class _Core:
         return sp, text
 
     def _gap_surface(self, fid: int, cons0: int, tok_start: int) -> str:
-        # 去注释后纯空白且非空时折叠为单空格（调用方须传 _cover_to 前的 cons0）
         if cons0 < 0 or tok_start <= cons0:
             return ""
         gap = _COMMENT_GAP_RX.sub("", self.file_texts[fid][cons0:tok_start])
         return " " if gap and not gap.strip() else ""
 
     def _cover_gap(self, fid: int, tok_start: int) -> None:
-        # 间隙单独进字面项，避免被吞空格/注释混入 ph 体
         cons0 = self._cons(fid)
         if tok_start <= cons0:
             return
@@ -136,10 +119,15 @@ class _Core:
 
     def _ph(self, typ: PhType, body: str) -> str:
         if body == "":
-            # 零宽回放无字节可保护，避免签发 dead_ph
             return ""
         return self.state.issuer.new(
             typ, body, self.state.ph_map, self.state.ph_reserved
+        )
+
+    def _grp_ph(self, typ: PhType, body: str) -> str:
+        # 暂存 _run_pending，run 转 chunk 才晋升入 ph_map（防 literal 路径留死项）
+        return self.state.issuer.new(
+            typ, body, self._run_pending, self.state.ph_reserved
         )
 
     def _rappend_ph(self, ph: str, vspan: Span) -> None:
@@ -148,7 +136,6 @@ class _Core:
         self._rappend(ph, ph, vspan)
 
     def _rappend(self, surface: str, ident: str, vspan: Span) -> None:
-        # 前项以 \letters 结尾且本项以字母开头时补空格，防止双轨各自粘成假 cs
         if self._run:
             prev = self._run[-1]
             if needs_seam_space(prev.surface, surface):
@@ -160,24 +147,22 @@ class _Core:
         self._run.append(_RunItem(surface, ident, vspan.start, vspan.end))
 
     def _rappend_tok(self: Segmenter, t: Tok) -> None:
-        # 新 run 首项前间隙独立 emit，避免前导空白进 chunk 被译文剥离后粘连
         fid, _a, b = t.pos
         cons0 = self._cons(fid)
         if self._run_start is None and t.pos[1] > cons0:
             vgap = self._cover_to(fid, t.pos[1])
             self._emit(vgap.start, vgap.end)
             vspan, ident = self._cover_text(fid, b)
-            self._rappend(self._tok_surface(t), ident, vspan)
+            self._rappend(_tok_surface(t), ident, vspan)
             return
         vspan, ident = self._cover_text(fid, b)
         self._rappend(
-            self._gap_surface(fid, cons0, t.pos[1]) + self._tok_surface(t),
+            self._gap_surface(fid, cons0, t.pos[1]) + _tok_surface(t),
             ident,
             vspan,
         )
 
     def _rappend_text_run(self, fid: int, a: int, end: int) -> None:
-        # 调用方保证 run 首尾非空白，避免 _slice_items 无法切进 item 内部 strip
         cons0 = self._cons(fid)
         if self._run_start is None and a > cons0:
             vgap = self._cover_to(fid, a)
@@ -199,12 +184,12 @@ class _Core:
         tok_start: int,
         end: int,
         *,
-        src: TokenSource | None = None,
+        src: object | None = None,
     ) -> Span:
         self._cover_gap(fid, tok_start)
         vspan, body = self._cover_text(fid, end)
         self._rappend_ph(self._ph(typ, body), vspan)
-        if src is not None:
+        if src is not None and hasattr(src, "skip_past"):
             src.skip_past(fid, end)
         return vspan
 
@@ -260,7 +245,6 @@ class _Core:
     def _new_chunk(self, content: str, context: str, gspan: Span, ident: str) -> str:
         cid = len(self.state.chunks)
         while f"[[CHUNK_{cid}]]" in self.state.ph_reserved:
-            # 死位 content 设为 token 自身，以保持 chunks[id] 对齐并原样还原撞号字面
             self.state.chunks.append(
                 Chunk(
                     id=cid,
@@ -377,7 +361,6 @@ class _Core:
                 self._run_pending[tok] = body
 
     def _lit_text(self, items: list[_RunItem], ident: str, re_: int) -> str:
-        # re_ 可越过末项 vend，须补回已盖未挂项的尾部注释/空白
         extent = max(it.vend for it in items)
         if re_ > extent:
             return ident + self.vt.slice(extent, re_)
@@ -387,7 +370,6 @@ class _Core:
     def _slice_items(
         items: list[_RunItem], bounds: list[int], lo: int, hi: int, end: int
     ) -> tuple[str, str, int, int]:
-        # 零宽项归入 lo<=acc<hi 段（恰在 end 的归末段），避免 ident 两侧漏收
         i_lo = min(bisect_right(bounds, lo) - 1, bisect_left(bounds, lo))
         i_hi = bisect_right(bounds, hi) if hi == end else bisect_left(bounds, hi)
         i_hi = min(i_hi, len(items))
@@ -438,14 +420,26 @@ class _Core:
         self._open_toks = []
         self._open_side_effect = False
 
-    def _close_group(self: Segmenter) -> None:
-        # 零宽 Span 为 falsy，判空须用 is None
-        if self._open_origin is None or self._open_vspan is None:
-            return
+    def _close_group(self: Segmenter, tail_cur: StreamCursor | None = None) -> None:
+        o = self._open_origin
         vspan = self._open_vspan
-        segs = self._group_surface() if not self._open_side_effect else None
+        if o is None or vspan is None:
+            return
+        from .dispatch import _ExpandRunner  # noqa: PLC0415
+
+        head = SliceCursor(self._open_toks, self.file_texts)
+        if self._open_side_effect:
+            segs: list[str] | None = None
+            absorbed: list[Tok] = []
+        elif tail_cur is not None:
+            bridge = BridgeCursor(head, tail_cur, origin_fid=o[0])
+            segs = _ExpandRunner(self).run(bridge, depth=0)
+            bridge.finalize(abort=segs is None)
+            absorbed = bridge.absorbed_tail
+        else:
+            segs = _ExpandRunner(self).run(head, depth=0)
+            absorbed = []
         if segs is None:
-            # 组内含副作用或无法闭合的保护环境时整组回退 literal
             self._flush_run(vspan.start)
             self._emit(vspan.start, vspan.end)
             self._open_origin = None
@@ -453,7 +447,12 @@ class _Core:
             self._open_toks = []
             self._open_side_effect = False
             return
-        # 零宽 vspan 表示 callsite 已盖，避免签发会被丢弃的 dead_ph
+        if absorbed:
+            end_pos = max(x.pos[2] for x in absorbed)
+            if end_pos > self._cons(o[0]):
+                vext = self._cover_to(o[0], end_pos)
+                vspan = Span(vspan.start, vext.end)
+                self._open_origin = (o[0], o[1], end_pos)
         ph = (
             self._ph(PhType.EXPAND, self.vt.slice(vspan.start, vspan.end))
             if vspan.end > vspan.start
@@ -462,7 +461,6 @@ class _Core:
         self._rappend(segs[0], ph, vspan)
         self._run_has_expand = True
         for seg in segs[1:]:
-            # eol_par 后续段挂在同一 run 内且 ident 为空，避免 literal 路径丢结构字节
             if seg:
                 self._rappend("\n\n" + seg, "", Span(vspan.end, vspan.end))
         self._open_origin = None
@@ -477,7 +475,6 @@ class _Core:
             org = t.origin
             if org is None:
                 return False
-            # origin 落在调用区间内的嵌套展开同属本组，防外层组提前关闭
             return org == o or (org[0] == o[0] and o[1] <= org[1] and org[2] <= o[2])
         fid, a, _b = t.pos
         return fid == o[0] and o[1] <= a < o[2]

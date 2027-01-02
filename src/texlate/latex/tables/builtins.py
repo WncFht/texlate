@@ -213,7 +213,6 @@ _CMD_ROWS: tuple[tuple[str, CmdFlags, ArgSpecIR, str, int | None, str], ...] = (
     ("InputIfFileExists", _F.INPUT | _F.INPUT_SCAN | _F.PRIMITIVE, _M_K, "filearg", None, ""),
     ("includestandalone", _F.INPUT | _F.INPUT_SCAN | _F.PRIMITIVE, _SOM_K, "filearg", None, ""),
     ("import subimport", _F.INPUT | _F.INPUT_SCAN | _F.PRIMITIVE, _SMM_K, "import", None, ""),
-    ("CatchFileBetweenTags", _F.INPUT | _F.PRIMITIVE, EMPTY_SPEC, "", None, ""),
     ("labellist", _F.PAIR_BLOCK, EMPTY_SPEC, "", None, "endlabellist"),
     ("long outer global protected DeclareRobustCommand let newif catcode begingroup endgroup bgroup egroup endinput else or fi iftrue iffalse ifmmode ifnum ifodd ifdim ifcase ifdefined if ifcat ifx ifcsname ifeof ifvoid ifhbox ifvbox ifinner ifhmode ifvmode iffontchar ifincsname ifprimitive ifpdfprimitive ifabsnum ifabsdim ifpdfabsnum ifpdfabsdim lccode makeatletter makeatother endcsname", _F.PRIMITIVE, EMPTY_SPEC, "", None, ""),
     ("expandafter csname noexpand ifundefined @ifundefined @ifxundefined romannumeral", _F.PRIMITIVE | _F.EAGER_PRIM, EMPTY_SPEC, "", None, ""),
