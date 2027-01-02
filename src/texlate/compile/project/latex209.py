@@ -3,14 +3,16 @@ r"""LaTeX 2.09 ``\documentstyle`` → LaTeX2e ``\documentclass`` 极简升级器
 from __future__ import annotations
 
 import re
+import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, NamedTuple
 
 from texlate.compile.contracts import visible_tex
+from texlate.core.sandbox import child_env, run_process
 from texlate.core.texscan import DOCSTYLE_DECL_RX, DOCSTYLE_RX, iter_depth0
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
 __all__ = ["COMPAT_SHIM", "KERNEL_OPTS", "upgrade_209"]
 
@@ -105,6 +107,7 @@ _PKG_OPTS: Final[frozenset[str]] = frozenset(
 _INCOMPAT_PKGS: Final[dict[str, frozenset[str]]] = {
     "revtex4-2": frozenset({"cite", "mcite", "multicol"}),
 }
+_DS_AT_CLASSES: Final[frozenset[str]] = frozenset({"ias", "jaa", "julie"})
 
 COMPAT_SHIM: Final[str] = r"""% texlate: LaTeX 2.09 compatibility shim
 \usepackage{latexsym}
@@ -193,6 +196,33 @@ def _route_opts(
     return cls_opts, pkg_opts, shipped, stripped
 
 
+def _target_resolvable(root: Path | None, target: str) -> bool:
+    # kpsewhich 缺席/探测失败时 fail-open
+    if (
+        root is not None
+        and ".." not in target
+        and _GLOB_SAFE_RE.fullmatch(target) is not None
+        and any(root.rglob(f"{target}.cls"))
+    ):
+        return True
+    kpse = shutil.which("kpsewhich")
+    if kpse is None:
+        return True
+    try:
+        rc, out, _secs, timed_out = run_process(
+            [kpse, "--", f"{target}.cls"],
+            cwd=root if root is not None else Path.cwd(),
+            env=child_env(),
+            timeout=15.0,
+            merge_stderr=False,
+        )
+    except OSError:
+        return True
+    if rc is None or timed_out:
+        return True
+    return rc == 0 and bool(out.strip())
+
+
 def upgrade_209(tex: str, *, root: Path | None = None) -> tuple[str, dict]:
     r"""将首个深度 0 ``\documentstyle`` 升级为 LaTeX2e 形态并返回 ``(new_tex, info)``。"""
     vis = visible_tex(tex)
@@ -204,8 +234,17 @@ def upgrade_209(tex: str, *, root: Path | None = None) -> tuple[str, dict]:
     cls = m.group(2).strip()
     if not cls:
         return tex, {"status": "no-docstyle"}
+    if cls in _DS_AT_CLASSES:
+        return tex, {"status": "reject", "reason": "latex209_ds_at", "class": cls}
     spec = _CLASS_MAP.get(cls)
     target = spec.target if spec is not None else cls
+    if target != cls and not _target_resolvable(root, target):
+        return tex, {
+            "status": "reject",
+            "reason": "latex209_no_target",
+            "class": cls,
+            "target": target,
+        }
     cls_opts, pkg_opts, shipped, stripped = _route_opts(
         _split_opts(m.group(1)), spec, root, target
     )

@@ -198,8 +198,9 @@ def test_prefix_failure_preserves_prefix_and_empty_name_rejected() -> None:
     out_let, _ = _expand(r"\global\let 123")
     assert out_let == r"\global\let123"
 
-    out_nif, _ = _expand(r"\global\newif\foo")
+    out_nif, g_nif = _expand(r"\global\newif\foo")
     assert out_nif == r"\global\newif\foo"
+    assert sum(w.kind == "def_parse_fail" for w in g_nif.warnings) == 1
 
     _, g_empty = _expand(r"\newcommand{{foo}}{bar}")
     assert g_empty.macros.lookup("") is None

@@ -333,6 +333,7 @@ class TestDocPipeline:
                     "cached": 0,
                     "failed": 0,
                     "items": [{"seq": 0, "status": "ok"}],
+                    "progress": 26,
                     "tokens": 3,
                 }
             ]

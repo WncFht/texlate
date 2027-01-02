@@ -11,7 +11,10 @@ from texlate.latex.reconstruct import (
     validate_result,
 )
 from texlate.latex.reconstruct.core import _apply_pending_dmath, _push_with_dmath
-from texlate.latex.reconstruct.fix import cjk_mixed_paren_fix
+from texlate.latex.reconstruct.fix import (
+    cjk_mixed_paren_fix,
+    cjk_punct_macro_break_fix,
+)
 from texlate.llm.protocol import placeholders, prompts
 
 _DOC = "\\documentclass{article}\n\\begin{document}\n%s\n\\end{document}\n"
@@ -492,3 +495,26 @@ class TestPromptRulesP2:
         prose_prefix = prompts.build_paper_prefix(prompt_domain="prose")
         assert "[[DMATH_n]]" not in prose_prefix.system
         assert "subfigure" not in prose_prefix.system
+
+
+def test_cjk_punct_break_masks_url_ref_cite_label_and_href_first_arg() -> None:
+    """URL/标签/引用/图片参数及 ``\\href`` 首参不插胶水；``\\href`` 显示参及 ``\\url`` 前仍正常断链。"""
+    src = (
+        r"见、\url{https://a.test/x、y}；"
+        r"\nolinkurl{u、v}；\path{p、q}；"
+        r"\href{https://a.test/a、b}{GPT-4、Claude}；"
+        r"\cite{foo、bar}\citep[a、b]{x、y}\label{sec:a、b}"
+        r"\ref{fig:a、b}\eqref{eq:a、b}\cref{s:a、b}\Cref{s:a、b}"
+        r"\includegraphics[width=1cm]{f、g.png}"
+    )
+    want = (
+        r"见、\hskip 0pt\relax\url{https://a.test/x、y}；"
+        r"\hskip 0pt\relax\nolinkurl{u、v}；\hskip 0pt\relax\path{p、q}；"
+        r"\href{https://a.test/a、b}{GPT-4、\hskip 0pt\relax Claude}；"
+        r"\cite{foo、bar}\citep[a、b]{x、y}\label{sec:a、b}"
+        r"\ref{fig:a、b}\eqref{eq:a、b}\cref{s:a、b}\Cref{s:a、b}"
+        r"\includegraphics[width=1cm]{f、g.png}"
+    )
+    got = cjk_punct_macro_break_fix(src)
+    assert got == want
+    assert cjk_punct_macro_break_fix(got) == got

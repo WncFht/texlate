@@ -768,11 +768,11 @@ class TestCollectFatalLedger:
 
         orig = ledger_mod.apply_veto
 
-        def boom(r: ChunkResult) -> bool:
+        def boom(r: ChunkResult, *, domain: str = "latex") -> bool:
             if r.chunk_id == target:
                 msg = "simulated collect KI"
                 raise KeyboardInterrupt(msg)
-            return orig(r)
+            return orig(r, domain=domain)
 
         monkeypatch.setattr(ledger_mod, "apply_veto", boom)
         p = XlatPipeline(_T(), config=_cfg(), validator=_bad_validator)

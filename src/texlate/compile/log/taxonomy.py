@@ -149,6 +149,7 @@ def _ctx_tail_css(ctx: str | None, *, first: str | None = None) -> set[str]:
     if hits := _CS_NAME_RE.findall("\n".join(lines[:ln_i])):
         out.add(hits[-1])
     if ln_i < len(lines) and (hits := _CS_NAME_RE.findall(lines[ln_i])):
+        out.add(hits[0])
         out.add(hits[-1])
     return out
 

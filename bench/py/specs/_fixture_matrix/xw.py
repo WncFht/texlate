@@ -52,9 +52,9 @@ def assert_xlat(res: ScanResult | None) -> dict[str, dict[str, str]]:
 
     chk(
         "@X1-bibitem-lead",
-        ["BIB", "HREF", "MATH", "CITE", "CITE"],
-        ["\\href[[HREF_", "{introduced the Transformer}", "al.\\ "],
-        "\\bibitem 段 -> [[BIB_n]] 引导; \\href url 遮蔽、命令本体与可见文本保留",
+        ["BIB", "CMD", "HREF", "MATH", "CITE", "CITE"],
+        ["\\href[[HREF_", "{introduced the Transformer}", "al.[[CMD_"],
+        "\\bibitem 段 -> [[BIB_n]] 引导; 控制空格 -> [[CMD_n]]; \\href url 遮蔽、命令本体与可见文本保留",
     )
     chk(
         "@X2-multikey-cite",

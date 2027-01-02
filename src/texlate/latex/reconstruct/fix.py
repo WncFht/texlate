@@ -59,7 +59,28 @@ _CJK_PUNCT_MACRO_BREAK_RX = re.compile(
     r"|、(?=[A-Za-z0-9])"
 )
 
-# 书签/PDF 字符串参数区跳过零宽胶水注入，防 hyperref 报错
+_NO_BREAK_REF_CMDS: Final[frozenset[str]] = frozenset(
+    {
+        "url",
+        "nolinkurl",
+        "path",
+        "label",
+        "includegraphics",
+        "ref",
+        "eqref",
+        "cref",
+        "Cref",
+        "autoref",
+        "pageref",
+        "nameref",
+        "crefrange",
+        "Crefrange",
+        "labelcref",
+        "labelpageref",
+        "refeq",
+    }
+)
+# 书签/PDF 字符串及 URL/标签/引用/图片参数区跳过零宽胶水注入（\href 仅遮首参 URL 组）
 _PDFSTRING_MACRO_BRACES: dict[str, int] = {
     "shorttitle": 1,
     "titlerunning": 1,
@@ -87,6 +108,12 @@ _PDFSTRING_MACRO_BRACES: dict[str, int] = {
             "thanks",
         )
     },
+    **{
+        n: max(1, sum(1 for p in e.spec if p.kind.value in ("m", "v")))
+        for n, e in REGISTRY.commands.items()
+        if n in _NO_BREAK_REF_CMDS or (e.policy == "key" and "cite" in n.lower())
+    },
+    "href": 1,
 }
 _PDFSTRING_MACRO_RX = re.compile(
     r"\\(?P<name>"
@@ -171,7 +198,7 @@ def _mask_pdfstring_args(masked: str, s: str) -> str:
             continue
         if out is None:
             out = list(masked)
-        out[m.start() : end] = ["\x00"] * (end - m.start())
+        out[m.end() : end] = ["\x00"] * (end - m.end())
     return "".join(out) if out is not None else masked
 
 

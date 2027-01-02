@@ -347,7 +347,8 @@ class _Decls:
         nt = self._rt_skip(trace)
         if nt is None or nt.kind != "cs" or not nt.text.startswith("if"):
             self.unread(trace)
-            self._warn("def_parse_fail", head or trig, "newif name")
+            if head is None:
+                self._warn("def_parse_fail", trig, "newif name")
             return head or trig
         flag = nt.text[2:]
         self.ifflags[flag] = False
