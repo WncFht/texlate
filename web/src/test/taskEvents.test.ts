@@ -138,7 +138,7 @@ describe("openTaskEvents（seq 水位线去重）", () => {
         expect(h2.snapshot).toHaveBeenCalledTimes(1);
         expect(h2.done).not.toHaveBeenCalled();
         expect(h2.stage).toHaveBeenCalledTimes(1);
-        expect(h2.stage).toHaveBeenCalledWith(stage(15));
+        expect(h2.stage).toHaveBeenCalledWith(stage(15), 6);
         expect(ch2.closed).toBe(false);
     });
 
