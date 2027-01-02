@@ -260,7 +260,7 @@ def share_pack(
             "-o",
             help="输出路径——目录/无后缀路径则其下落 {share_key}.share.zip；"
             "带后缀路径按给定名落盘；缺省 cwd",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     data_dir: Annotated[
@@ -268,7 +268,7 @@ def share_pack(
         typer.Option(
             "--data-dir",
             help="任务库目录（缺省 TEXLATE_DATA_DIR 或 ~/.texlate）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     contributor: Annotated[
@@ -341,7 +341,7 @@ def share_pack(
 def share_unpack(
     bundle: Annotated[
         Path,
-        typer.Argument(help=".share.zip 包路径", click_type=_CLI_FILE),
+        typer.Argument(help=".share.zip 包路径", parser=_CLI_FILE),
     ],
     *,
     out: Annotated[
@@ -350,7 +350,7 @@ def share_unpack(
             "--out",
             "-o",
             help="解包目录（缺省 cwd/{包名去后缀}）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
 ) -> None:

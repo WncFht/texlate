@@ -72,7 +72,7 @@ def tools_install_hjfy(
         typer.Option(
             "--dest",
             help="安装目标目录（缺省写入托管目录 <data>/tools）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     force: Annotated[

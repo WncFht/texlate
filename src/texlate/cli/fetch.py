@@ -30,7 +30,7 @@ def fetch(
     ] = None,
     cache: Annotated[
         Path,
-        typer.Option("--cache", help="source-tier 缓存根", click_type=_CLI_PATH),
+        typer.Option("--cache", help="source-tier 缓存根", parser=_CLI_PATH),
     ] = _DEFAULT_CACHE,
     offline: Annotated[
         bool,

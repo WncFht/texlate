@@ -48,7 +48,7 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
             "--work-dir",
             "-w",
             help="工作目录（缺省 mkdtemp）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     timeout: Annotated[
@@ -56,7 +56,7 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
     ] = 240.0,
     cache: Annotated[
         Path,
-        typer.Option("--cache", help="source-tier 缓存根", click_type=_CLI_PATH),
+        typer.Option("--cache", help="source-tier 缓存根", parser=_CLI_PATH),
     ] = _DEFAULT_CACHE,
     offline: Annotated[
         bool,
@@ -100,7 +100,7 @@ def run(  # noqa: C901, PLR0913 -- CLI 选项面即参数面 + 本地/瘦客户�
     ] = None,
     out: Annotated[
         Path | None,
-        typer.Option("--out", "-o", help="--server 产物下载目录", click_type=_CLI_PATH),
+        typer.Option("--out", "-o", help="--server 产物下载目录", parser=_CLI_PATH),
     ] = None,
     wait: Annotated[
         float | None,

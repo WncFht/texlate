@@ -309,7 +309,7 @@ def service_status(
         typer.Option(
             "--data-dir",
             help="数据目录（缺省 TEXLATE_DATA_DIR 或 ~/.texlate）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     url_hint: Annotated[
@@ -355,7 +355,7 @@ def service_start(  # noqa: PLR0913 -- CLI 选项面与 texlate web 对齐
         typer.Option(
             "--data-dir",
             help="数据目录（缺省 TEXLATE_DATA_DIR 或 ~/.texlate）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     trust_tailnet: Annotated[
@@ -438,7 +438,7 @@ def service_stop(
         typer.Option(
             "--data-dir",
             help="数据目录（缺省 TEXLATE_DATA_DIR 或 ~/.texlate）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     timeout: Annotated[
@@ -497,7 +497,7 @@ def service_restart(
         typer.Option(
             "--data-dir",
             help="数据目录（缺省 TEXLATE_DATA_DIR 或 ~/.texlate）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     trust_tailnet: Annotated[

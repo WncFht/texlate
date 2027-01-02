@@ -200,7 +200,7 @@ def web(
         typer.Option(
             "--data-dir",
             help="数据目录（缺省 TEXLATE_DATA_DIR 或 ~/.texlate）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     trust_tailnet: Annotated[

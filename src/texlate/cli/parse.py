@@ -16,7 +16,7 @@ from texlate.latex.api import parse_file
 def parse(
     path: Annotated[
         Path,
-        typer.Argument(help=".tex 文件路径", click_type=_CLI_FILE),
+        typer.Argument(help=".tex 文件路径", parser=_CLI_FILE),
     ],
     *,
     flatten: Annotated[
@@ -24,7 +24,7 @@ def parse(
     ] = True,
     out: Annotated[
         Path | None,
-        typer.Option("--out", "-o", help="chunks.jsonl 输出路径", click_type=_CLI_PATH),
+        typer.Option("--out", "-o", help="chunks.jsonl 输出路径", parser=_CLI_PATH),
     ] = None,
 ) -> None:
     """半解析单个 .tex：分块/占位符/警告统计，``--out`` 落逐块明细。"""

@@ -27,7 +27,7 @@ def export(
     path: Annotated[
         Path,
         typer.Argument(
-            help="EPUB/DOCX 文档（zip 内容嗅探，不看后缀）", click_type=_CLI_PATH
+            help="EPUB/DOCX 文档（zip 内容嗅探，不看后缀）", parser=_CLI_PATH
         ),
     ],
     *,
@@ -37,7 +37,7 @@ def export(
             "--out",
             "-o",
             help="输出路径（缺省 {stem}_bilingual{ext}）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     model: Annotated[
@@ -51,7 +51,7 @@ def export(
         typer.Option(
             "--glossary",
             help="术语表 .yaml/.csv（user 层，叠内建默认表）",
-            click_type=_CLI_PATH,
+            parser=_CLI_PATH,
         ),
     ] = None,
     mock: Annotated[
@@ -149,15 +149,15 @@ def _export_translator(model: str | None, *, mock: bool) -> Translator:
 @app.command()
 def oxide(
     source: Annotated[
-        Path, typer.Argument(help="只读 TeX 原文工程目录", click_type=_CLI_PATH)
+        Path, typer.Argument(help="只读 TeX 原文工程目录", parser=_CLI_PATH)
     ],
     *,
     main: Annotated[str, typer.Option("--main", help="工程内主文件相对路径")],
     dual: Annotated[
-        Path, typer.Option("--dual", help="已构建的 dual.json", click_type=_CLI_PATH)
+        Path, typer.Option("--dual", help="已构建的 dual.json", parser=_CLI_PATH)
     ],
     out: Annotated[
-        Path, typer.Option("--out", help="工程外的新目录", click_type=_CLI_PATH)
+        Path, typer.Option("--out", help="工程外的新目录", parser=_CLI_PATH)
     ],
     binary: Annotated[
         str, typer.Option("--binary", help="固定版 latexml_oxide 路径")

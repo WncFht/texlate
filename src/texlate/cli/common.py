@@ -1,22 +1,20 @@
-"""``cli/`` 包共享底座：``app`` Typer 实例、``_CliPath`` 参数型与宽判小件。"""
+"""``cli/`` 包共享底座：``app`` Typer 实例、``_CLI_PATH`` / ``_CLI_FILE`` 解析器与宽判小件。"""
 
 from __future__ import annotations
 
 import os
 import re
-from typing import TYPE_CHECKING, Annotated, Any
+import stat
+from pathlib import Path
+from typing import Annotated
 
 import typer
-from typer.models import TyperPath
 
 from texlate.arxiv.cache import default_cache_root
 from texlate.core.fs import (
     safe_is_dir,
     safe_is_file,
 )
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 app = typer.Typer(
     help="arXiv LaTeX 源码 → LLM 段落级翻译 → hjfy-pdflatex 重编译中文 PDF。",
@@ -29,25 +27,30 @@ _DEFAULT_CACHE = default_cache_root()
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-class _CliPath(TyperPath):
-    """在 ``os.stat`` 前拒绝控制字符（规避 typer 未捕获 NUL ``ValueError``）。"""
-
-    def convert(
-        self,
-        value: str | os.PathLike[str],
-        param: Any,  # noqa: ANN401 -- typer bundles internal _click.Parameter
-        ctx: Any,  # noqa: ANN401 -- typer bundles internal _click.Context
-    ) -> str | bytes | os.PathLike[str]:
-        """先查控制字符再走父类 ``os.stat`` 探针。"""
-        if isinstance(value, (str, bytes, os.PathLike)):
-            raw = os.fsdecode(value)
-            if _CTRL_CHARS_RE.search(raw):
-                self.fail(f"路径含控制字符: {raw!r}", param, ctx)
-        return super().convert(value, param, ctx)
+def _CLI_PATH(value: str | os.PathLike[str]) -> Path:  # noqa: N802 -- 保持 cli 包共享符号名
+    """在 ``os.stat`` 前拒绝控制字符（兼容 typer ``parser=``，规避 NUL ``ValueError``）。"""
+    raw = os.fsdecode(value)
+    if _CTRL_CHARS_RE.search(raw):
+        msg = f"路径含控制字符: {raw!r}"
+        raise typer.BadParameter(msg)
+    return Path(raw)
 
 
-_CLI_PATH = _CliPath()
-_CLI_FILE = _CliPath(exists=True, dir_okay=False, readable=True)
+def _CLI_FILE(value: str | os.PathLike[str]) -> Path:  # noqa: N802 -- 保持 cli 包共享符号名
+    """拒绝控制字符并校验路径为可读普通文件。"""
+    p = _CLI_PATH(value)
+    try:
+        st = p.stat()
+    except OSError as exc:
+        msg = f"File {str(p)!r} does not exist."
+        raise typer.BadParameter(msg) from exc
+    if stat.S_ISDIR(st.st_mode):
+        msg = f"File {str(p)!r} is a directory."
+        raise typer.BadParameter(msg)
+    if not os.access(p, os.R_OK):
+        msg = f"File {str(p)!r} is not readable."
+        raise typer.BadParameter(msg)
+    return p
 
 
 def _is_dir(p: Path) -> bool:
