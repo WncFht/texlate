@@ -70,12 +70,12 @@ HJFY_PDFLATEX_SPEC: Final = ToolSpec(
             "dee337b571ab21a674dab626d08f27fe37db03740db0d726dcafc90eeddc0428",
         ),
         ("Darwin", "arm64"): (
-            "hjfy-pdflatex-v0.1.4-macos-arm64.tar.gz",
-            "",
+            "hjfy-pdflatex-v0.1.4-macos-aarch64.tar.gz",
+            "b36606d7750be4cbc38bb5afd77840bf68a354ee20af7d1115b9045145dc0d63",
         ),
         ("Darwin", "x86_64"): (
             "hjfy-pdflatex-v0.1.4-macos-x86_64.tar.gz",
-            "",
+            "89d00723373184d37a3c4497660dcefae9b39cc1b6371dbda833ed5efcc9ee04",
         ),
     },
     url_template=(
@@ -169,7 +169,7 @@ def install_tool(
     machine: str | None = None,
     client: httpx.Client | None = None,
 ) -> Path:
-    """下载 → sha256 强制校验 → 单文件提取 → 原子落位。"""
+    """下载 → sha256 强制校验 → 单文件提取 → ``--version`` 自检 → 原子落位。"""
     url, expected, binary_name = asset_for(spec, system=system, machine=machine)
     if not expected:
         msg = f"{spec.name} 未配置发布 sha256 校验值，拒绝未校验下载"
@@ -200,6 +200,7 @@ def install_tool(
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
         tmp.chmod(0o755)
+        _verify_smoke(tmp, spec.name)
         tmp.replace(target)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -241,6 +242,12 @@ def _smoke(binary: Path) -> bool:
     return r.returncode == 0
 
 
+def _verify_smoke(binary: Path, tool_name: str) -> None:
+    if not _smoke(binary):
+        msg = f"{tool_name} 自检（--version）失败：不可执行"
+        raise RuntimeError(msg)
+
+
 def ensure_tool(
     spec: ToolSpec,
     *,
@@ -248,7 +255,7 @@ def ensure_tool(
     machine: str | None = None,
     client: httpx.Client | None = None,
 ) -> str | None:
-    """解析工具；缺席且允许下载时自动安装并自检 ``--version``。"""
+    """解析工具；缺席且允许下载时自动安装（含自检，失败降级返回 ``None``）。"""
     found = resolve_tool(spec.name)
     if found:
         return found
@@ -264,10 +271,6 @@ def ensure_tool(
         httpx.HTTPError,
     ) as e:
         log.warning("%s 自动安装失败：%s", spec.name, e)
-        return None
-    if not _smoke(path):
-        log.warning("%s 自检（--version）失败：%s 不可执行，已移除", spec.name, path)
-        path.unlink(missing_ok=True)
         return None
     log.info("%s %s 已安装至 %s", spec.name, spec.version, path)
     return str(path)

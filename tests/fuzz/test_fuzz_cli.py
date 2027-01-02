@@ -1277,8 +1277,8 @@ class TestTools:
         monkeypatch.setattr(toolchain, "find_managed", lambda: Path("/nope"))
         monkeypatch.setattr(
             toolchain,
-            "ensure_hjfy_pdflatex",
-            lambda: called.append(True) or Path("/fake/t"),
+            "install_tool",
+            lambda _spec: called.append(True) or Path("/fake/t"),
         )
         result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         _clean(result)
@@ -1298,8 +1298,8 @@ class TestTools:
         monkeypatch.setattr(toolchain, "find_managed", lambda: Path("/nope"))
         monkeypatch.setattr(
             toolchain,
-            "ensure_hjfy_pdflatex",
-            lambda: called.append(True) or Path("/fake/t"),
+            "install_tool",
+            lambda _spec: called.append(True) or Path("/fake/t"),
         )
         result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         _clean(result)

@@ -15,11 +15,15 @@ r"""Phase 2 Clean-Slate 编译内核核心回归与真实 ``hjfy-pdflatex`` 冒�
 
 from __future__ import annotations
 
+import hashlib
+import io
 import os
 import signal
+import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import httpx
 import pytest
 
 from texlate.compile import toolchain
@@ -358,14 +362,23 @@ def test_toolchain_hjfy_env_override_and_refuses_unhashed_download(
     monkeypatch.setenv("TEXLATE_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("TEXLATE_NO_DOWNLOAD", "0")
     monkeypatch.setattr(toolchain, "find_tool", lambda _n: None)
-    # 生产 Linux 资产必须已钉 64 位 sha256 指向 nwind/hjfy-pdflatex
+    # 生产 Linux 与 macOS 资产均须经运行时架构归一化解析并钉 64 位 sha256
     assert (
         "github.com/nwind/hjfy-pdflatex/" in toolchain.HJFY_PDFLATEX_SPEC.url_template
     )
     sha256_hex_len = 64
-    for arch in ("x86_64", "arm64"):
-        _, sha = toolchain.HJFY_PDFLATEX_SPEC.assets[("Linux", arch)]
+    for sys_name, machine, expected_suffix in (
+        ("Linux", "x86_64", "linux-x86_64.tar.gz"),
+        ("Linux", "aarch64", "linux-aarch64.tar.gz"),
+        ("Darwin", "arm64", "macos-aarch64.tar.gz"),
+        ("Darwin", "x86_64", "macos-x86_64.tar.gz"),
+    ):
+        url, sha, binary = toolchain.asset_for(
+            toolchain.HJFY_PDFLATEX_SPEC, system=sys_name, machine=machine
+        )
+        assert url.endswith(expected_suffix)
         assert len(sha) == sha256_hex_len
+        assert binary == "hjfy-pdflatex"
 
     unhashed = toolchain.ToolSpec(
         name="hjfy-pdflatex",
@@ -375,6 +388,36 @@ def test_toolchain_hjfy_env_override_and_refuses_unhashed_download(
     )
     with pytest.raises(RuntimeError, match="sha256"):
         toolchain.install_tool(unhashed, system="Linux", machine="x86_64")
+
+
+def test_install_tool_smoke_failure_never_publishes_target(tmp_path: Path) -> None:
+    """``--version`` 自检失败时 ``install_tool`` 抛错且不落位目标二进制。"""
+    payload = b"#!/bin/sh\nexit 1\n"
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        info = tarfile.TarInfo(name="hjfy-pdflatex")
+        info.size = len(payload)
+        tf.addfile(info, io.BytesIO(payload))
+    archive = buf.getvalue()
+    digest = hashlib.sha256(archive).hexdigest()
+
+    spec = toolchain.ToolSpec(
+        name="hjfy-pdflatex",
+        version="0.1.4",
+        assets={("Linux", "x86_64"): ("fake.tar.gz", digest)},
+        url_template="https://example.invalid/{filename}",
+    )
+    transport = httpx.MockTransport(lambda _req: httpx.Response(200, content=archive))
+    dest = tmp_path / "tools"
+    with (
+        httpx.Client(transport=transport) as client,
+        pytest.raises(RuntimeError, match="自检"),
+    ):
+        toolchain.install_tool(
+            spec, dest_dir=dest, system="Linux", machine="x86_64", client=client
+        )
+    assert not (dest / "hjfy-pdflatex").exists()
+    assert list(dest.glob("*.download")) == []
 
 
 # ---------------------------------------------------------------- 真实 hjfy-pdflatex 冒烟

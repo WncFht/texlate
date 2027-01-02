@@ -39,7 +39,7 @@ def tools_install_hjfy() -> None:
         )
         raise typer.Exit(1)
     try:
-        path = toolchain.ensure_hjfy_pdflatex()
+        path = toolchain.install_tool(toolchain.HJFY_PDFLATEX_SPEC)
     except (
         OSError,
         RuntimeError,
