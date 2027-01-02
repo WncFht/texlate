@@ -56,6 +56,7 @@ _CJK_MIXED_PAREN_RX = re.compile(
 _CJK_PUNCT_BREAK_GLUE = r"\hskip 0pt\relax"
 _CJK_PUNCT_MACRO_BREAK_RX = re.compile(
     r"[、；，。：](?=\\(?:texttt|textbf|textit|emph|url|nolinkurl|path|code|textsf|textsc)(?![a-zA-Z@]))"
+    r"|、(?=[A-Za-z0-9])"
 )
 
 # 书签/PDF 字符串参数区跳过零宽胶水注入，防 hyperref 报错
@@ -221,14 +222,20 @@ def _edits_cjk_punct_close(tm: TexMask) -> list[tuple[int, int, str]]:
 
 def _edits_cjk_punct_break(tm: TexMask) -> list[tuple[int, int, str]]:
     s = tm.raw
-    if "\\" not in s or not any(ch in s for ch in "、；，。："):
+    if not any(ch in s for ch in "、；，。："):
         return []
     masked = _mask_pdfstring_args(tm.math_masked, s)
-    return [
-        (m.end(), m.end(), _CJK_PUNCT_BREAK_GLUE)
-        for m in _CJK_PUNCT_MACRO_BREAK_RX.finditer(masked)
-        if masked[m.start()] == s[m.start()] and masked[m.end()] == s[m.end()]
-    ]
+    edits: list[tuple[int, int, str]] = []
+    for m in _CJK_PUNCT_MACRO_BREAK_RX.finditer(masked):
+        if masked[m.start()] != s[m.start()] or masked[m.end()] != s[m.end()]:
+            continue
+        glue = (
+            f"{_CJK_PUNCT_BREAK_GLUE} "
+            if needs_seam_space(_CJK_PUNCT_BREAK_GLUE, s[m.end() :])
+            else _CJK_PUNCT_BREAK_GLUE
+        )
+        edits.append((m.end(), m.end(), glue))
+    return edits
 
 
 def _edits_cjk_glue(tm: TexMask) -> list[tuple[int, int, str]]:

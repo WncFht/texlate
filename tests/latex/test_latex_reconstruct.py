@@ -13,6 +13,7 @@ from texlate.latex.reconstruct import (
 from texlate.latex.reconstruct.fix import (
     cjk_glue_fix,
     cjk_punct_close_guard,
+    cjk_punct_macro_break_fix,
     unicode_math_fix,
 )
 
@@ -386,3 +387,16 @@ def test_punct_close_guard_in_reconstruct() -> None:
     assert reconstruct(res) == DOC % body  # identity 不动
     out = reconstruct(res, {res.chunks[0].id: "这是译文。"})
     assert "这是译文。{}\\end{sl}" in out
+
+
+def test_cjk_enumeration_ascii_break_fix() -> None:
+    r"""顿号紧邻拉丁字母或数字注入零宽可断胶水，字母前补空格且严格幂等。"""
+    src = "模型涵盖 GPT-4、Claude、3DGS、\\texttt{Qwen} 与 \\section{GPT-4、Claude}。"
+    out = cjk_punct_macro_break_fix(src)
+    assert "GPT-4、\\hskip 0pt\\relax Claude" in out
+    assert "Claude、\\hskip 0pt\\relax3DGS" in out
+    assert "3DGS、\\hskip 0pt\\relax\\texttt{Qwen}" in out
+    # 标题 PDF 字符串参数区不注入
+    assert "\\section{GPT-4、Claude}" in out
+    # 幂等
+    assert cjk_punct_macro_break_fix(out) == out
