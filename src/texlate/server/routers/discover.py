@@ -181,7 +181,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
                 params={
                     "sort": sort,
                     "interval": interval,
-                    "pageNum": str(page),
+                    "pageNum": str(page - 1),
                     "pageSize": str(page_size),
                 },
             )

@@ -357,7 +357,15 @@ class TestUnit:
                                     "llm_translate_trackers": [
                                         {"has_error": True, "error_message": "b2"}
                                     ]
-                                }
+                                },
+                                {
+                                    "llm_translate_trackers": [
+                                        {
+                                            "has_error": False,
+                                            "fallback_to_translate": True,
+                                        }
+                                    ]
+                                },
                             ]
                         }
                     ],
@@ -366,11 +374,11 @@ class TestUnit:
             encoding="utf-8",
         )
         res = bd.assess_tracking(w, "paper")
-        assert res["total"] == 3  # noqa: PLR2004 -- tracker 计数
-        assert res["errors"] == 2  # noqa: PLR2004
+        assert res["total"] == 3  # noqa: PLR2004 -- 按段计数（首段重试恢复，另两段各终态报错/回退）
+        assert res["errors"] == 1
         assert res["fallbacks"] == 1
         assert res["tracking_found"] is True
-        assert res["error_samples"] == ["boom", "b2"]
+        assert res["error_samples"] == ["b2"]
 
     def test_tracking_paths_part_fallback(self, tmp_path: Path) -> None:
         w = tmp_path / "w"

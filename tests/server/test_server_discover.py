@@ -169,7 +169,7 @@ class TestFeed:
         assert calls[0][1] == {
             "sort": "Hot",
             "interval": "7 Days",
-            "pageNum": "1",
+            "pageNum": "0",
             "pageSize": "30",
         }
         # 同键二次命中缓存——不再打上游
@@ -182,7 +182,7 @@ class TestFeed:
     ) -> None:
         calls = _stub_ax(monkeypatch, {"/papers/v3/feed": _Resp(200, {"items": []})})
         client.get("/api/discover/feed", params={"page": 500})
-        assert calls[0][1]["pageNum"] == "100"
+        assert calls[0][1]["pageNum"] == "99"
 
     def test_upstream_5xx(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch

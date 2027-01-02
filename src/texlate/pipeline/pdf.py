@@ -252,15 +252,18 @@ def _count_trackers(data: dict[str, Any], samples: list[str]) -> tuple[int, int,
     for section in ("page", "cross_page", "cross_column"):
         for page in _iter_dicts(data.get(section)):
             for para in _iter_dicts(page.get("paragraph")):
-                for t in _iter_dicts(para.get("llm_translate_trackers")):
-                    total += 1
-                    if t.get("has_error"):
-                        errors += 1
-                        msg = str(t.get("error_message") or "").strip()
-                        if msg and len(samples) < _MAX_ERROR_SAMPLES:
-                            samples.append(msg[:200])
-                    if t.get("fallback_to_translate"):
-                        fallbacks += 1
+                trackers = list(_iter_dicts(para.get("llm_translate_trackers")))
+                if not trackers:
+                    continue
+                total += 1
+                last = trackers[-1]
+                if last.get("has_error"):
+                    errors += 1
+                    msg = str(last.get("error_message") or "").strip()
+                    if msg and len(samples) < _MAX_ERROR_SAMPLES:
+                        samples.append(msg[:200])
+                if last.get("fallback_to_translate"):
+                    fallbacks += 1
     return total, errors, fallbacks
 
 
