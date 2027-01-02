@@ -1,24 +1,30 @@
 # Changelog
 
-格式遵 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵 [SemVer](https://semver.org/lang/zh-CN/)。
+格式遵 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵 [SemVer](https://semver.org/lang/zh-CN/)。发版时从 `git log` 提炼面向用户的本版段落，`release.yml` 会自动截取对应 `## [X.Y.Z]` 作为 GitHub Release Notes。
 
-## [Unreleased]
+## [0.2.0] - 2027-01-02
 
-### Added
+### 安装与首次上手
 
-- TeX 译稿支持离线重建和原子发布。升级历史论文库时请先[核对旧稿](docs/upgrade-guide/v0.1.1/revisions/guide.md)。
-- Flash 使用精简上下文和段内公式、引文提示。新增 Hy-MT3 本地翻译协议。
-- 新构建的 PDF 保留源码引用键与两侧实际落点。阅读器按修订刷新文档和选区。
-- 新增实验性 `texlate oxide` 命令，可从 TeX 工程和已交付的双语块离线导出 HTML。
-- arXiv LaTeX 源码经段落翻译后由 hjfy-pdflatex 编译为双语 PDF。
-- 分发三通道：PyPI wheel（内置 SPA，`uv tool install texlate` 即用）、ghcr 双架构镜像、Zotero xpi（Releases + update feed 自更新）。
-- CLI 命令包括 `fetch`/`parse`/`run`/`web`/`export`/`share`/`doctor`/`version`/`tools`。
-- `run --server` 瘦客户端、`share pack/unpack` 内容寻址译文共享包、`export` EPUB/DOCX 双语插译。
-- fixloop 编译修复引擎：262 条规则 / 121 类错误。
-- Web 阅读器：双语对照句级对位、滚动同步、引用悬浮卡、暗色图元级改色。
-- `TEXLATE_MODE=server` 多用户部署形态（`X-Texlate-Key` 鉴权 + 配额 + 保留期清扫）。
+- 新增 `compose.yml` 与首页内联 `ReadinessBar` 引导：检查编译器、基础 TeX 宏包与模型凭据，支持一键安装 `hjfy-pdflatex`、配置预设渠道（含回环无 Key 本地模型如 Ollama/vLLM）并先探后存；`texlate web` 在交互终端自动打开浏览器并打印环境摘要。
+- 新增 `texlate doctor --fix`（幂等修复数据目录与托管 `hjfy-pdflatex`，按操作系统给出安装命令）、`texlate channels add`；`texlate export` 统一复用 `channels.json`。
+- 重写 `README.md`、`README_EN.md` 与 `docs/guide/quickstart.md`。
+- 修复最新 PyPI `typer>=0.30` 移除 `TyperPath` 与 `click_type=` 导致新装 CLI 启动崩溃的问题，统一改为兼容 `parser=`。
 
-### Notes
+### 翻译、编译与架构
 
-- server 依赖（fastapi/uvicorn/sse-starlette/python-multipart）在 core——无 extras 面，`uvx texlate web` 裸装即用。
-- BabelDOC sidecar 不随发布物分发（AGPL 进程边界），PDF 上传通路需另行 `pipx install babeldoc`。
+- 支持离线译稿修订与原子发布（`revision.json`）：换引擎重建可复用已验证译文；支持本地 Hy-MT3 协议与 Flash 渠道固定路由，本地模式绝不回退云端模型。
+- 全量完成 Phase 4 架构重构并瘦身仓库：退役 `pymupdf` 与旧三区评测内核（`bench/` 精简为无核脚本套件）、解散 `tools/`、移除未调用的 `GET /api/discover/og/{arxiv_id}` 路由。
+- 新增实验性 `texlate oxide` 命令（Linux x86_64），可从 TeX 工程与已交付 `dual.json` 离线导出双语 HTML。
+
+### Web 阅读器与发现页
+
+- 全新语义 Design Token 与 8 套明暗主题（新增 One Dark Pro），刷新四大核心页并懒加载 Discover / Settings 样式；全局 `<select>` 默认启用 `base-select` 定制弹层皮肤，修复部分下拉框退回原生样式的问题。
+- 统一引用卡片与 `bib` 解析（`UsagesCard` 按需提取与高亮、`CiteCard` / `RefsPanel` 协同交互），新增双指缩放、图表点击放大灯箱、arXiv ID 自动识别与返回栈、单行论文库与 `v*` 多版本切换。
+- 优化快速滚动白屏与首屏加载性能，引入 `geomap v2` 句级对位与更干净的 LaTeX / 多语言文本复制；加固 alphaXiv Discover 分页与错误兜底。
+
+### 破坏性变更与升级提示
+
+- **Docker 镜像默认模式改为安全的 `TEXLATE_MODE=server`**（避免误暴露无鉴权端口）；单机开箱请使用 `compose.yml` 或显式传入 `-p 127.0.0.1:8765:8765 -e TEXLATE_MODE=local -e TEXLATE_TRUST_PRIVATE_PEER=1`。
+- 移除 `pymupdf` 可选依赖与 `/api/health` 中对应的死字段，移除 `GET /api/discover/og/{arxiv_id}`；升级历史论文库前请先阅读 [v0.1.1 迁移指南](docs/upgrade-guide/v0.1.1/revisions/guide.md)。
+- `uv.lock` 清除硬编码镜像源、`onnxruntime` 与 `numpy`，仅依赖官方 PyPI（国内网络可用临时环境变量 `UV_DEFAULT_INDEX`）。
