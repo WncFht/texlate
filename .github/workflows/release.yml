@@ -26,7 +26,8 @@ jobs:
         with:
           fetch-depth: 0 # 保留历史 v* tag 以生成 Full Changelog compare 链接
 
-      # tag 必须与 pyproject + zotero/package.json 同版号，且 CHANGELOG.md 须有对应段落。
+      # tag 须与 pyproject + zotero/package.json 同版号，
+      # 且 CHANGELOG.md 须有对应段落。
       - name: tag ↔ version 一致性断言与 Release Notes 提取
         run: |
           TAG="${GITHUB_REF_NAME#v}"
