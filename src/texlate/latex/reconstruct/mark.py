@@ -8,8 +8,8 @@ from functools import cache
 from typing import TYPE_CHECKING
 
 from texlate.core.texscan import mask_tex
+from texlate.latex.argspec import ArgRole, ParamKind
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
-from texlate.latex.macro_table import parse_argspec
 from texlate.latex.reconstruct.math_mark import (
     TLXM_CLOSE_RX,
     TLXM_INNER_RX,
@@ -17,20 +17,16 @@ from texlate.latex.reconstruct.math_mark import (
 )
 from texlate.latex.tables import (
     ACCENT_CHARS,
-    CHUNK_ARG_NAMES,
-    CHUNK_ARG_SPEC,
-    CITE_NAMES,
-    PROTECT_NAMES,
-    REF_NAMES,
-    TRANSPARENT_HEAD_SPEC,
-    TRANSPARENT_NAMES,
-    argspec_tables,
+    REGISTRY,
+    CmdFlags,
+    EnvFlags,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from texlate.latex.model import ArgspecEntry, ScanResult
+    from texlate.latex.argspec import ArgSpecIR
+    from texlate.latex.model import ScanResult
 
 TLXS_OPEN_RX = re.compile(r"\\TlxSB\{(\d+)\}")
 _TLXS_CLOSE_RX = re.compile(r"\\TlxSE\{\}")
@@ -39,121 +35,15 @@ SEQ_MARK_RX = re.compile(
     r"(?:\\TlxSB\{\d+\}|\\TlxSE\{\}|\\TlxMB\{\d+\}|\\Tlx(?:ME|DE)\{\d+\}|\\TlxDM\{\d+\})"
 )
 
-# soul/ulem 族逐 token 重扫参数，whatsit 进参会编译失败
-_MARK_SOUL_CS = frozenset(
-    {
-        "ul",
-        "hl",
-        "sout",
-        "xout",
-        "dashuline",
-        "dotuline",
-        "uline",
-        "uwave",
-        "st",
-        "caps",
-        "so",
-        "letterspace",
-        "markoverwith",
-    }
-)
-
-_MARK_NONTEXT_EXTRA = frozenset(
-    {
-        "addvspace",
-        "documentclass",
-        "email",
-        "glossary",
-        "hspace",
-        "hyphenation",
-        "include",
-        "includeonly",
-        "input",
-        "nolinkurl",
-        "RequirePackage",
-        "usepackage",
-        "vspace",
-    }
-)
-
+# 全部集合直读 REGISTRY（零副本表）
+_MARK_SOUL_CS = frozenset(n.lower() for n in REGISTRY.cmds_with(CmdFlags.SOUL))
 _MARK_NONTEXT_CS = frozenset(
-    name.lower()
-    for name in (CITE_NAMES | REF_NAMES | PROTECT_NAMES | _MARK_NONTEXT_EXTRA)
+    n.lower() for n in REGISTRY.cmds_with(CmdFlags.NONTEXT_MARK)
 )
-
-_MARK_ALIGN_ENVS = frozenset(
-    {
-        "tabular",
-        "tabularx",
-        "tabulary",
-        "tabu",
-        "longtabu",
-        "tblr",
-        "longtblr",
-        "talltblr",
-        "longtable",
-        "xltabular",
-        "deluxetable",
-        "planotable",
-        "tabbing",
-        "supertabular",
-        "xtabular",
-        "ltablex",
-        "nicetabular",
-        "nicetabularx",
-        "nicearray",
-        "sidewaystable",
-        "ctable",
-        "array",
-        "matrix",
-        "pmatrix",
-        "bmatrix",
-        "vmatrix",
-        "smallmatrix",
-        "cases",
-        "dcases",
-        "rcases",
-        "drcases",
-        "blockarray",
-        "aligned",
-        "alignedat",
-        "gathered",
-        "split",
-        "flalign",
-        "alignat",
-        "ieeeeqnarray",
-        "dmath",
-    }
-)
-
-_MARK_MOVING_CTX = frozenset(
-    {
-        "section",
-        "subsection",
-        "subsubsection",
-        "paragraph",
-        "subparagraph",
-        "chapter",
-        "part",
-        "sect",
-        "subsect",
-        "caption",
-        "subcaption",
-        "subcaptionbox",
-        "captionof",
-        "tablecaption",
-        "addcontentsline",
-        "title",
-        "subtitle",
-        "author",
-        "thanks",
-        "markboth",
-        "markright",
-    }
-)
-
+_MARK_ALIGN_ENVS = frozenset(n.lower() for n in REGISTRY.envs_with(EnvFlags.ALIGN))
+_MARK_MOVING_CTX = frozenset(n.lower() for n in REGISTRY.cmds_with(CmdFlags.MOVING_CTX))
 _MARK_SKIP_CTX = frozenset(
-    {"intertext", "shortintertext", "pdfbookmark", "index", "glossary"}
+    n.lower() for n in REGISTRY.cmds_with(CmdFlags.SKIP_MARK_CTX)
 )
 
 _MARK_ROW_HEAD_RX = re.compile(
@@ -213,122 +103,42 @@ def in_env_args(tail: str) -> bool:
     return end == len(tail)
 
 
-_MARK_PRIMITIVE_SPECS: dict[str, tuple[str, ...]] = {
-    "begin": ("nontext",),
-    "end": ("nontext",),
-    "dfrac": ("nontext", "nontext"),
-    "tfrac": ("nontext", "nontext"),
-    "binom": ("nontext", "nontext"),
-    "dbinom": ("nontext", "nontext"),
-    "tbinom": ("nontext", "nontext"),
-    "overset": ("nontext", "nontext"),
-    "underset": ("nontext", "nontext"),
-    "substack": ("nontext",),
-    "bm": ("nontext",),
-    "glossary": ("nontext",),
-    "addvspace": ("nontext",),
-    "addcontentsline": ("nontext", "nontext", "text"),
-    "addtocontents": ("nontext", "text"),
-    "includepdf": ("opt", "nontext"),
-    "include": ("opt", "nontext"),
-    "address": ("opt", "nontext"),
-    "addtocounter": ("nontext", "nontext"),
-    "addtolength": ("nontext", "nontext"),
-    "affiliation": ("nontext",),
-    "author": ("opt", "text"),
-    "date": ("opt", "text"),
-    "documentclass": ("opt", "nontext"),
-    "email": ("opt", "nontext"),
-    "footnotemark": ("opt",),
-    "hspace": ("nontext",),
-    "inst": ("nontext",),
-    "institute": ("nontext",),
-    "item": ("opt",),
-    "linebreak": ("opt",),
-    "markboth": ("nontext",),
-    "markright": ("nontext",),
-    "newcounter": ("nontext", "opt"),
-    "newtheorem": ("nontext", "opt", "nontext", "opt"),
-    "nopagebreak": ("opt",),
-    "orcid": ("nontext",),
-    "pagebreak": ("opt",),
-    "pagenumbering": ("nontext",),
-    "pagestyle": ("nontext",),
-    "preprintnumber": ("nontext",),
-    "publishedin": ("nontext",),
-    "recdate": ("nontext",),
-    "requirepackage": ("opt", "nontext"),
-    "setcounter": ("nontext", "nontext"),
-    "setlength": ("nontext", "nontext"),
-    "tableofcontents": ("opt",),
-    "thispagestyle": ("nontext",),
-    "usepackage": ("opt", "nontext"),
-    "vspace": ("nontext",),
-}
-
-_TRANSPARENT_HEAD_NO_TEXT = frozenset(
-    {
-        "titleformat",
-        "titlespacing",
-        "titlelabel",
-        "titleclass",
-        "titlecontents",
-        "usebox",
-    }
-)
-
-_TRANSPARENT_NO_SPEC = frozenset(
-    {
-        "noindent",
-        "textcircled",
-        "textquote",
-        "textsubscript",
-        "textsuperscript",
-    }
-)
-
-_ACCENT_LOWER = frozenset(c.lower() for c in ACCENT_CHARS)
-
-
-@cache
-def _argspec_lower() -> dict[str, ArgspecEntry]:
-    macros, _envs = argspec_tables()
-    return {k.lower(): v for k, v in macros.items()}
-
-
-def _spec_from_argspec_list(
-    specs: list, text_indices: set[int]
+def _spec_roles_from_ir(
+    spec: ArgSpecIR, *, force_nontext: bool = False
 ) -> tuple[str, ...] | None:
     out: list[str] = []
-    for i, s in enumerate(specs):
-        if s.kind in ("o", "O"):
+    for p in spec:
+        if p.kind is ParamKind.OPT:
             out.append("opt")
-        elif s.kind in ("m", "v", "n"):
-            out.append("text" if i in text_indices else "nontext")
-    return tuple(out) if out else None
+        elif p.kind in (ParamKind.MAND, ParamKind.VERB, ParamKind.NAME):
+            out.append(
+                "text"
+                if not force_nontext and p.role in (ArgRole.TEXT, ArgRole.OPT_TEXT)
+                else "nontext"
+            )
+    return tuple(out) or None
 
 
 @cache
-def _mark_arg_spec(name: str) -> tuple[str, ...] | None:
-    key = name.rstrip("*").lower()
-    result: tuple[str, ...] | None = None
-    if key in _MARK_PRIMITIVE_SPECS:
-        result = _MARK_PRIMITIVE_SPECS[key]
-    elif key in TRANSPARENT_HEAD_SPEC:
-        head = _spec_from_argspec_list(TRANSPARENT_HEAD_SPEC[key], set()) or ()
-        out = (*head, "text") if key not in _TRANSPARENT_HEAD_NO_TEXT else head
-        result = out or None
-    elif key in CHUNK_ARG_NAMES:
-        spec_s, tidx = CHUNK_ARG_SPEC.get(key, ("om", 1))
-        result = _spec_from_argspec_list(parse_argspec(spec_s), {tidx})
-    elif key in TRANSPARENT_NAMES and key not in _TRANSPARENT_NO_SPEC:
-        result = ("text",)
-    elif (entry := _argspec_lower().get(key)) is not None and entry.signature:
-        text_idx = {i for i, r in enumerate(entry.arg_roles) if r == "text"}
-        result = _spec_from_argspec_list(parse_argspec(entry.signature), text_idx)
-    elif key in _ACCENT_LOWER:
-        result = ("nontext",)
-    return result
+def _mark_arg_spec(name: str) -> tuple[str, ...] | None:  # noqa: PLR0911 -- 规格派生分派
+    key = name.rstrip("*")
+    if key in ACCENT_CHARS:
+        return ("nontext",)
+    entry = REGISTRY.lookup_cmd_ci(key)
+    if entry is not None:
+        flags = entry.flags
+        if CmdFlags.HEAD_SPEC in flags:
+            head = _spec_roles_from_ir(entry.spec, force_nontext=True) or ()
+            out = (*head, "text") if CmdFlags.TRANSPARENT in flags else head
+            return out or None
+        if CmdFlags.NO_SPEC_TRANS in flags:
+            return None
+        if entry.spec:
+            return _spec_roles_from_ir(entry.spec)
+        if CmdFlags.TRANSPARENT in flags:
+            return ("text",)
+        return None
+    return None
 
 
 _MARK_CS_TAIL_RX = re.compile(r"\\(?:[a-zA-Z@]+\*?|[^\s])")

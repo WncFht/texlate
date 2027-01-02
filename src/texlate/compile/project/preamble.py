@@ -10,13 +10,12 @@ from typing import TYPE_CHECKING, Final, Literal
 from texlate.compile.contracts import apply_edits, group_end
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
-    DEAD_ENVS,
     DOCCLASS_RX,
-    VERBATIM_ENVS,
     TexMask,
     iter_depth,
     iter_depth0,
 )
+from texlate.latex.tables import REGISTRY, EnvFlags
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -37,7 +36,7 @@ __all__ = [
 # 遮盖视图会抹平逐字 opener，行尾探测须查原文
 _ENV_OPEN_RE: Final = re.compile(
     r"\\begin\s*\{(?:"
-    + "|".join(re.escape(e) for e in sorted(VERBATIM_ENVS | DEAD_ENVS))
+    + "|".join(re.escape(e) for e in sorted(REGISTRY.envs_with(EnvFlags.OPAQUE_BODY)))
     + r")\}"
 )
 _DOCCLASS_SCAN_LIMIT: Final = 4000

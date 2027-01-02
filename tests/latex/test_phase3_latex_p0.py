@@ -11,7 +11,7 @@ r"""Phase 3 Track 1（LaTeX 侧）P0 回归与高 ROI arXiv 保真单测。
 from __future__ import annotations
 
 from texlate.latex.api import parse_tex
-from texlate.latex.model import ArgSpec
+from texlate.latex.argspec import ArgParam, ParamKind
 from texlate.latex.mouth import Mouth, Tok
 from texlate.latex.reconstruct import (
     cjk_glue_fix,
@@ -24,7 +24,7 @@ from texlate.latex.reconstruct import (
 from texlate.latex.reconstruct.mark import _pending_arg, _pending_opt_arg
 from texlate.latex.segmenter import Segmenter
 from texlate.latex.segmenter.common import _ListSource
-from texlate.latex.tables import PROTECTED_ENVS, argspec_lookup, argspec_lookup_env
+from texlate.latex.tables import PROTECTED_ENVS, REGISTRY
 
 # ---------------------------------------------------------------- P0 #1: emit / fix / core / mark
 
@@ -187,7 +187,9 @@ def test_args_tok_delimited_d_r_stops_at_eol_par() -> None:
         Tok("other", ")", (0, 4, 5)),
     ]
     src = _ListSource(toks)
-    args, end = seg._args_tok(src, 0, [ArgSpec("r", "()")], 0)  # noqa: SLF001
+    args, end = seg._args_tok(  # noqa: SLF001
+        src, 0, [ArgParam(ParamKind.DELIM_REQ, open_ch="(", close_ch=")")], 0
+    )
     assert args == []
     assert end == 0
     # 全部 token 应按原序退回流中
@@ -204,12 +206,12 @@ def test_tcolorbox_mdframed_longtblr_talltblr_subfloat() -> None:
     """新增 ``tcolorbox``/``mdframed``/``longtblr``/``talltblr``/``subfloat`` 解析保真。"""
     assert "longtblr" in PROTECTED_ENVS
     assert "talltblr" in PROTECTED_ENVS
-    assert argspec_lookup_env("tcolorbox") is not None
-    assert argspec_lookup_env("mdframed") is not None
-    sf = argspec_lookup("subfloat")
+    assert REGISTRY.lookup_env("tcolorbox") is not None
+    assert REGISTRY.lookup_env("mdframed") is not None
+    sf = REGISTRY.lookup_cmd("subfloat")
     assert sf is not None
-    assert sf.signature == "o o m"
-    assert sf.arg_roles == ("opt-text", "opt-text", "skip")
+    assert [p.kind.value for p in sf.spec] == ["o", "o", "m"]
+    assert [p.role.value for p in sf.spec] == ["opt-text", "opt-text", "skip"]
     assert sf.policy == "chunk-arg"
 
     tcb_src = (

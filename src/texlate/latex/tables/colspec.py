@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from texlate.latex.tables.scan import CS_RX
+_CS_RX = re.compile(r"\\[a-zA-Z@]+\*?|\\[^a-zA-Z]")
 
 # 不剥 *{n} 计数组，保持 star 重复型可解卷
 _COLSPEC_GROUP_RX = re.compile(r"(?<!\*)\{[^{}]*\}")
@@ -15,7 +15,7 @@ _COLSPEC_CHARS = _COLSPEC_COLS | frozenset("|><@!*.,:;-+= \t0123456789")
 
 def looks_like_colspec(content: str) -> bool:
     r"""判断 ``{...}`` 是否形似表格列型前导。"""
-    s = CS_RX.sub("", content)
+    s = _CS_RX.sub("", content)
     while True:
         # 须先解卷 *{n}{spec}，否则外层剥组会先吞掉 spec
         s2 = _COLSPEC_STAR_RX.sub(r"\1", s)

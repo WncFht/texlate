@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import texlate.latex.tables as _tables
 from texlate.latex.gullet import MacroDef
-from texlate.latex.model import ArgSpec, PhType, ScanWarning, match_brace
+from texlate.latex.model import PhType, ScanWarning, match_brace
 from texlate.latex.segmenter.args.chunk import _ArgsChunk
 from texlate.latex.segmenter.args.prose import _PROSE_BLOCK_NAMES
 from texlate.latex.segmenter.common import (
@@ -412,22 +412,9 @@ class _ArgsHandlers(_ArgsChunk):
 
     def _handle_opaque_macro(self, t: Tok, src: TokenSource, m: object) -> None:
         fid, _a, b = t.pos
-        gspec = [
-            ArgSpec("m")
-            if a.kind == "m"
-            else ArgSpec("o")
-            if a.kind == "o"
-            else ArgSpec("s")
-            if a.kind == "star"
-            else ArgSpec("e", delim="".join(x.text for x in a.delim))
-            if a.kind == "e"
-            else ArgSpec("u", delim_toks=tuple(a.delim))
-            if a.kind == "delim" and a.delim
-            else ArgSpec("g")
-            if a.kind == "until_group"
-            else ArgSpec("b")
-            for a in getattr(m, "spec", [])
-        ]
+        gspec = (
+            list(m.spec) if isinstance(m, MacroDef) else list(getattr(m, "spec", ()))
+        )
         args, end = self._args_tok(src, fid, gspec, b, allow_single_token=True)
         # 宏体尾为 key-arg cs 时继续吸收调用点 {key}，防泄漏进可译面
         ka = self._keyarg_tail(m, src)
@@ -498,7 +485,7 @@ class _ArgsHandlers(_ArgsChunk):
                     self._cover_ph(fid, fe_end, PhType.CMD, gap=t)
                     self._skip_past(src, fid, fe_end)
                     return
-            e = _tables.argspec_lookup(nm)
+            e = _tables.REGISTRY.fallback_cmd(nm)
             if e is not None:
                 self._handle_argspec_cs(t, src, e)
                 return

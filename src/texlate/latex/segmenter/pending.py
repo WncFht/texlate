@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 import texlate.latex.tables as _tables
+from texlate.latex.argspec import ParamKind
 from texlate.latex.model import (
     ScanWarning,
     Span,
@@ -46,7 +47,6 @@ from .common import (
     TokenSource,
     _accent_cs,
     _call_slots,
-    _chunk_spec_cached,
     _cite_ref_type,
     _cond_slots,
     _inline_lit_cs,
@@ -198,7 +198,17 @@ class _Pending(_GrpScan):
                     break
                 continue
             if s.startswith("d") and len(s) == _SLOT_PAIR_LEN:
-                if x.kind != "cs" and x.text == s[1]:
+                if s[1:] == "{}":
+                    if x.kind == "lbrace":
+                        grp = self._pull_group(src, x, brace=True, fid=fid)
+                        if grp is None:
+                            unpull()
+                            break
+                        pulled.extend(grp)
+                        committed = len(pulled)
+                    else:
+                        unpull(x)
+                elif x.kind != "cs" and x.text == s[1]:
                     seq, closer = _pull_delim_pair(src, x, s[2], fid=fid)
                     if closer is None:
                         src.unread(seq)
@@ -264,7 +274,13 @@ class _Pending(_GrpScan):
 
         for ai, a in enumerate(spec):
             kind = a.kind
-            if kind in ("m", "o"):
+            if kind in (
+                ParamKind.MAND,
+                ParamKind.OPT,
+                ParamKind.DELIM_OPT,
+                ParamKind.DELIM_REQ,
+                ParamKind.OPT_GROUP,
+            ):
                 if ai == 0 and cont is not None and cont[0] == "grp":
                     _tag, c_brace, c_depth, *c_rest = cont
                     hit0 = self._absorb_grp_tail(
@@ -284,7 +300,7 @@ class _Pending(_GrpScan):
                 if x is None:
                     unpull()
                     break
-                if kind == "m":
+                if kind is ParamKind.MAND:
                     if x.kind == "lbrace":
                         grp = self._pull_group(src, x, brace=True, fid=fid)
                         if grp is None:
@@ -299,29 +315,46 @@ class _Pending(_GrpScan):
                         pulled.append(x)
                         committed = len(pulled)
                     continue
-                if x.kind == "other" and x.text == "[":
-                    grp = self._pull_group(src, x, brace=False, fid=fid)
-                    if grp is None:
+                op = a.open_ch or "["
+                cl = a.close_ch or "]"
+                if (op, cl) in (("{", "}"), ("[", "]")):
+                    if x.kind == ("lbrace" if op == "{" else "other") and x.text == op:
+                        grp = self._pull_group(src, x, brace=op == "{", fid=fid)
+                        if grp is None:
+                            unpull()
+                            break
+                        pulled.extend(grp)
+                        committed = len(pulled)
+                    else:
+                        unpull(x)
+                        if kind is ParamKind.DELIM_REQ:
+                            break
+                elif x.kind != "cs" and x.text == op:
+                    dtoks, closer = _pull_delim_pair(src, x, cl, fid=fid)
+                    if closer is None:
+                        src.unread(dtoks)
                         unpull()
                         break
-                    pulled.extend(grp)
+                    pulled.extend(dtoks)
                     committed = len(pulled)
                 else:
                     unpull(x)
+                    if kind is ParamKind.DELIM_REQ:
+                        break
                 continue
-            if kind == "star":
+            if kind in (ParamKind.STAR, ParamKind.TEST):
                 x = peek()
                 if x is None:
                     unpull()
                     break
-                if x.kind == "other" and x.text == "*":
+                if x.kind == "other" and x.text == (a.test_ch or "*"):
                     pulled.append(x)
                     committed = len(pulled)
                 else:
                     unpull(x)
                 continue
-            if kind == "e" and a.delim:
-                rest = list(dict.fromkeys(d.text for d in a.delim))
+            if kind is ParamKind.EMBEL and a.embel_chars:
+                rest = list(dict.fromkeys(a.embel_chars))
                 if ai == 0 and cont is not None and cont[0] == "e-arg":
                     e_arg_tail()
                 while rest:
@@ -337,7 +370,7 @@ class _Pending(_GrpScan):
                     committed = len(pulled)
                     e_arg_tail()
                 continue
-            if kind == "delim" and a.delim:
+            if kind is ParamKind.UNTIL and a.delim_toks:
                 init_seq: list[Tok] = (
                     list(cont[1])
                     if ai == 0 and cont is not None and cont[0] == "delim"
@@ -351,7 +384,7 @@ class _Pending(_GrpScan):
                         break
                 dtoks, matched = _pull_delim_seq(
                     src,
-                    a.delim,
+                    list(a.delim_toks),
                     _pull_brace,
                     first=first_d,
                     initial_seq=init_seq,
@@ -365,7 +398,7 @@ class _Pending(_GrpScan):
                 pulled.extend(dtoks)
                 committed = len(pulled)
                 continue
-            if kind == "until_group":
+            if kind is ParamKind.UNTIL_GROUP:
                 x = peek()
                 if x is None:
                     unpull()
@@ -413,11 +446,10 @@ class _Pending(_GrpScan):
         return self._keyarg_tail(m2, src, depth + 1)
 
     def _cite_ref_mand(self: Segmenter, name: str) -> int:
-        e = _tables.argspec_lookup(name)
-        if e is None or not e.signature:
+        e = _tables.REGISTRY.lookup_cmd(name)
+        if e is None or not e.spec:
             return 1
-        spec = _chunk_spec_cached(e.signature)
-        return max(1, sum(1 for s in spec if s.kind in ("m", "v", "n")))
+        return max(1, sum(1 for s in e.spec if s.kind in ("m", "v", "n")))
 
     def _pend_spec_of(  # noqa: C901, PLR0911, PLR0912, PLR0915 -- mirrors _group_surface slot dispatch
         self: Segmenter, name: str, src: TokenSource
@@ -448,9 +480,9 @@ class _Pending(_GrpScan):
         if getattr(m, "kind", "") in ("env_begin", "env_end"):
             return None, ""
         if name in CHUNK_ARG_NAMES:
-            spec_s, tidx = CHUNK_ARG_SPEC.get(name, ("om", 1))
+            spec_ir, tidx = CHUNK_ARG_SPEC[name]
             slots = ["s"]
-            for s2 in _chunk_spec_cached(spec_s)[:tidx]:
+            for s2 in spec_ir[:tidx]:
                 sl = _pend_slot_of(s2)
                 if sl is None:
                     break
@@ -484,19 +516,17 @@ class _Pending(_GrpScan):
             return cast("MacroDef", m), ""
         if name in PAIR_BLOCK_ALL:
             return None, ""
-        if m is None and name in TRANSPARENT_NAMES and name != "footnotemark":
+        if m is None and name in TRANSPARENT_NAMES:
             return None, ""
-        if m is None and name == "footnotemark":
-            return ["o"], ""
-        e = _tables.argspec_lookup(name) if m is None else None
+        e = _tables.REGISTRY.fallback_cmd(name) if m is None else None
         if e is not None:
             if e.policy in ("literal", "transparent"):
                 return None, ""
-            spec2 = _chunk_spec_cached(e.signature)
+            spec2 = list(e.spec)
             if e.policy == "chunk-arg":
                 slots: list[str] = []
-                for si, s2 in enumerate(spec2):
-                    role = e.arg_roles[si] if si < len(e.arg_roles) else "skip"
+                for s2 in spec2:
+                    role = s2.role.value
                     if role in ("text", "opt-text"):
                         break
                     sl = _pend_slot_of(s2)

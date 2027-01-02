@@ -14,9 +14,8 @@ from conftest import ART, BEAMER
 from texlate.latex import parse_tex, reconstruct
 from texlate.latex.model import ScanResult
 from texlate.latex.tables import (
-    argspec_lookup,
-    argspec_lookup_env,
-    argspec_tables,
+    REGISTRY,
+    CmdFlags,
 )
 
 
@@ -25,19 +24,17 @@ def scan(body: str, preamble: str = "", doc: str = ART) -> ScanResult:
 
 
 def test_loader_tables() -> None:
-    r"""``argspec_tables`` 装载静态数据 → ``(macros, envs)`` 条目字段齐全。"""
-    macros, envs = argspec_tables()
-    assert len(macros) == 1493  # noqa: PLR2004 — 迁移基线规模钉
-    assert len(envs) == 267  # noqa: PLR2004
-    assert sum(1 for e in macros.values() if e.policy == "literal") == 1086  # noqa: PLR2004
+    r"""``REGISTRY`` 装载内建与去阴影 CTAN 静态数据且条目字段齐全。"""
+    macros, envs = REGISTRY.commands, REGISTRY.envs
+    assert len(macros) == 1984  # noqa: PLR2004
+    assert len(envs) == 364  # noqa: PLR2004
     frametitle = macros["frametitle"]
-    assert frametitle.package == "beamer"
     assert frametitle.policy == "chunk-arg"
-    assert frametitle.signature == "d<> o m"
-    assert frametitle.arg_roles == ("skip", "opt-text", "text")
+    assert [p.kind.value for p in frametitle.spec] == ["d", "o", "m"]
+    assert [p.role.value for p in frametitle.spec] == ["skip", "opt-text", "text"]
     frame = envs["frame"]
     assert frame.body_role == "text"
-    assert frame.arg_roles[-2:] == ("text", "text")
+    assert [p.role.value for p in frame.spec[-2:]] == ["text", "text"]
 
 
 def test_lookup_ungated() -> None:
@@ -45,15 +42,15 @@ def test_lookup_ungated() -> None:
 
     per-file ``pkgs`` 查不到跨文件导言包——体文件 ``\\crefrange`` 在
     门控下必假阴。用户 ``\\newcommand``/``\\newenvironment`` 撞名由
-    调用方 reg 先短路（主流 ``_handle_unknown_cs`` 仅 ``m is None``
-    查表、``_argspec_env`` 先查 ``reg``），到不了表签名。
+    调用方 reg 先短路。
     """
-    assert argspec_lookup("frametitle") is not None
-    assert argspec_lookup("multicolumn") is not None
-    # 硬编码族已覆盖的命令从 argspec 表裁剪，由族表直接截获
-    assert argspec_lookup("section") is None
-    assert argspec_lookup_env("dcases") is not None
-    assert argspec_lookup("pageref") is not None
+    assert REGISTRY.lookup_cmd("frametitle") is not None
+    assert REGISTRY.lookup_cmd("multicolumn") is not None
+    sec = REGISTRY.lookup_cmd("section")
+    assert sec is not None
+    assert CmdFlags.CHUNK_ARG in sec.flags
+    assert REGISTRY.lookup_env("dcases") is not None
+    assert REGISTRY.lookup_cmd("pageref") is not None
 
 
 def test_ungated_cmd_uses_signature() -> None:

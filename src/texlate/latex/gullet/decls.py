@@ -7,11 +7,13 @@ from typing import (
     TYPE_CHECKING,
 )
 
-from texlate.latex.macro_table import (
-    scan_xparse,
+from texlate.latex.argspec import (
+    ArgParam,
+    ArgSpecIR,
+    ParamKind,
+    compile_xparse,
 )
 from texlate.latex.mouth import (
-    Mouth,
     Tok,
 )
 from texlate.latex.tables import (
@@ -23,7 +25,6 @@ from .defcmd import (
 )
 from .entries import (
     Alias,
-    Arg,
     EnvDef,
     IfCond,
     IfSetter,
@@ -72,21 +73,28 @@ class _Decls:
             return 0
 
     @staticmethod
-    def _opt_default_spec(nargs: int | None, default: list[Tok] | None) -> list[Arg]:
+    def _opt_default_spec(nargs: int | None, default: list[Tok] | None) -> ArgSpecIR:
         # N 含可选位
-        spec: list[Arg] = []
+        params: list[ArgParam] = []
         n = nargs or 0
         if default is not None:
-            spec.append(Arg("o", default=default))
+            params.append(
+                ArgParam(
+                    ParamKind.OPT,
+                    open_ch="[",
+                    close_ch="]",
+                    default_toks=tuple(default),
+                )
+            )
             n = max(n - 1, 0)
-        spec.extend(Arg("m") for _ in range(n))
-        return spec
+        params.extend(ArgParam(ParamKind.MAND) for _ in range(n))
+        return ArgSpecIR(tuple(params))
 
     def _register_cmd(  # noqa: PLR0913, PLR0917 -- shared macro registration context
         self: Gullet,
         tag: str,
         mname: str,
-        spec: list[Arg],
+        spec: ArgSpecIR,
         body: list[Tok],
         trig: Tok,
         trace: list[Tok],
@@ -228,7 +236,12 @@ class _Decls:
             return self._def_fail(trig, trace, "newtheorem caption")
         self._read_grouping(trace, "[", "]")
         self.macros.set_env(
-            EnvDef(name=envname, spec=[Arg("o")], caption=cap, kind="theorem")
+            EnvDef(
+                name=envname,
+                spec=ArgSpecIR((ArgParam(ParamKind.OPT, open_ch="[", close_ch="]"),)),
+                caption=cap,
+                kind="theorem",
+            )
         )
         return self._consumed(f"newtheorem:{envname}", trig, trace)
 
@@ -251,7 +264,6 @@ class _Decls:
             mname,
             MacroDef(
                 name=mname,
-                spec=[],
                 body=body,
                 kind="math",
                 src=(trig.pos[0], trig.pos[1], self._trace_end(trace)),
@@ -267,8 +279,15 @@ class _Decls:
         spec_grp = self._read_grouping(trace, "{", "}")
         if spec_grp is None:
             return self._def_fail(trig, trace, "xparse spec")
-        spec = self._parse_xparse(_surface(spec_grp))
-        if spec is None:
+        try:
+            spec = compile_xparse(
+                _surface(spec_grp), cats=self.cats, lex_defaults=True, strict=True
+            )
+        except ValueError:
+            return self._def_fail(trig, trace, "xparse unsupported spec")
+        if any(
+            p.kind in (ParamKind.NAME, ParamKind.VERB, ParamKind.BODY) for p in spec
+        ):
             return self._def_fail(trig, trace, "xparse unsupported spec")
         body = self._read_grouping(trace, "{", "}")
         if body is None:
@@ -282,69 +301,6 @@ class _Decls:
             trace,
             provide=name == "ProvideDocumentCommand",
         )
-
-    def _parse_xparse(  # noqa: C901, PLR0911, PLR0912 -- SpecItem role lowering
-        self: Gullet, s: str
-    ) -> list[Arg] | None:
-        out: list[Arg] = []
-        for it in scan_xparse(s):
-            role = it.role
-            if role == "mand":
-                out.append(Arg("m"))
-            elif role == "opt":
-                out.append(Arg("o"))
-            elif role == "opt_dft":
-                out.append(Arg("o", default=self._lex(it.default or "")))
-            elif role == "dreq_dft":
-                if it.open_c == "":
-                    return None
-                a = Arg("o", open=it.open_c, close=it.close_c)
-                a.default = self._lex(it.default or "")
-                out.append(a)
-            elif role in ("star", "test"):
-                out.append(Arg("star", char=it.char or "*"))
-            elif role in ("dopt", "dopt_dft"):
-                if it.open_c == "":
-                    return None
-                a = Arg("o", open=it.open_c, close=it.close_c)
-                if role == "dopt_dft":
-                    a.default = self._lex(it.default or "")
-                out.append(a)
-            elif role == "dreq":
-                if it.open_c == "":
-                    return None
-                out.append(
-                    Arg(
-                        "literal_match",
-                        delim=[Tok("other", it.open_c, (-1, -1, -1))],
-                    )
-                )
-                out.append(
-                    Arg(
-                        "delim",
-                        delim=[Tok("other", it.close_c, (-1, -1, -1))],
-                    )
-                )
-            elif role == "until":
-                if it.toks is None:
-                    return None
-                out.append(Arg("delim", delim=self._lex(it.toks)))
-            elif role == "ogrp":
-                out.append(Arg("o", open="{", close="}"))
-            elif role == "ugrp":
-                out.append(Arg("until_group"))
-            elif role == "embel":
-                if it.toks is None:
-                    return None
-                out.append(Arg("e", delim=self._lex(it.toks)))
-            elif role == "name":
-                continue
-            else:
-                return None
-        return out
-
-    def _lex(self: Gullet, s: str) -> list[Tok]:
-        return list(Mouth(s, -1, self.cats))
 
     def _do_let(
         self: Gullet, trig: Tok, *, global_: bool = False, head: Tok | None = None

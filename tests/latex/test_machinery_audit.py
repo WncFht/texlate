@@ -21,8 +21,8 @@ from typing import TYPE_CHECKING
 from _segkit import scan_art
 from conftest import chunk_text
 
-from texlate.latex.macro_table import parse_argspec
-from texlate.latex.model import ArgSpec, PieceKind
+from texlate.latex.argspec import ArgParam, ParamKind, compile_xparse
+from texlate.latex.model import PieceKind
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanResult
@@ -213,8 +213,14 @@ def test_settowidth_bare_cs_in_arg() -> None:
 def test_parse_argspec_n_letter() -> None:
     r"""M2 签名语言补齐：``parse_argspec`` 认 ``n``——``"n m"`` → ``[n, m]``
     （迁前无 ``n`` 臂静默跳过 → ``arg_roles`` 位序错位隐患）。"""
-    assert parse_argspec("n m") == [ArgSpec("n"), ArgSpec("m")]
-    assert parse_argspec("s n") == [ArgSpec("s"), ArgSpec("n")]
+    assert list(compile_xparse("n m")) == [
+        ArgParam(ParamKind.NAME),
+        ArgParam(ParamKind.MAND),
+    ]
+    assert list(compile_xparse("s n")) == [
+        ArgParam(ParamKind.STAR, test_ch="*"),
+        ArgParam(ParamKind.NAME),
+    ]
 
 
 # ------------------------------------------------------------- M3 \\[dim] 尾参

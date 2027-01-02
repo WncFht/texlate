@@ -10,6 +10,7 @@ from texlate.compile.project.graph import MAIN_TEX_SUFFIXES, ProjectGraph
 from texlate.compile.project.preamble import Anchor, PreamblePatcher
 from texlate.compile.project.prepare import iter_project_files, read_tex_safe
 from texlate.latex.model import ws_skip
+from texlate.latex.tables import REGISTRY, EnvFlags
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -222,7 +223,12 @@ def inject_shared_preamble(
 
 
 _WRAP_BEGIN_RX: Final = re.compile(
-    r"\\begin\s*\{(wrapfigure\*?|wraptable\*?|wrapfloat)\}"
+    r"\\begin\s*\{("
+    + "|".join(
+        re.escape(e)
+        for e in sorted(REGISTRY.envs_with(EnvFlags.WRAP_FLOAT), key=len, reverse=True)
+    )
+    + r")\}"
 )
 _ENV_TOKEN_RX: Final = re.compile(r"\\(begin|end)\s*\{([^}\s]+)\}")
 _WRAP_CAPTYPE: Final = {"wrapfigure": "figure", "wraptable": "table"}

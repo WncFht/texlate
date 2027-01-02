@@ -3,8 +3,8 @@ r"""``latex/segmenter`` 共享层——常量/helper/数据类（静态导出）
 from __future__ import annotations
 
 from texlate.core.texscan import BEGIN_DOC_RX, DOCCLASS_RX, mask_tex
-from texlate.latex.macro_table import parse_argspec
-from texlate.latex.model import ArgSpec, PhType, Span
+from texlate.latex.argspec import ArgParam, compile_xparse
+from texlate.latex.model import PhType, Span
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.segmenter.common.fams import (  # noqa: F401 -- re-export
     _ENV_CS,
@@ -103,14 +103,12 @@ from texlate.latex.segmenter.common.tok import (  # noqa: F401 -- re-export
 )
 from texlate.latex.segmenter.common.util import (  # noqa: F401 -- re-export
     _ARG_COMMENT_RX,
-    _CHUNK_SPEC_CACHE,
     _COMMENT_GAP_RX,
     _GRP_FLOW_TAGS,
     _GRP_SCAN_CAP,
     _LEAD_WS_RX,
     _PROTECT_TYP,
     _TRAIL_WS_RX,
-    _chunk_spec_cached,
     _pick_cut,
 )
 from texlate.latex.tables import (
@@ -168,10 +166,10 @@ __all__ = [
     "REF_NAMES",
     "TRANSPARENT_HEAD_SPEC",
     "TRANSPARENT_NAMES",
-    "ArgSpec",
+    "ArgParam",
     "PhType",
     "Span",
     "TokenSource",
+    "compile_xparse",
     "mask_tex",
-    "parse_argspec",
 ]

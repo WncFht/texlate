@@ -31,7 +31,6 @@ from texlate.latex.tables import (
 from .common import (
     _VERB_LIKE,
     TokenSource,
-    _chunk_spec_cached,
     _env_mand_count,
     _env_ph_type,
     _EnvDeadTok,
@@ -43,11 +42,11 @@ if TYPE_CHECKING:
     from texlate.latex.gullet import (
         MacroDef,
     )
-    from texlate.latex.model import ArgspecEntry
     from texlate.latex.mouth import (
         Tok,
     )
     from texlate.latex.segmenter import Segmenter
+    from texlate.latex.tables import EnvEntry
 
 r"""``Segmenter`` 环境机制（begin/end 分类、参数尾、端点查找）。"""
 
@@ -197,7 +196,7 @@ class _Env:
         close_t: Tok,
         env: str,
         reg: object | None,
-        ae: ArgspecEntry | None,
+        ae: EnvEntry | None,
         v_begin: Span,
         *,
         emit: bool = True,
@@ -327,9 +326,9 @@ class _Env:
         pos: int,
         env: str,
         reg: object | None,
-        ae: ArgspecEntry | None = None,
+        ae: EnvEntry | None = None,
     ) -> int:
-        if ae is not None and ae.signature:
+        if ae is not None and ae.spec:
             return self._eat_env_args_spec(src, fid, pos, env, ae)
         for _ in range(3):
             pulled: list[Tok] = []
@@ -390,16 +389,16 @@ class _Env:
         return pos
 
     def _eat_env_args_spec(
-        self: Segmenter, src: TokenSource, fid: int, pos: int, env: str, e: ArgspecEntry
+        self: Segmenter, src: TokenSource, fid: int, pos: int, env: str, e: EnvEntry
     ) -> int:
-        spec = _chunk_spec_cached(e.signature)
+        spec = list(e.spec)
         args, _end = self._args_tok(src, fid, spec, pos, allow_single_token=True)
         eat_end = pos
         for k, a in enumerate(args):
             if a.fe <= a.fs:
                 continue
             kind = a.spec.kind if a.spec is not None else ""
-            role = e.arg_roles[k] if k < len(e.arg_roles) else "skip"
+            role = e.spec[k].role.value if k < len(e.spec) else "skip"
             if kind in ("o", "O", "d", "D"):
                 # d<> 叠层规格恒为版式；role=text 标题直接退回以免误判成位置字母
                 content = self.file_texts[fid][a.cs : a.ce]

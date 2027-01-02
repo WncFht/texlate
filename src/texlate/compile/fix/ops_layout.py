@@ -15,6 +15,7 @@ from texlate.compile.fix.helpers import (
 from texlate.compile.project.preamble import Anchor
 from texlate.core.text import apply_edits
 from texlate.latex.model import ws_skip
+from texlate.latex.tables import REGISTRY, EnvFlags
 
 if TYPE_CHECKING:
     from texlate.compile.engine.base import Engine
@@ -59,19 +60,7 @@ FLOAT_SIZING: Final[str] = r"""% texlate: reactive fit for oversized float boxes
 
 _SAFE_GRAPHICX_LOAD: Final = "\\makeatletter\\@ifpackageloaded{graphicx}{}{\\RequirePackage{graphicx}}\\makeatother\n"
 _ENV_TOKEN_RX: Final = re.compile(r"\\(begin|end)\s*\{([^}\s]+)\}")
-_FLOAT_P_ENVS: Final = frozenset(
-    {
-        "figure",
-        "figure*",
-        "table",
-        "table*",
-        "algorithm",
-        "algocf",
-        "listing",
-        "sidewaysfigure",
-        "sidewaystable",
-    }
-)
+_FLOAT_P_ENVS: Final = REGISTRY.envs_with(EnvFlags.FLOAT_P)
 _FLOAT_SPEC_CHARS: Final = frozenset("!htbpH ")
 
 

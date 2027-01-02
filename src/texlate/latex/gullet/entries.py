@@ -10,6 +10,8 @@ from typing import (
     TYPE_CHECKING,
 )
 
+from texlate.latex.argspec import EMPTY_SPEC, ArgSpecIR
+
 if TYPE_CHECKING:
     from texlate.latex.mouth import (
         Tok,
@@ -17,24 +19,11 @@ if TYPE_CHECKING:
 
 
 @dataclass(slots=True)
-class Arg:
-    """参数槽。"""
-
-    kind: str
-    delim: list[Tok] = field(default_factory=list)
-    default: list[Tok] | None = None
-    open: str = "["
-    close: str = "]"
-    char: str = "*"
-    brace_after: bool = False
-
-
-@dataclass(slots=True)
 class MacroDef:
     r"""登记宏定义。"""
 
     name: str
-    spec: list[Arg] = field(default_factory=list)
+    spec: ArgSpecIR = EMPTY_SPEC
     body: list[Tok] = field(default_factory=list)
     kind: str = "opaque"
     target_env: str = ""
@@ -69,7 +58,7 @@ class EnvDef:
     r"""``\newenvironment`` / ``\newtheorem`` 环境登记。"""
 
     name: str
-    spec: list[Arg] = field(default_factory=list)
+    spec: ArgSpecIR = EMPTY_SPEC
     before: list[Tok] = field(default_factory=list)
     after: list[Tok] = field(default_factory=list)
     caption: list[Tok] = field(default_factory=list)

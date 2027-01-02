@@ -27,10 +27,9 @@ from texlate.compile.engine import (
     prepare_build,
     route_project,
 )
-from texlate.compile.fix import fixloop, ops_bib, ops_fs, ops_layout
+from texlate.compile.fix import fixloop, ops_bib, ops_fs, ops_layout, slotrev
 from texlate.compile.fix import helpers as fix_helpers
 from texlate.compile.fix.gates import hjfy_missing_glyph_fallback
-from texlate.compile.fix.slotrev import table as slotrev_table
 from texlate.compile.fix.types import FixContext
 from texlate.compile.log import judge, taxonomy
 from texlate.compile.log.texlog import parse_log_text
@@ -684,7 +683,7 @@ def test_dead_code_and_all_exports_cleaned() -> None:
 
     for bad in ("re", "shutil", "subprocess", "Final", "NamedTuple"):
         assert bad not in latex209.__all__
-    assert "re" not in slotrev_table.__all__
+    assert "re" not in slotrev.__all__
 
 
 def test_float_wrapfloats_upgrades_stationary_placements_and_preserves_wrapping(

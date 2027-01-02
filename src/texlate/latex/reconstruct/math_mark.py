@@ -10,6 +10,7 @@ from texlate.core.models import PH_RX
 from texlate.core.texscan import BEGIN_DOC_RX, mask_tex
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket
 from texlate.latex.placeholder import CHUNK_RX
+from texlate.latex.tables import REGISTRY, EnvFlags
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanResult
@@ -20,8 +21,14 @@ TLXM_CLOSE_RX: Final = re.compile(r"\\Tlx(?:ME|DE)\{(\d+)\}")
 TLXM_INNER_RX: Final = re.compile(r"\\TlxDM\{(\d+)\}")
 
 _DMATH_ENV_OPEN_RX: Final = re.compile(
-    r"\\begin\s*\{(?P<env>equation\*?|displaymath|align\*?|gather\*?"
-    r"|flalign\*?|alignat\*?|multline\*?|eqnarray\*?)\}"
+    r"\\begin\s*\{(?P<env>"
+    + "|".join(
+        re.escape(e)
+        for e in sorted(
+            REGISTRY.envs_with(EnvFlags.INNER_DMATH_MARK), key=len, reverse=True
+        )
+    )
+    + r")\}"
 )
 _HALIGN_RX: Final = re.compile(r"\\halign(?![a-zA-Z@])")
 _LABEL_RX: Final = re.compile(r"\\label(?![a-zA-Z@])")

@@ -14,10 +14,10 @@ from texlate.latex.chars import (  # noqa: F401 -- re-export
     ws_skip,
     ws_skip_arg,
 )
+from texlate.latex.tables import ARG_TRANSPARENT_ENVS
 
 if TYPE_CHECKING:
     from texlate.latex.gullet import ScopeMacroTable
-    from texlate.latex.mouth import Tok
     from texlate.latex.placeholder import PlaceholderIssuer
 
 
@@ -97,28 +97,6 @@ class MacroKind(Enum):
 
 
 @dataclass(slots=True)
-class ArgSpec:
-    """xparse 参数签名项。"""
-
-    kind: str  # 'm'|'o'|'O'|'s'|'d'|'D'|'r'|'R'|'v'|'e'|'t'|'b'|'n'|'u'|'g'
-    delim: str = ""
-    default: str | None = None
-    delim_toks: tuple[Tok, ...] = ()  # 'u' 专用
-
-
-@dataclass(frozen=True, slots=True)
-class ArgspecEntry:
-    r"""CTAN 宏/环境的包归属、xparse 签名与参数角色。"""
-
-    name: str
-    package: str
-    signature: str = ""
-    arg_roles: tuple[str, ...] = ()
-    policy: str = "protect"
-    body_role: str = ""
-
-
-@dataclass(slots=True)
 class ScanWarning:
     """扫描告警记录。"""
 
@@ -158,25 +136,6 @@ class ScanState:
     front_matter: frozenset[str] = frozenset()
     input_dyn: int = 0
 
-
-ARG_TRANSPARENT_ENVS = {
-    "itemize",
-    "enumerate",
-    "description",
-    "center",
-    "flushleft",
-    "flushright",
-    "quote",
-    "quotation",
-    "verse",
-    "abstract",
-    "minipage",
-    "list",
-    "trivlist",
-    "sloppypar",
-    "document",
-}
-ARG_TRANSPARENT_ENVS |= {e + "*" for e in list(ARG_TRANSPARENT_ENVS)}
 
 OPT_FMT_CHARS = frozenset("=*\\#|!~,()<>:;")
 OPT_POS_LETTERS = frozenset("htbpHTBPclrmb")

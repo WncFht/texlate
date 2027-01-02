@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING
 from conftest import DOC, blob, scan_doc, text_of
 
 from texlate.latex import parse_file, reconstruct
-from texlate.latex.gullet import Arg, Gullet, MacroDef
+from texlate.latex.argspec import ArgParam, ArgSpecIR, ParamKind
+from texlate.latex.gullet import Gullet, MacroDef
 from texlate.latex.mouth import Tok
 
 if TYPE_CHECKING:
@@ -160,7 +161,12 @@ def test_audit_c4_nested_bracket_still_counts() -> None:
     body = _ab_body()
     g.macros.set(
         "foo",
-        MacroDef(name="foo", spec=[Arg("o")], body=body, kind="transparent_expand"),
+        MacroDef(
+            name="foo",
+            spec=ArgSpecIR((ArgParam(ParamKind.OPT, open_ch="[", close_ch="]"),)),
+            body=body,
+            kind="transparent_expand",
+        ),
     )
     g.push_source("\\foo[[x]]Y")
     assert text_of(g.expand_all()) == "A[x]ZY"
@@ -174,7 +180,7 @@ def test_audit_c4_angle_delim_shielded() -> None:
         "foo",
         MacroDef(
             name="foo",
-            spec=[Arg("o", open="<", close=">")],
+            spec=ArgSpecIR((ArgParam(ParamKind.OPT, open_ch="<", close_ch=">"),)),
             body=body,
             kind="transparent_expand",
         ),

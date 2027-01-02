@@ -34,8 +34,8 @@ from texlate.latex.tables import (
     PROTECT_BLOCK_NAMES,
     PROTECT_NAMES,
     REF_NAMES,
+    REGISTRY,
     TRANSPARENT_NAMES,
-    argspec_tables,
 )
 
 
@@ -381,7 +381,7 @@ def test_transparent_boundary_all_family_shadowed() -> None:
 
     硬编码族遮蔽条目已从 argspec.json 裁剪，现仅余 ``begin``/``end``；
     表或族漂移引入未遮蔽条目时此测试响。"""
-    macros, _envs = argspec_tables()
+    macros = REGISTRY.commands
     row_sets = (
         TRANSPARENT_NAMES
         | BOUNDARY_NAMES
@@ -396,7 +396,7 @@ def test_transparent_boundary_all_family_shadowed() -> None:
         | {"verb", "verb*", "lstinline", "begin", "end", "href", "endinput"}
     )
     offenders = [
-        (name, e.package, e.policy)
+        (name, e.policy)
         for name, e in sorted(macros.items())
         if e.policy in ("transparent", "boundary")
         and name not in row_sets

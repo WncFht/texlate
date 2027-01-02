@@ -64,6 +64,7 @@ def test_starred_and_wraptable() -> None:
     tex = _PRE + (
         "\\begin{wrapfigure*}{o}{0.8\\textwidth}\na\n\\end{wrapfigure*}\n"
         "\\begin{wraptable}{l}{3cm}\nb\n\\end{wraptable}\n"
+        "\\begin{wraptable*}{o}{4cm}\nc\n\\end{wraptable*}\n"
         "\\end{document}\n"
     )
     out, n = _demote_wrapfloats_text(tex)
@@ -72,6 +73,8 @@ def test_starred_and_wraptable() -> None:
     assert "\\end{minipage}\\end{figure*}" in out
     assert "\\begin{table}[!htb]\\centering\\begin{minipage}{3cm}" in out
     assert "\\end{minipage}\\end{table}" in out
+    assert "\\begin{table*}[!tb]\\centering\\begin{minipage}{4cm}" in out
+    assert "\\end{minipage}\\end{table*}" in out
 
 
 def test_wrapfloat_passthrough_type() -> None:

@@ -12,7 +12,7 @@ from texlate.core.texscan import mask_tex, mask_tex_and_math, needs_seam_space
 from texlate.core.text import CJK_RANGES, apply_edits, is_cjk_cp
 from texlate.latex.chars import is_escaped_bs, match_brace, match_bracket, ws_skip
 from texlate.latex.placeholder import PH_RX
-from texlate.latex.tables import DISPLAY_MATH_ENVS
+from texlate.latex.tables import DISPLAY_MATH_ENVS, REGISTRY, CmdFlags
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanResult, Span
@@ -462,23 +462,35 @@ _CJK_PUNCT_MACRO_BREAK_RX = re.compile(
 )
 # 书签/PDF 字符串参数区跳过零宽胶水注入，防 hyperref 报错
 _PDFSTRING_MACRO_BRACES: dict[str, int] = {
-    "part": 1,
-    "chapter": 1,
-    "section": 1,
-    "subsection": 1,
-    "subsubsection": 1,
-    "paragraph": 1,
-    "subparagraph": 1,
-    "title": 1,
-    "author": 1,
     "shorttitle": 1,
     "titlerunning": 1,
     "authorrunning": 1,
-    "markright": 1,
-    "hypersetup": 1,
-    "markboth": 2,
-    "texorpdfstring": 2,
-    "pdfbookmark": 2,
+    **{
+        n: max(
+            1,
+            sum(1 for p in e.spec if p.kind.value in ("m", "v")),
+        )
+        for n in (
+            REGISTRY.cmds_with(CmdFlags.MOVING_CTX)
+            | {
+                "paragraph",
+                "subparagraph",
+                "hypersetup",
+                "texorpdfstring",
+                "pdfbookmark",
+            }
+        )
+        if (e := REGISTRY.lookup_cmd(n)) is not None
+        and n
+        not in (
+            "caption",
+            "subcaption",
+            "subcaptionbox",
+            "captionof",
+            "tablecaption",
+            "thanks",
+        )
+    },
 }
 _PDFSTRING_MACRO_RX = re.compile(
     r"\\(?P<name>"

@@ -1,7 +1,7 @@
-"""model.py 字符级原语 + macro_table.parse_argspec 的单测。"""
+"""model.py 字符级原语 + argspec.compile_xparse 的单测。"""
 
+from texlate.latex.argspec import ParamKind, compile_xparse
 from texlate.latex.chars import is_escaped_bs
-from texlate.latex.macro_table import parse_argspec
 from texlate.latex.model import (
     match_brace,
     match_bracket,
@@ -66,13 +66,20 @@ def test_read_cmd_name() -> None:
 
 
 def test_parse_argspec_letters() -> None:
-    kinds = [s.kind for s in parse_argspec("mom")]
-    assert kinds == ["m", "o", "m"]
-    kinds = [s.kind for s in parse_argspec("so O{d} d<> r() s")]
-    assert kinds == ["s", "o", "O", "d", "r", "s"]
-    d = parse_argspec("d<>")[0]
-    assert d.delim == "<>"
-    o = parse_argspec("O{def}")[0]
+    kinds = [s.kind for s in compile_xparse("mom")]
+    assert kinds == [ParamKind.MAND, ParamKind.OPT, ParamKind.MAND]
+    spec = compile_xparse("so O{d} d<> r() s")
+    assert [s.kind for s in spec] == [
+        ParamKind.STAR,
+        ParamKind.OPT,
+        ParamKind.OPT,
+        ParamKind.DELIM_OPT,
+        ParamKind.DELIM_REQ,
+        ParamKind.STAR,
+    ]
+    assert spec[2].default == "d"
+    assert spec[3].delim == "<>"
+    o = compile_xparse("O{def}")[0]
     assert o.default == "def"
     # 未知字母跳过不抛
-    assert [s.kind for s in parse_argspec("m?o")] == ["m", "o"]
+    assert [s.kind for s in compile_xparse("m?o")] == [ParamKind.MAND, ParamKind.OPT]

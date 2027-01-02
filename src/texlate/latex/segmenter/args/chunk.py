@@ -5,9 +5,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, cast
 
+from texlate.latex.argspec import ArgParam, ParamKind, compile_xparse
 from texlate.latex.model import (
-    ArgSpec,
-    ArgspecEntry,
     PhType,
     Piece,
     PieceKind,
@@ -19,11 +18,12 @@ from texlate.latex.segmenter.args.prose import _ArgsProse
 from texlate.latex.segmenter.args.protect import _ArgsProtect
 from texlate.latex.segmenter.common import (
     _HYPERREF_BRACE_MAX,
-    _chunk_spec_cached,
     _hyperref_brace_split,
     _pick_cut,
 )
-from texlate.latex.tables import CHUNK_ARG_SPEC, CHUNK_MAX, CS_RX, MAX_GEN
+from texlate.latex.tables import CHUNK_ARG_SPEC, CHUNK_MAX, CS_RX, MAX_GEN, CmdEntry
+
+_DEFAULT_CHUNK_SPEC = compile_xparse("om")
 
 if TYPE_CHECKING:
     from texlate.latex.model import ScanState
@@ -77,8 +77,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
             b = x.pos[2]
         else:
             self._unread_pulled(src, pulled, x)
-        spec_str, tidx = CHUNK_ARG_SPEC.get(name, ("om", 1))
-        spec = _chunk_spec_cached(spec_str)
+        spec, tidx = CHUNK_ARG_SPEC.get(name, (_DEFAULT_CHUNK_SPEC, 1))
         args, _end = self._args_tok(src, fid, spec, b, allow_single_token=True)
         # 按位序 tidx 取槽而不退 real[-1]，避免误把 \captionof 类型名或 \section[opt] 当可译正文
         target: _ArgTok | None = None
@@ -196,7 +195,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         return parts
 
     def _try_hyperref_brace_form(
-        self, t: Tok, src: TokenSource, e: ArgspecEntry, fid: int, b: int
+        self, t: Tok, src: TokenSource, e: CmdEntry, fid: int, b: int
     ) -> bool:
         pulled_hr: list[Tok] = []
         nxt_hr = self._peek_nonspace(src, pulled_hr)
@@ -206,7 +205,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         hit_hr = self._try_args(
             src,
             fid,
-            [ArgSpec("m")] * _HYPERREF_BRACE_MAX,
+            [ArgParam(ParamKind.MAND)] * _HYPERREF_BRACE_MAX,
             b,
             allow_single_token=False,
         )
@@ -220,30 +219,28 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
             consumed = consumed[:n_eff]
             end_hr = consumed[-1].fe
         roles_hr = ("key",) * n_key + ("text",) * (n_eff - n_key)
-        e_hr = ArgspecEntry(
+        e_hr = CmdEntry(
             name=e.name,
-            package=e.package,
-            signature=" ".join(["m"] * n_eff),
-            arg_roles=roles_hr,
-            policy="chunk-arg",
+            spec=compile_xparse(" ".join(["m"] * n_eff), roles=roles_hr),
         )
         self._emit_argspec_chunks(t, src, e_hr, consumed, end_hr, b)
         return True
 
     def _handle_argspec_cs(  # noqa: C901, PLR0911 -- policy dispatch order
-        self, t: Tok, src: TokenSource, e: ArgspecEntry
+        self, t: Tok, src: TokenSource, e: CmdEntry
     ) -> None:
         fid, _a, b = t.pos
+        spec = list(e.spec)
         if e.policy == "verbatim":
             # 字节级配对，防参数内 % 被当注释截断
-            spec = _chunk_spec_cached(e.signature)
-            mand = sum(s.kind in ("m", "v", "n") for s in spec)
+            mand = sum(
+                s.kind in (ParamKind.MAND, ParamKind.VERB, ParamKind.NAME) for s in spec
+            )
             self._protect_cs(t, src, PhType.CMD, mand=mand, verbatim=True)
             return
         if e.policy == "literal":
             self._rappend_tok(t)
             return
-        spec = _chunk_spec_cached(e.signature)
         if e.name == "hyperref" and self._try_hyperref_brace_form(t, src, e, fid, b):
             return
         if e.name == "tikz" and e.policy in ("protect", "key"):
@@ -283,7 +280,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         self,
         t: Tok,
         src: TokenSource,
-        e: ArgspecEntry,
+        e: CmdEntry,
         args: list[_ArgTok],
         end: int,
         b: int,
@@ -294,7 +291,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
         for k, a in enumerate(args):
             if a.fe <= a.fs:
                 continue
-            role = e.arg_roles[k] if k < len(e.arg_roles) else "skip"
+            role = e.spec[k].role.value if k < len(e.spec) else "skip"
             if role in ("text", "opt-text") and (a.cs, a.ce) == (a.fs, a.fe):
                 cut = k
                 break
@@ -310,7 +307,7 @@ class _ArgsChunk(_ArgsProse, _ArgsProtect):
             k
             for k, a in enumerate(args[:cut])
             if a.fe > a.fs
-            and (e.arg_roles[k] if k < len(e.arg_roles) else "skip")
+            and (e.spec[k].role.value if k < len(e.spec) else "skip")
             in ("text", "opt-text")
         }
         if text_k and self.gen >= MAX_GEN:

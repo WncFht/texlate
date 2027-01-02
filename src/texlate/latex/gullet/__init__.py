@@ -26,7 +26,6 @@ from .defcmd import (
 )
 from .entries import (
     Alias,
-    Arg,
     ArgMismatch,
     EnvDef,
     IfCond,
@@ -49,7 +48,6 @@ from .tokutil import (
 
 __all__ = [
     "Alias",
-    "Arg",
     "ArgMismatch",
     "EnvDef",
     "Gullet",

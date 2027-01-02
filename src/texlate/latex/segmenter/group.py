@@ -13,7 +13,6 @@ from texlate.core.texscan import (
     dead_end_anchored,
 )
 from texlate.latex.model import (
-    ArgSpec,
     PhType,
     env_opt_is_format,
 )
@@ -36,7 +35,6 @@ from .common import (
     _PEND_PROBE,
     _aspec_elem,
     _call_slots,
-    _chunk_spec_cached,
     _ends_with_toks,
     _env_mand_count,
     _prose_arg_hit,
@@ -49,11 +47,12 @@ from .common import (
 if TYPE_CHECKING:
     import re
 
-    from texlate.latex.model import ArgspecEntry
+    from texlate.latex.argspec import ArgParam
     from texlate.latex.mouth import (
         Tok,
     )
     from texlate.latex.segmenter import Segmenter
+    from texlate.latex.tables import EnvEntry
 
 r"""``Segmenter`` 组内再生保护段（``_grp_*`` 单遍扫描器族）。"""
 
@@ -400,7 +399,16 @@ class _Group:
                 if x.text == el.test_c and not (el.no_cs and x.kind == "cs"):
                     end = k + 1
             elif kind == "dpair":
-                if x.text != el.open_c or (el.no_cs and x.kind == "cs"):
+                if (el.open_c, el.close_c) == ("{", "}"):
+                    if x.kind != "lbrace":
+                        if el.req:
+                            break
+                        continue
+                    e = self._grp_bal(toks, k, brace=True)
+                    if e is None or el.role in ("text", "opt-text"):
+                        break
+                    end = e
+                elif x.text != el.open_c or (el.no_cs and x.kind == "cs"):
                     if el.req:
                         break
                 else:
@@ -626,7 +634,7 @@ class _Group:
         self: Segmenter,
         toks: list[Tok],
         j: int,
-        spec: list[ArgSpec],
+        spec: list[ArgParam],
         roles: tuple[str, ...],
         env: str | None,
         *,
@@ -643,9 +651,7 @@ class _Group:
         ]
         return self._walk_spec_toks(toks, j, elems).end
 
-    def _argspec_env(
-        self: Segmenter, env: str, reg: object | None
-    ) -> ArgspecEntry | None:
+    def _argspec_env(self: Segmenter, env: str, reg: object | None) -> EnvEntry | None:
         if (
             reg is not None
             or env in OPAQUE_BODY_ENVS
@@ -655,7 +661,7 @@ class _Group:
             or env in ENV_MANDATORY_ARG
         ):
             return None
-        return _tables.argspec_lookup_env(env)
+        return _tables.REGISTRY.lookup_env(env)
 
     def _grp_env_args_end(
         self: Segmenter,
@@ -663,12 +669,11 @@ class _Group:
         j: int,
         env: str,
         reg: object | None,
-        ae: ArgspecEntry | None,
+        ae: EnvEntry | None,
     ) -> int:
-        if ae is not None and ae.signature:
-            return self._grp_spec_args_end(
-                toks, j, _chunk_spec_cached(ae.signature), ae.arg_roles, env
-            )
+        if ae is not None and ae.spec:
+            roles = tuple(p.role.value for p in ae.spec)
+            return self._grp_spec_args_end(toks, j, list(ae.spec), roles, env)
         mand = _env_mand_count(env, reg)
         j = self._walk_spec_toks(
             toks, j, [*([_WSpec("opt", env=env)] * 3), *([_WSpec("mand")] * mand)]

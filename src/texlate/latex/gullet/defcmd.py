@@ -2,19 +2,13 @@ r"""``latex/gullet`` ``\def`` 族定义与折叠。"""
 
 from __future__ import annotations
 
-from itertools import (
-    pairwise,
-)
 from typing import (
     TYPE_CHECKING,
 )
 
+from texlate.latex.argspec import compile_tex_params
 from texlate.latex.mouth import (
     Tok,
-)
-
-from .entries import (
-    Arg,
 )
 
 if TYPE_CHECKING:
@@ -64,16 +58,13 @@ class _DefCmd:
         body = self._read_balanced(trace)
         if not _group_closed(trace, bi):
             return self._def_fail(trig, trace, "def body unterminated")
-        spec = self._compile_param_text(ptext, has_brace=True)
+        ptext, folded = self._fold_double_hashes(ptext)
+        if folded:
+            # 参数文本含 ## 说明嵌套了一层（plasTeX 容忍），同步折半 body 再严格编译
+            body, _ = self._fold_double_hashes(body)
+        spec = compile_tex_params(ptext, has_brace=True)
         if spec is None:
             return self._def_fail(trig, trace, "param text illegal")
-        if self._has_double_hash(ptext):
-            # 参数文本含 ## 说明嵌套了一层，须同步折叠 ptext 与 body
-            ptext = self._fold_hashes(ptext)
-            body = self._fold_hashes(body)
-            spec = self._compile_param_text(ptext, has_brace=True)
-            if spec is None:
-                return self._def_fail(trig, trace, "param text illegal")
         if eager:
             body = self._expand_eager(body)
         return self._register_cmd(
@@ -130,74 +121,23 @@ class _DefCmd:
             return trig
 
     @staticmethod
-    def _has_double_hash(toks: list[Tok]) -> bool:
-        return any(a.kind == "param" and b.kind == "param" for a, b in pairwise(toks))
-
-    @staticmethod
-    def _fold_hashes(toks: list[Tok]) -> list[Tok]:
+    def _fold_double_hashes(toks: list[Tok]) -> tuple[list[Tok], bool]:
         out: list[Tok] = []
-        run = 0
-        for t in toks:
-            if t.kind == "param":
-                run += 1
-                out.append(t)
-            else:
-                if run > 1:
-                    out.pop()
-                run = 0
-                out.append(t)
-        if run > 1:
-            out.pop()
-        return out
-
-    @staticmethod
-    def _param_count(spec: list[Arg]) -> int:
-        return sum(1 for a in spec if a.kind != "literal_match")
-
-    def _compile_param_text(  # noqa: C901, PLR0912 -- TeX parameter text grammar
-        self: Gullet, ptext: list[Tok], *, has_brace: bool
-    ) -> list[Arg] | None:
-        spec: list[Arg] = []
-        pending: Arg | None = None
-        i, n = 0, len(ptext)
+        folded = False
+        i, n = 0, len(toks)
         while i < n:
-            a = ptext[i]
-            if a.kind != "param":
-                if pending is not None:
-                    pending.kind = "delim"
-                    pending.delim.append(a)
-                else:
-                    spec.append(Arg("literal_match", delim=[a]))
+            if toks[i].kind != "param":
+                out.append(toks[i])
                 i += 1
                 continue
-            nxt = ptext[i + 1] if i + 1 < n else None
-            if nxt is None:
-                if has_brace:
-                    if pending is None:
-                        spec.append(Arg("until_group"))
-                    elif pending.kind == "delim" and pending.delim:
-                        pending.brace_after = True
-                    else:
-                        pending.kind = "until_group"
-                    i += 1
-                    continue
-                return None
-            if nxt.kind == "param":
-                i += 2
-                continue
-            if nxt.kind == "lbrace":
-                if pending is None:
-                    spec.append(Arg("until_group"))
-                elif pending.kind == "delim" and pending.delim:
-                    pending.brace_after = True
-                else:
-                    pending.kind = "until_group"
-                i += 2
-                continue
-            if nxt.kind != "cs" and len(nxt.text) == 1 and nxt.text.isdigit():
-                pending = Arg("m")
-                spec.append(pending)
-                i += 2
-                continue
-            return None
-        return spec
+            j = i
+            while j < n and toks[j].kind == "param":
+                j += 1
+            run = j - i
+            if run > 1:
+                folded = True
+                out.extend(toks[i : i + run // 2])
+            else:
+                out.append(toks[i])
+            i = j
+        return out, folded

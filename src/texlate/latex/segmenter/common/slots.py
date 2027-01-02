@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, NamedTuple
 
+from texlate.latex.argspec import ParamKind
 from texlate.latex.gullet import _tok_eq
 
 from .tok import TokenSource, _is_arg_stop
@@ -12,8 +13,7 @@ from .tok import TokenSource, _is_arg_stop
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
-    from texlate.latex.gullet import Arg
-    from texlate.latex.model import ArgSpec
+    from texlate.latex.argspec import ArgParam
     from texlate.latex.mouth import Tok
 
 # 槽字母：s=紧邻*(不跳ws), o=[..], m={..}, e={..}|[..], a=accent, b=[dimen], n=cs|{..}, dXY=定界对, tC=单测试符
@@ -155,7 +155,7 @@ def _pend_call_slots(name: str) -> list[str]:
     return list(_PEND_CALL2 if name == "inputminted" else _PEND_CALL1)
 
 
-def _pend_slot_of(s: ArgSpec) -> str | None:  # noqa: PLR0911 -- slot letter mapping
+def _pend_slot_of(s: ArgParam) -> str | None:  # noqa: PLR0911 -- slot letter mapping
     k = s.kind
     if k in ("m", "v"):
         return "m"
@@ -163,6 +163,8 @@ def _pend_slot_of(s: ArgSpec) -> str | None:  # noqa: PLR0911 -- slot letter map
         return "n"
     if k in ("o", "O"):
         return "o"
+    if k == "g":
+        return "d{}"
     if k == "s":
         return "s"
     if k == "t" and s.delim:
@@ -227,8 +229,8 @@ def _slot_elem(s: str, *, cont_ok: bool = False) -> _WSpec:  # noqa: C901 -- slo
     return el
 
 
-def _aspec_elem(  # noqa: PLR0911 -- ArgSpec letter mapping
-    s: ArgSpec, role: str, env: str | None, *, single_ok: bool
+def _aspec_elem(  # noqa: PLR0911 -- ArgParam kind mapping
+    s: ArgParam, role: str, env: str | None, *, single_ok: bool
 ) -> _WSpec:
     k = s.kind
     if k in ("m", "v"):
@@ -237,6 +239,8 @@ def _aspec_elem(  # noqa: PLR0911 -- ArgSpec letter mapping
         return _WSpec("name", role=role)
     if k in ("o", "O"):
         return _WSpec("opt", role=role, env=env if role != "key" else None)
+    if k == "g":
+        return _WSpec("dpair", open_c="{", close_c="}", role=role)
     if k == "s":
         return _WSpec("star")
     if k == "t" and s.delim:
@@ -254,20 +258,26 @@ def _aspec_elem(  # noqa: PLR0911 -- ArgSpec letter mapping
     return _WSpec("zero")
 
 
-def _gspec_elem(a: Arg) -> _WSpec:  # noqa: PLR0911 -- gullet Arg kind mapping
+def _gspec_elem(a: ArgParam) -> _WSpec:  # noqa: PLR0911 -- ArgParam kind mapping
     k = a.kind
-    if k == "m":
+    if k is ParamKind.MAND:
         return _WSpec("marg", cont_ok=True)
-    if k == "o":
+    if k in (ParamKind.OPT, ParamKind.DELIM_OPT, ParamKind.OPT_GROUP):
+        if a.open_ch and a.open_ch != "[":
+            return _WSpec("dpair", open_c=a.open_ch, close_c=a.close_ch)
         return _WSpec("opt", cont_ok=True)
-    if k == "star":
+    if k in (ParamKind.STAR, ParamKind.TEST):
+        if a.test_ch and a.test_ch != "*":
+            return _WSpec("test", test_c=a.test_ch)
         return _WSpec("star")
-    if k == "e" and a.delim:
-        return _WSpec("embell", e_chars=tuple(dict.fromkeys(d.text for d in a.delim)))
-    if k == "delim" and a.delim:
-        return _WSpec("dseq", delim_toks=tuple(a.delim))
-    if k == "until_group":
+    if k is ParamKind.EMBEL and a.embel_chars:
+        return _WSpec("embell", e_chars=tuple(dict.fromkeys(a.embel_chars)))
+    if k is ParamKind.UNTIL and a.delim_toks:
+        return _WSpec("dseq", delim_toks=a.delim_toks)
+    if k is ParamKind.UNTIL_GROUP:
         return _WSpec("ugroup")
+    if k is ParamKind.DELIM_REQ and a.open_ch:
+        return _WSpec("dpair", req=True, open_c=a.open_ch, close_c=a.close_ch)
     return _WSpec("zero")
 
 

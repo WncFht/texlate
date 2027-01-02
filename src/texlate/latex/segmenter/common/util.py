@@ -3,15 +3,10 @@ r"""``latex.segmenter.common.util``: 杂项常量与切点 helper。"""
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
 
-from texlate.latex.macro_table import parse_argspec
 from texlate.latex.model import PhType
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.tables import CHUNK_MAX
-
-if TYPE_CHECKING:
-    from texlate.latex.model import ArgSpec
 
 _LEAD_WS_RX = re.compile(r"\s*")
 _TRAIL_WS_RX = re.compile(r"\s*$")
@@ -25,14 +20,6 @@ _PROTECT_TYP = {
     "bibliographystyle": PhType.BIB,
     "bibitem": PhType.BIB,
 }
-
-_CHUNK_SPEC_CACHE: dict[str, list[ArgSpec]] = {}
-
-
-def _chunk_spec_cached(spec_str: str) -> list[ArgSpec]:
-    if spec_str not in _CHUNK_SPEC_CACHE:
-        _CHUNK_SPEC_CACHE[spec_str] = parse_argspec(spec_str)
-    return _CHUNK_SPEC_CACHE[spec_str]
 
 
 _COMMENT_GAP_RX = re.compile(r"%[^\n]*")

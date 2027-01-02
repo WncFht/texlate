@@ -9,15 +9,10 @@ from typing import (
 )
 
 import texlate.latex.tables as _tables
-from texlate.latex.gullet import (
-    Arg,
-)
+from texlate.latex.argspec import ArgParam, ParamKind
 from texlate.latex.model import (
     PhType,
     ScanWarning,
-)
-from texlate.latex.mouth import (
-    Tok,
 )
 from texlate.latex.tables import (
     BOUNDARY_NAMES,
@@ -51,7 +46,6 @@ from .common import (
     _TAIL_RX,
     _VERB_LIKE,
     _accent_cs,
-    _chunk_spec_cached,
     _cite_ref_type,
     _cond_slots,
     _env_ph_type,
@@ -66,6 +60,7 @@ from .common import (
 )
 
 if TYPE_CHECKING:
+    from texlate.latex.mouth import Tok
     from texlate.latex.segmenter import Segmenter
 
 r"""``Segmenter`` 组内 surface 收拢引擎——``_close_group``/``_grp_pending`` 的
@@ -146,9 +141,7 @@ class _GrpScan:
         rem: _PendRem | None = None
         if res.rem is not None:
             if res.e_rest is not None:
-                resid = Arg(
-                    "e", delim=[Tok("other", c, (-1, -1, -1)) for c in res.e_rest]
-                )
+                resid = ArgParam(ParamKind.EMBEL, embel_chars="".join(res.e_rest))
                 rem = _PendRem(
                     [resid, *spec[res.rem + 1 :]],
                     res.cont,
@@ -456,11 +449,9 @@ class _GrpScan:
                 i = j2
                 continue
             if name in CHUNK_ARG_NAMES:
-                spec_s, tidx = CHUNK_ARG_SPEC.get(name, ("om", 1))
+                spec_ir, tidx = CHUNK_ARG_SPEC[name]
                 k = self._walk_spec_toks(toks, i + 1, [_WSpec("star")]).end
-                j2 = self._grp_spec_args_end(
-                    toks, k, _chunk_spec_cached(spec_s)[:tidx], (), None
-                )
+                j2 = self._grp_spec_args_end(toks, k, list(spec_ir[:tidx]), (), None)
                 k = j2
                 while k < n and toks[k].kind == "space":
                     k += 1
@@ -595,29 +586,21 @@ class _GrpScan:
                     )
                     i = j3
                     continue
-            if m2 is None and name in TRANSPARENT_NAMES and name != "footnotemark":
+            if m2 is None and name in TRANSPARENT_NAMES:
                 self._cat_surf(out, self._tok_surface(t))
                 i += 1
                 continue
-            if m2 is None and name == "footnotemark":
-                j2 = self._grp_spec_args_end(
-                    toks, i + 1, _chunk_spec_cached("o"), (), None
-                )
-                self._cat_surf(
-                    out, self._grp_ph(PhType.CMD, self._grp_surfs(toks[i:j2]))
-                )
-                i = j2
-                continue
-            e2 = _tables.argspec_lookup(name) if m2 is None else None
+            e2 = _tables.REGISTRY.fallback_cmd(name) if m2 is None else None
             if e2 is not None:
                 policy = e2.policy
                 if policy in ("literal", "transparent"):
                     self._cat_surf(out, self._tok_surface(t))
                     i += 1
                     continue
-                spec2 = _chunk_spec_cached(e2.signature)
+                spec2 = list(e2.spec)
+                roles2 = tuple(p.role.value for p in e2.spec)
                 if policy == "chunk-arg":
-                    j2 = self._grp_spec_args_end(toks, i + 1, spec2, e2.arg_roles, None)
+                    j2 = self._grp_spec_args_end(toks, i + 1, spec2, roles2, None)
                     if j2 > i + 1:
                         self._cat_surf(
                             out,

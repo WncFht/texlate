@@ -11,7 +11,7 @@ from texlate.core.texscan import (
     DOCCLASS_RX,
     mask_tex,
 )
-from texlate.latex.model import ArgSpec, PhType, Span
+from texlate.latex.model import PhType, Span
 from texlate.latex.tables import (
     DISPLAY_MATH_ENVS,
     ENV_MANDATORY_ARG,
@@ -23,13 +23,14 @@ from texlate.latex.tables import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from texlate.latex.argspec import ArgParam
     from texlate.latex.gullet import EnvDef
-    from texlate.latex.model import ArgspecEntry
     from texlate.latex.mouth import Tok
+    from texlate.latex.tables import EnvEntry
 
 
 def _env_ph_type(
-    env: str, ae: ArgspecEntry | None = None, reg: EnvDef | None = None
+    env: str, ae: EnvEntry | None = None, reg: EnvDef | None = None
 ) -> PhType | None:
     # 族表名优先于 body_role
     roles = (
@@ -146,7 +147,7 @@ class _ArgTok:
     fe: int
     toks: list[Tok] = field(default_factory=list)
     all_toks: list[Tok] = field(default_factory=list)
-    spec: ArgSpec | None = None
+    spec: ArgParam | None = None
 
     @classmethod
     def group(  # noqa: PLR0913, PLR0917 -- group arg record constructor
@@ -156,7 +157,7 @@ class _ArgTok:
         closer: Tok,
         inner: list[Tok],
         pulled: list[Tok],
-        spec: ArgSpec,
+        spec: ArgParam,
     ) -> _ArgTok:
         return cls(
             fid,
@@ -170,11 +171,11 @@ class _ArgTok:
         )
 
     @classmethod
-    def single(cls, fid: int, x: Tok, pulled: list[Tok], spec: ArgSpec) -> _ArgTok:
+    def single(cls, fid: int, x: Tok, pulled: list[Tok], spec: ArgParam) -> _ArgTok:
         return cls(fid, x.pos[1], x.pos[2], x.pos[1], x.pos[2], [x], [*pulled, x], spec)
 
     @classmethod
-    def empty(cls, fid: int, end: int, spec: ArgSpec) -> _ArgTok:
+    def empty(cls, fid: int, end: int, spec: ArgParam) -> _ArgTok:
         return cls(fid, end, end, end, end, spec=spec)
 
 

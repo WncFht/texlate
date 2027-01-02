@@ -13,7 +13,7 @@ from _fuzzkit import fuzz_rng
 from conftest import DOC, blob, ph_bodies, scan_doc
 
 from texlate.latex import parse_file, parse_tex, reconstruct
-from texlate.latex.macro_table import parse_argspec
+from texlate.latex.argspec import ParamKind, compile_xparse
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.reconstruct import validate_result
 
@@ -118,7 +118,7 @@ def test_audit_url_dollar_no_false_debt() -> None:
 
 def test_audit_argspec_t_single_char_delim() -> None:
     r"""xparse ``t`` 取单字符定界符——``t*m`` = ``t*`` + ``m``。"""
-    spec = parse_argspec("t*m")
+    spec = compile_xparse("t*m")
     assert [(s.kind, s.delim) for s in spec] == [("t", "*"), ("m", "")]
 
 
@@ -131,7 +131,7 @@ def test_audit_def_params_span_newline() -> None:
     res = parse_tex("\\def\\a#1\n#2{BODY}\ntext after \\a{x}{y} end")
     e = res.macros.lookup("a")
     assert e is not None
-    assert [s.kind for s in e.spec] == ["delim", "m"]
+    assert [s.kind for s in e.spec] == [ParamKind.UNTIL, ParamKind.MAND]
     assert not any(w.kind == "def_parse_fail" for w in res.warnings)
 
 

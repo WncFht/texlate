@@ -6,6 +6,7 @@ from typing import (
     TYPE_CHECKING,
 )
 
+from texlate.latex.argspec import ParamKind
 from texlate.latex.mouth import (
     Tok,
 )
@@ -77,7 +78,7 @@ class _Args:
                     return out
             out.append(t)
 
-    def _read_grouping(  # noqa: C901 -- self-delimited group matching
+    def _read_grouping(  # noqa: C901, PLR0912 -- self-delimited group matching
         self: Gullet, trace: list[Tok], open_c: str, close_c: str
     ) -> list[Tok] | None:
         t = self._rt_skip(trace)
@@ -94,6 +95,7 @@ class _Args:
         level = 1
         depth = 0
         brace_form = close_c == "}"
+        same_delim = open_c == close_c and not brace_form
         while True:
             t2 = self._rt(trace)
             if t2 is None:
@@ -103,16 +105,22 @@ class _Args:
                     depth += 1
                 elif not brace_form and t2.kind == "rbrace" and depth > 0:
                     depth -= 1
-                elif depth == 0 and (
-                    t2.text == open_c and (open_c != "{" or t2.kind == "lbrace")
-                ):
-                    level += 1
-                elif depth == 0 and (
-                    t2.text == close_c or (brace_form and t2.kind == "rbrace")
-                ):
-                    level -= 1
-                    if level == 0:
+                elif depth == 0:
+                    if brace_form:
+                        if t2.kind == "lbrace":
+                            level += 1
+                        elif t2.kind == "rbrace":
+                            level -= 1
+                            if level == 0:
+                                return out
+                    elif same_delim and t2.text == close_c:
                         return out
+                    elif t2.text == open_c:
+                        level += 1
+                    elif t2.text == close_c:
+                        level -= 1
+                        if level == 0:
+                            return out
             out.append(t2)
 
     def _req_grouping(
@@ -124,6 +132,8 @@ class _Args:
         return grp
 
     def _read_delimited(self: Gullet, trace: list[Tok], delim: list[Tok]) -> list[Tok]:
+        if not delim:
+            raise ArgMismatch
         out: list[Tok] = []
         k = len(delim)
         while True:
@@ -165,7 +175,7 @@ class _Args:
         if t is not None and (t.kind == "cs" or t.text != "="):
             self._pushback(trace, t)
 
-    def _invoke(  # noqa: C901, PLR0912 -- spec arg kind dispatch
+    def _invoke(  # noqa: C901, PLR0912, PLR0915 -- spec arg kind dispatch
         self: Gullet, trig: Tok, m: MacroDef
     ) -> list[Tok]:
         if not m.spec:
@@ -175,45 +185,69 @@ class _Args:
         slot = 0
         for a in m.spec:
             k = a.kind
-            if k == "literal_match":
-                t = self._rt(trace)
-                if t is None or not _tok_eq(t, a.delim[0]):
-                    raise ArgMismatch
+            if k is ParamKind.NAME:
                 continue
-            slot += 1
-            if k == "m":
-                params[slot] = self._read_undelimited(trace)
-            elif k == "o":
-                params[slot] = self._read_grouping(trace, a.open, a.close)
-                if params[slot] is None:
-                    params[slot] = a.default
-            elif k == "star":
-                params[slot] = self._read_star(trace, a.char)
-            elif k == "delim":
-                params[slot] = self._read_delimited(trace, a.delim)
+            if k is ParamKind.LITERAL:
+                if a.delim_toks:
+                    t = self._rt(trace)
+                    if t is None or not _tok_eq(t, a.delim_toks[0]):
+                        raise ArgMismatch
                 if a.brace_after:
                     t2 = self._rt(trace)
-                    if t2 is not None:
-                        self._pushback(trace, t2)
-            elif k == "until_group":
-                params[slot] = self._read_until_lbrace(trace)
-            elif k == "e":
-                emb: list[Tok] = []
-                rest = {t.text for t in a.delim}
-                while rest:
+                    if t2 is None or t2.kind != "lbrace":
+                        raise ArgMismatch
+                    self._pushback(trace, t2)
+                continue
+            if k is ParamKind.EMBEL:
+                n_emb = len(a.embel_chars)
+                pos_map = {ch: idx for idx, ch in enumerate(a.embel_chars)}
+                bound: list[list[Tok] | None] = [
+                    list(a.embel_defaults[i]) if i < len(a.embel_defaults) else None
+                    for i in range(n_emb)
+                ]
+                seen: set[str] = set()
+                while len(seen) < n_emb:
                     t = self._rt_skip(trace)
-                    if t is None or t.kind == "cs" or t.text not in rest:
+                    if (
+                        t is None
+                        or t.kind == "cs"
+                        or t.text not in pos_map
+                        or t.text in seen
+                    ):
                         if t is not None:
                             self._pushback(trace, t)
                         break
-                    rest.discard(t.text)
-                    emb.append(t)
-                    z = self._rt_skip(trace)
-                    if z is not None:
-                        self._pushback(trace, z)
-                        if z.kind != "cs":
-                            emb.extend(self._read_undelimited(trace))
-                params[slot] = emb
+                    seen.add(t.text)
+                    bound[pos_map[t.text]] = self._read_undelimited(trace)
+                for val in bound:
+                    slot += 1
+                    params[slot] = val
+                continue
+            slot += 1
+            if k is ParamKind.MAND:
+                params[slot] = self._read_undelimited(trace)
+            elif k in (ParamKind.OPT, ParamKind.DELIM_OPT, ParamKind.OPT_GROUP):
+                grp = self._read_grouping(trace, a.open_ch or "[", a.close_ch or "]")
+                if grp is None and a.default_toks is not None:
+                    grp = list(a.default_toks)
+                params[slot] = grp
+            elif k is ParamKind.DELIM_REQ:
+                if a.default_toks is not None:
+                    grp = self._read_grouping(trace, a.open_ch, a.close_ch)
+                    params[slot] = list(a.default_toks) if grp is None else grp
+                else:
+                    params[slot] = self._req_grouping(trace, a.open_ch, a.close_ch)
+            elif k in (ParamKind.STAR, ParamKind.TEST):
+                params[slot] = self._read_star(trace, a.test_ch or "*")
+            elif k is ParamKind.UNTIL:
+                params[slot] = self._read_delimited(trace, list(a.delim_toks))
+                if a.brace_after:
+                    t2 = self._rt(trace)
+                    if t2 is None or t2.kind != "lbrace":
+                        raise ArgMismatch
+                    self._pushback(trace, t2)
+            elif k is ParamKind.UNTIL_GROUP:
+                params[slot] = self._read_until_lbrace(trace)
             else:
                 raise ArgMismatch
         return self._stamp_call_origin(expand_def(m.body, params, trig), trig)

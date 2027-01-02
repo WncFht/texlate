@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from texlate.latex.model import ArgSpec
+from texlate.latex.argspec import ArgParam, ParamKind
 from texlate.latex.segmenter.common import (
     TokenSource,
     _ArgTok,
@@ -138,15 +138,17 @@ class _ArgsRead:
         self,
         src: TokenSource,
         fid: int,
-        spec: list[ArgSpec] | int,
+        spec: list[ArgParam] | int,
         pos0: int,
         *,
         has_opt: bool = False,
         allow_single_token: bool = True,
     ) -> tuple[list[_ArgTok], int]:
-        items = [ArgSpec("m")] * spec if isinstance(spec, int) else list(spec)
+        items = (
+            [ArgParam(ParamKind.MAND)] * spec if isinstance(spec, int) else list(spec)
+        )
         if has_opt:
-            items = [ArgSpec("o"), *items]
+            items = [ArgParam(ParamKind.OPT, open_ch="[", close_ch="]"), *items]
         out: list[_ArgTok] = []
         end = pos0
         for s in items:
@@ -293,6 +295,27 @@ class _ArgsRead:
                 )
                 end = closer.pos[2]
             elif s.kind == "g":
+                if x.kind == "lbrace":
+                    hit = self._collect_group(src, x, brace=True)
+                    if hit is None:
+                        self._unread_pulled(src, pulled)
+                        break
+                    inner, closer = hit
+                    out.append(_ArgTok.group(fid, x, closer, inner, pulled, s))
+                    end = closer.pos[2]
+                else:
+                    self._unread_pulled(src, pulled, x)
+                    out.append(_ArgTok.empty(fid, end, s))
+            elif s.kind == "L":
+                if s.delim_toks and (
+                    x.kind == s.delim_toks[0].kind and x.text == s.delim_toks[0].text
+                ):
+                    out.append(_ArgTok.single(fid, x, pulled, s))
+                    end = x.pos[2]
+                else:
+                    self._unread_pulled(src, pulled, x)
+                    break
+            elif s.kind == "l":
                 gtoks = _pull_until_group(src, x)
                 if gtoks is None:
                     self._unread_pulled(src, pulled)
@@ -320,7 +343,7 @@ class _ArgsRead:
         self,
         src: TokenSource,
         fid: int,
-        spec: list[ArgSpec] | int,
+        spec: list[ArgParam] | int,
         pos0: int,
         *,
         has_opt: bool = False,

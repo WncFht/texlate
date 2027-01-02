@@ -492,8 +492,6 @@ _SIG_DIFFS: dict[tuple[str, str], tuple[frozenset[str], str, frozenset[str], str
         "vis",
     ),
     ("endinput", "{zzq}"): (frozenset({"piece"}), "hid", frozenset({}), "-"),
-    ("footnotemark", ""): (frozenset({"chunk"}), "-", frozenset({"CMD"}), "-"),
-    ("footnotemark", "{zzq}"): (frozenset({"chunk"}), "vis", frozenset({"CMD"}), "vis"),
     ("hyperref", "[zzu]{zzq}"): (
         frozenset({"piece"}),
         "vis",
