@@ -196,19 +196,45 @@ def _keyval_tail_end(  # noqa: C901, PLR0912 -- keyval tail scan across stream/e
             end = cl_t.pos[2]
 
 
-def _split_rendered(core: str) -> list[str]:
-    if len(core) <= CHUNK_MAX:
-        return [core]
-    parts: list[str] = []
-    i, n = 0, len(core)
+def _map_cut_pos(
+    pos: int, segs: list[tuple[int, int, int, int]], fallback: tuple[int, int]
+) -> tuple[int, int]:
+    for s_t0, s_t1, s_v0, s_v1 in segs:
+        if pos <= s_t1:
+            if pos == s_t0:
+                return pos, s_v0
+            if pos == s_t1 or (s_t1 - s_t0 == s_v1 - s_v0):
+                return pos, s_v0 + (pos - s_t0)
+            return s_t1, s_v1
+    return fallback
+
+
+def _split_rendered_spans(
+    rendered: str, vstart: int, breaks: list[tuple[int, int]]
+) -> list[tuple[str, Span]]:
+    if not rendered:
+        return []
+    vend = breaks[-1][1] if breaks else vstart
+    if len(rendered) <= CHUNK_MAX:
+        return [(rendered, Span(vstart, vend))]
+    segs: list[tuple[int, int, int, int]] = []
+    t0, v0 = 0, vstart
+    for t1, v1 in breaks:
+        segs.append((t0, t1, v0, v1))
+        t0, v0 = t1, v1
+    parts: list[tuple[str, Span]] = []
+    i, n = 0, len(rendered)
+    cur_v = vstart
     while i < n:
         hard = min(i + CHUNK_MAX, n)
         if hard >= n:
-            parts.append(core[i:])
+            parts.append((rendered[i:], Span(cur_v, vend)))
             break
-        cut = _pick_cut(core, i, hard)
-        parts.append(core[i : i + cut])
-        i += cut
+        end_t, end_v = _map_cut_pos(i + _pick_cut(rendered, i, hard), segs, (n, vend))
+        if end_t <= i:
+            end_t, end_v = n, vend
+        parts.append((rendered[i:end_t], Span(cur_v, end_v)))
+        i, cur_v = end_t, end_v
     return parts
 
 
@@ -253,7 +279,7 @@ class _ProseMine:
             cur: StreamCursor,
             typ: PhType,
             *,
-            mand: int = 3,
+            mand: int,
             verbatim: bool = False,
         ) -> None: ...
 
@@ -335,30 +361,111 @@ class _ProseMine:
             self._rappend_subscan(a, len(self.vt))
 
     def _rappend_subscan(self, a: BoundArg, vmark: int) -> int:
-        rendered = self._subscan_render(a)
+        rendered, _breaks = self._subscan_render(a)
         self._rappend(rendered, rendered, Span(vmark, len(self.vt)))
         return len(self.vt)
 
+    def _append_subscan_seg(  # noqa: PLR0913, PLR0917 -- segment accumulator
+        self,
+        text: str,
+        vs: int,
+        ve: int,
+        out: list[str],
+        breaks: list[tuple[int, int]],
+        tpos: int,
+        *,
+        is_lit: bool,
+    ) -> int:
+        if not text and ve <= vs:
+            return tpos
+        if is_lit and len(text) == ve - vs:
+            pos = 0
+            for m in _ARG_COMMENT_RX.finditer(text):
+                g = m.group(0)
+                if g.startswith("\\"):
+                    continue
+                if m.start() > pos:
+                    chunk = text[pos : m.start()]
+                    out.append(chunk)
+                    tpos += len(chunk)
+                    breaks.append((tpos, vs + m.start()))
+                ph = self._ph(PhType.COMMENT, g)
+                out.append(ph)
+                tpos += len(ph)
+                breaks.append((tpos, vs + m.end()))
+                pos = m.end()
+            if pos < len(text):
+                chunk = text[pos:]
+                out.append(chunk)
+                tpos += len(chunk)
+                breaks.append((tpos, ve))
+            return tpos
+        sub_txt = _ARG_COMMENT_RX.sub(
+            lambda m: (
+                m.group(0)
+                if m.group(0).startswith("\\")
+                else self._ph(PhType.COMMENT, m.group(0))
+            ),
+            text,
+        )
+        out.append(sub_txt)
+        tpos += len(sub_txt)
+        breaks.append((tpos, ve))
+        return tpos
+
     def _subscan_render(
         self, a: BoundArg, *, extra_flags: SiteFlags = SiteFlags.NONE
-    ) -> str:
+    ) -> tuple[str, list[tuple[int, int]]]:
         fid = a.fid
         sub = self.spawn(in_arg=True)
         sub._cs_flags_cur |= extra_flags  # noqa: SLF001
         sub.scan(cast("TokenSource", _ListSource(list(a.toks))), self.file_texts)
         sub_end = len(self.vt)
         self._cover_to(fid, a.ce)
-        rendered = "".join(p.text for p in sub.pieces)
+        out: list[str] = []
+        breaks: list[tuple[int, int]] = []
+        tpos = 0
+        for p in sub.pieces:
+            tpos = self._append_subscan_seg(
+                p.text,
+                p.span.start,
+                p.span.end,
+                out,
+                breaks,
+                tpos,
+                is_lit=p.kind is PieceKind.LITERAL,
+            )
         if sub_end < len(self.vt):
-            rendered += self.vt.slice(sub_end, len(self.vt))
-        return _ARG_COMMENT_RX.sub(
-            lambda m: (
-                m.group(0)
-                if m.group(0).startswith("\\")
-                else self._ph(PhType.COMMENT, m.group(0))
-            ),
-            rendered,
+            self._append_subscan_seg(
+                self.vt.slice(sub_end, len(self.vt)),
+                sub_end,
+                len(self.vt),
+                out,
+                breaks,
+                tpos,
+                is_lit=True,
+            )
+        return "".join(out), breaks
+
+    def _emit_subscan_chunks(  # noqa: PLR0913, PLR0917 -- shared chunk-arg emitter
+        self,
+        rendered: str,
+        vstart: int,
+        breaks: list[tuple[int, int]],
+        ctx: str,
+        chunk_flags: SiteFlags,
+        env: str | None,
+    ) -> None:
+        vend = breaks[-1][1] if breaks else vstart
+        gspan = Span(vstart, vend)
+        if not _is_translatable_chunk(rendered):
+            self._emit_text(gspan.start, gspan.end, rendered)
+            return
+        refs = "".join(
+            self._new_chunk(part, ctx, pspan, part, flags=chunk_flags)
+            for part, pspan in _split_rendered_spans(rendered, vstart, breaks)
         )
+        self.pieces.append(Piece(PieceKind.CHUNK_REF, gspan, refs, env, chunk_flags))
 
     def _chunk_target_args(
         self, t: Tok, cur: StreamCursor, name: str
@@ -414,8 +521,7 @@ class _ProseMine:
             return
         extra_flags = _cmd_site_flag(name)
         vpre = self._cover_to(fid, target.cs)
-        rendered = self._subscan_render(target, extra_flags=extra_flags)
-        vce = len(self.vt)
+        rendered, breaks = self._subscan_render(target, extra_flags=extra_flags)
         vclose = self._cover_to(fid, target.fe)
         if self.in_arg:
             text = (
@@ -427,25 +533,15 @@ class _ProseMine:
             return
         self._flush_run(vpre.start)
         self._emit(vpre.start, vpre.end)
-        gspan = Span(vpre.end, vce)
-        if not _is_translatable_chunk(rendered):
-            self._emit_text(gspan.start, gspan.end, rendered)
-        else:
-            ctx = "abstract" if name in ("abstract", "abst") else name
-            chunk_flags = self._site_flags() | extra_flags
-            refs = "".join(
-                self._new_chunk(part, ctx, gspan, part, flags=chunk_flags)
-                for part in _split_rendered(rendered)
-            )
-            self.pieces.append(
-                Piece(
-                    PieceKind.CHUNK_REF,
-                    gspan,
-                    refs,
-                    self.env_stack[-1] if self.env_stack else None,
-                    chunk_flags,
-                )
-            )
+        ctx = "abstract" if name in ("abstract", "abst") else name
+        self._emit_subscan_chunks(
+            rendered,
+            vpre.end,
+            breaks,
+            ctx,
+            self._site_flags() | extra_flags,
+            self.env_stack[-1] if self.env_stack else None,
+        )
         self._emit(vclose.start, vclose.end)
 
     def _preamble_chunk_arg(self, t: Tok, cur: StreamCursor, name: str) -> bool:
@@ -464,22 +560,13 @@ class _ProseMine:
         extra_flags = _cmd_site_flag(name)
         vpre = self._cover_to(fid, target.cs)
         self._emit(self.pieces[-1].span.end if self.pieces else 0, vpre.end)
-        rendered = self._subscan_render(target, extra_flags=extra_flags)
+        rendered, breaks = self._subscan_render(target, extra_flags=extra_flags)
         vce = len(self.vt)
         vclose = self._cover_to(fid, target.fe)
-        gspan = Span(vpre.end, vce)
-        if not _is_translatable_chunk(rendered):
-            self._emit_text(gspan.start, gspan.end, rendered)
-        else:
-            ctx = "abstract" if name in ("abstract", "abst") else name
-            chunk_flags = self._site_flags() | extra_flags
-            refs = "".join(
-                self._new_chunk(part, ctx, gspan, part, flags=chunk_flags)
-                for part in _split_rendered(rendered)
-            )
-            self.pieces.append(
-                Piece(PieceKind.CHUNK_REF, gspan, refs, None, chunk_flags)
-            )
+        ctx = "abstract" if name in ("abstract", "abst") else name
+        self._emit_subscan_chunks(
+            rendered, vpre.end, breaks, ctx, self._site_flags() | extra_flags, None
+        )
         self._emit(vce, vclose.end)
         return True
 
@@ -672,24 +759,15 @@ class _ProseMine:
                 self._emit(v.start, v.end)
                 cur_v = v.end
                 continue
-            rendered = self._subscan_render(
+            rendered, breaks = self._subscan_render(
                 cast("BoundArg", x), extra_flags=extra_flags
             )
-            gspan = Span(cur_v, len(self.vt))
-            if not _is_translatable_chunk(rendered):
-                self._emit_text(gspan.start, gspan.end, rendered)
-            else:
-                refs = "".join(
-                    self._new_chunk(part, e.name, gspan, part, flags=chunk_flags)
-                    for part in _split_rendered(rendered)
-                )
-                self.pieces.append(
-                    Piece(
-                        PieceKind.CHUNK_REF,
-                        gspan,
-                        refs,
-                        self.env_stack[-1] if self.env_stack else None,
-                        chunk_flags,
-                    )
-                )
-            cur_v = gspan.end
+            self._emit_subscan_chunks(
+                rendered,
+                cur_v,
+                breaks,
+                e.name,
+                chunk_flags,
+                self.env_stack[-1] if self.env_stack else None,
+            )
+            cur_v = breaks[-1][1] if breaks else cur_v

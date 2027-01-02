@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -23,6 +24,7 @@ from texlate.core.config import (
     env_flag,
 )
 from texlate.latex.reconstruct import (
+    make_snippet_expander,
     reconstruct_with_spans,
     seq_mark_issues,
     strip_seq_marks,
@@ -106,6 +108,38 @@ def err_signatures_text(log_text: str, *, project_root: Path | None = None) -> s
     return _sig_set(parse_log_text(log_text, project_root=project_root))
 
 
+def _strip_seq_marks_mapped(text: str) -> tuple[str, list[int]]:
+    """剥离 ``SEQ_MARK_RX`` 锚点，并返回剥锚索引到原文偏移的映射表（含末尾哨兵）。"""
+    parts: list[str] = []
+    idx_map: list[int] = []
+    pos = 0
+    for m in SEQ_MARK_RX.finditer(text):
+        if m.start() > pos:
+            parts.append(text[pos : m.start()])
+            idx_map.extend(range(pos, m.start()))
+        pos = m.end()
+    if pos < len(text):
+        parts.append(text[pos:])
+        idx_map.extend(range(pos, len(text)))
+    idx_map.append(len(text))
+    return "".join(parts), idx_map
+
+
+def _match_stripped_span(
+    stripped_text: str, idx_map: list[int], body: str, cur: int
+) -> tuple[int, int] | None:
+    stripped_body = SEQ_MARK_RX.sub("", body)
+    if not stripped_body:
+        return None
+    s_cur = bisect_left(idx_map, cur)
+    sidx = stripped_text.find(stripped_body, s_cur)
+    if sidx < 0:
+        sidx = stripped_text.find(stripped_body)
+    if sidx < 0:
+        return None
+    return idx_map[sidx], idx_map[sidx + len(stripped_body)]
+
+
 def chunk_spans(
     text: str,
     res: ScanResult,
@@ -123,6 +157,8 @@ def chunk_spans(
     )
     if rebuilt == text:
         return dict(raw_spans)
+    stripped_text: str | None = None
+    idx_map: list[int] = []
     out: dict[int, tuple[int, int] | None] = {}
     cur = 0
     for c in res.chunks:
@@ -135,21 +171,17 @@ def chunk_spans(
         idx = text.find(body, cur)
         if idx < 0:
             idx = text.find(body)
-        if idx < 0:
-            # 磁盘文本已剥除或未注锚时，去除锚点后再重试匹配
-            stripped = SEQ_MARK_RX.sub("", body)
-            if stripped and stripped != body:
-                idx = text.find(stripped, cur)
-                if idx < 0:
-                    idx = text.find(stripped)
-                if idx >= 0:
-                    out[c.id] = (idx, idx + len(stripped))
-                    cur = idx + len(stripped)
-                    continue
-            out[c.id] = None
+        if idx >= 0:
+            out[c.id] = (idx, idx + len(body))
+            cur = idx + len(body)
             continue
-        out[c.id] = (idx, idx + len(body))
-        cur = idx + len(body)
+        # 磁盘与重建文本锚点形态不一致时，剥离双侧锚点匹配再映回原文偏移
+        if stripped_text is None:
+            stripped_text, idx_map = _strip_seq_marks_mapped(text)
+        mapped = _match_stripped_span(stripped_text, idx_map, body, cur)
+        out[c.id] = mapped
+        if mapped is not None:
+            cur = mapped[1]
     return out
 
 
@@ -200,16 +232,45 @@ class LogAttr:
         if cached is not None and all(
             0 <= s <= e <= len(text) for s, e in cached.values()
         ):
-            self.spans[rel] = dict(cached)
+            by_int, _sg = collect_chunk_trans_and_sg(rel, sres, self.translations, None)
+            if self._cached_spans_match(rel, text, sres, by_int, cached):
+                self.spans[rel] = dict(cached)
+                return
         else:
             by_int, _sg = collect_chunk_trans_and_sg(rel, sres, self.translations, None)
-            raw_spans = chunk_spans(text, sres, by_int)
-            cid_of = _cid_map_for_scan(rel, sres)
-            self.spans[rel] = {
-                cid_of[int_id]: sp
-                for int_id, sp in raw_spans.items()
-                if int_id in cid_of
-            }
+        raw_spans = chunk_spans(text, sres, by_int)
+        cid_of = _cid_map_for_scan(rel, sres)
+        self.spans[rel] = {
+            cid_of[int_id]: sp for int_id, sp in raw_spans.items() if int_id in cid_of
+        }
+
+    def _cached_spans_match(
+        self,
+        rel: str,
+        text: str,
+        sres: ScanResult,
+        by_int: dict[int, str],
+        cached: Mapping[str, tuple[int, int]],
+    ) -> bool:
+        if not cached:
+            return True
+        by_cid = {chunk_db_id(rel, c.span.start, c.span.end): c for c in sres.chunks}
+        expander = make_snippet_expander(sres, by_int)
+        for cid, (s, e) in cached.items():
+            if e <= s or cid not in by_cid:
+                continue
+            disk = re.sub(r"\s+", "", SEQ_MARK_RX.sub("", text[s:e]))
+            if not disk:
+                continue
+            expected = re.sub(
+                r"\s+",
+                "",
+                expander(self.translations.get(cid, by_cid[cid].content)),
+            )
+            if not expected:
+                continue
+            return disk == expected
+        return True
 
     def attribute(self, rel: str, tex_line: int, *, nearest: bool = True) -> str | None:
         """将 ``rel`` 内的 1-based TeX 行号映射到对应 ``chunk_db_id``。"""

@@ -500,7 +500,7 @@ _SIG_DIFFS: dict[tuple[str, str], tuple[frozenset[str], str, frozenset[str], str
         frozenset({"CMD"}),
         "vis",
     ),
-    ("ifnum", "{zzq}"): (frozenset({"piece"}), "hid", frozenset({"COND"}), "-"),
+    ("ifnum", "{zzq}"): (frozenset({"piece"}), "hid", frozenset({"COND"}), "hid"),
     ("ifx", "{zzq}"): (frozenset({"piece"}), "hid", frozenset({}), "-"),
 }
 

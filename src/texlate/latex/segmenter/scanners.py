@@ -44,6 +44,7 @@ from .prose_mine import (
     _prose_arg_hit,
 )
 from .tail_scan import (
+    _DIMEN_UNITS,
     FOREACH_NAMES,
     scan_foreach_tail_cursor,
     scan_tex_tail_cursor,
@@ -150,7 +151,7 @@ def _handle_protect_cs(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- uni
     cur: TokCursor,
     typ: PhType,
     *,
-    mand: int = 3,
+    mand: int,
     verbatim: bool = False,
 ) -> tuple[bool, int, tuple[int, int] | None]:
     """在任意 ``TokCursor`` 上读取保护命令参数；返回 ``(ok, byte_end, key_span)``。"""
@@ -162,6 +163,7 @@ def _handle_protect_cs(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- uni
         end = x.pos[2]
         x = cur.peek(0)
     if verbatim and x is not None and _verb_delim_tok(x):
+        m_v = cur.mark()
         cur.next()
         if cur.is_stream:
             d = "\\" if x.kind == "cs" else x.text
@@ -176,17 +178,20 @@ def _handle_protect_cs(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- uni
         for _ in range(_GRP_SCAN_CAP):
             y = cur.next()
             if y is None or y.kind == "eol_par":
+                cur.rewind(m_v)
                 return False, b, None
             if (
                 y.kind == "space"
                 and "\n" in cur.file_texts[y.pos[0]][y.pos[1] : y.pos[2]]
             ):
+                cur.rewind(m_v)
                 return False, b, None
             if x.kind == "cs":
                 if y.kind == "cs":
                     return True, y.pos[2], None
             elif y.kind == x.kind and y.text == x.text:
                 return True, y.pos[2], None
+        cur.rewind(m_v)
         return False, b, None
 
     key_span: tuple[int, int] | None = None
@@ -253,6 +258,200 @@ def _skip_ws_nl_cursor(cur: TokCursor) -> Tok | None:
         cur.next()
 
 
+_COND_DIGITS = frozenset("0123456789")
+_COND_OCT = frozenset("01234567")
+_COND_HEX = frozenset("0123456789abcdefABCDEF")
+_COND_REL = frozenset("<=>")
+
+
+def _cond_tok_ok(t: Tok | None, fid: int | None) -> bool:
+    return t is not None and (fid is None or (t.gen == 0 and t.pos[0] == fid))
+
+
+def _scan_cond_run(
+    cur: TokCursor, fid: int | None, chars: frozenset[str]
+) -> Tok | None:
+    last: Tok | None = None
+    while True:
+        x = cur.peek(0)
+        if (
+            x is None
+            or not _cond_tok_ok(x, fid)
+            or x.kind == "cs"
+            or x.text not in chars
+        ):
+            return last
+        last = cur.next()
+
+
+def _scan_cond_unit(cur: TokCursor, fid: int | None) -> int | None:
+    m = cur.mark()
+    buf = ""
+    last: Tok | None = None
+    base_m = m
+    while len(buf) < 5:  # noqa: PLR2004 -- longest TeX unit is "filll"
+        x = _skip_spaces_cursor(cur) if not buf else cur.peek(0)
+        if x is None or not _cond_tok_ok(x, fid) or x.kind != "letter":
+            break
+        cur.next()
+        buf += x.text
+        last = x
+        if buf.lower() == "true":
+            base_m = cur.mark()
+            buf = ""
+            continue
+        if buf.lower() in _DIMEN_UNITS:
+            return last.pos[2]
+    cur.rewind(base_m)
+    return None
+
+
+def _scan_cond_number(  # noqa: C901, PLR0911, PLR0912 -- minimal TeX <number>/<dimen> operand scan
+    cur: TokCursor, fid: int | None, *, allow_dimen: bool = False
+) -> int | None:
+    m = cur.mark()
+    while True:
+        t = _skip_spaces_cursor(cur)
+        if t is None or not _cond_tok_ok(t, fid):
+            cur.rewind(m)
+            return None
+        if t.kind != "cs" and t.text in ("+", "-"):
+            cur.next()
+            continue
+        break
+    unmatched = getattr(cur, "unmatched_open", None)
+    if t.kind != "cs" and t.text in _COND_DIGITS:
+        cur.next()
+        last = _scan_cond_run(cur, fid, _COND_DIGITS) or t
+        if allow_dimen:
+            pk = cur.peek(0)
+            if (
+                pk is not None
+                and _cond_tok_ok(pk, fid)
+                and pk.kind != "cs"
+                and pk.text in ".,"
+            ):
+                cur.next()
+                last = _scan_cond_run(cur, fid, _COND_DIGITS) or pk
+            uend = _scan_cond_unit(cur, fid)
+            if uend is not None:
+                return uend
+        return last.pos[2]
+    if t.kind != "cs" and t.text in ("'", '"'):
+        cur.next()
+        chars = _COND_OCT if t.text == "'" else _COND_HEX
+        last = _scan_cond_run(cur, fid, chars) or t
+        return last.pos[2]
+    if t.kind != "cs" and t.text == "`":
+        cur.next()
+        nxt = cur.peek(0)
+        if nxt is not None and _cond_tok_ok(nxt, fid):
+            cur.next()
+            return nxt.pos[2]
+        return t.pos[2]
+    if t.kind == "lbrace":
+        hit = read_group(
+            cur,
+            brace=True,
+            fid=fid,
+            stop_on_par=not cur.is_stream,
+            unmatched_open=unmatched,
+        )
+        if hit is not None:
+            return hit[2].pos[2]
+        cur.rewind(m)
+        return None
+    if t.kind == "cs":
+        cur.next()
+        end = t.pos[2]
+        t2 = cur.peek(0)
+        if t2 is None or not _cond_tok_ok(t2, fid):
+            return end
+        if t2.kind != "cs" and t2.text in _COND_DIGITS:
+            cur.next()
+            last = _scan_cond_run(cur, fid, _COND_DIGITS) or t2
+            return last.pos[2]
+        if t2.kind != "cs" and t2.text == "`":
+            cur.next()
+            t3 = cur.peek(0)
+            if t3 is not None and _cond_tok_ok(t3, fid):
+                cur.next()
+                return t3.pos[2]
+            return t2.pos[2]
+        if t2.kind == "lbrace":
+            hit = read_group(
+                cur,
+                brace=True,
+                fid=fid,
+                stop_on_par=not cur.is_stream,
+                unmatched_open=unmatched,
+            )
+            if hit is not None:
+                return hit[2].pos[2]
+        return end
+    cur.rewind(m)
+    return None
+
+
+def _scan_cond_operands(  # noqa: C901, PLR0911, PLR0912 -- unevaluable TeX \if* operand coverage
+    cur: TokCursor, name: str, *, fid: int | None = None
+) -> int | None:
+    if name in ("ifnum", "ifdim"):
+        allow_dimen = name == "ifdim"
+        end = _scan_cond_number(cur, fid, allow_dimen=allow_dimen)
+        if end is None:
+            return None
+        m_rel = cur.mark()
+        rel = _skip_spaces_cursor(cur)
+        if (
+            rel is not None
+            and _cond_tok_ok(rel, fid)
+            and rel.kind != "cs"
+            and rel.text in _COND_REL
+        ):
+            cur.next()
+            end = rel.pos[2]
+            end2 = _scan_cond_number(cur, fid, allow_dimen=allow_dimen)
+            if end2 is not None:
+                end = end2
+        else:
+            cur.rewind(m_rel)
+        return end
+    if name in ("ifodd", "ifcase", "ifeof", "ifvoid", "ifhbox", "ifvbox"):
+        return _scan_cond_number(cur, fid)
+    if name in ("ifx", "if", "ifcat"):
+        m = cur.mark()
+        end: int | None = None
+        for _ in range(2):
+            x = _skip_spaces_cursor(cur)
+            if x is None or not _cond_tok_ok(x, fid) or x.kind == "eol_par":
+                cur.rewind(m)
+                return None
+            cur.next()
+            end = x.pos[2]
+        return end
+    if name == "ifdefined":
+        m = cur.mark()
+        x = _skip_spaces_cursor(cur)
+        if x is not None and _cond_tok_ok(x, fid) and x.kind == "cs":
+            cur.next()
+            return x.pos[2]
+        cur.rewind(m)
+        return None
+    if name == "ifcsname":
+        m = cur.mark()
+        for _ in range(_GRP_SCAN_CAP):
+            x = cur.next()
+            if x is None or not _cond_tok_ok(x, fid) or x.kind == "eol_par":
+                cur.rewind(m)
+                return None
+            if x.kind == "cs" and x.text == "endcsname":
+                return x.pos[2]
+        cur.rewind(m)
+        return None
+    return None
+
+
 class _Scanners:
     """共享单份扫描原语（由 ``DispatchEngine`` 组合）。"""
 
@@ -263,7 +462,7 @@ class _Scanners:
         cur: StreamCursor,
         typ: PhType,
         *,
-        mand: int = 3,
+        mand: int,
         verbatim: bool = False,
     ) -> None:
         fid = t.pos[0]
@@ -508,6 +707,7 @@ class _Scanners:
 
         fid, _a, b = t.pos
         if seg.in_arg:
+            mand = 2 if name in IMPORT2_CMDS else 1
             m = cur.mark()
             x = _skip_spaces_cursor(cur)
             if x is not None and x.kind in ("letter", "other") and x.text == '"':
@@ -515,7 +715,7 @@ class _Scanners:
                 _, qend = read_quoted_toks(cur, x)
                 if qend is None:
                     cur.rewind(m)
-                    self._stream_protect_cs(seg, t, cur, PhType.CMD)
+                    self._stream_protect_cs(seg, t, cur, PhType.CMD, mand=mand)
                     return
                 seg._cover_ph(fid, qend, PhType.CMD, gap=t)  # noqa: SLF001
                 return
@@ -533,12 +733,12 @@ class _Scanners:
                 if hit is not None and any(tk.kind == "cs" for tk in hit[1]):
                     seg.state.input_dyn += 1
                 cur.rewind(m)
-                self._stream_protect_cs(seg, t, cur, PhType.CMD)
+                self._stream_protect_cs(seg, t, cur, PhType.CMD, mand=mand)
                 return
             if x is not None and x.kind == "cs":
                 seg.state.input_dyn += 1
             cur.rewind(m)
-            self._stream_protect_cs(seg, t, cur, PhType.CMD)
+            self._stream_protect_cs(seg, t, cur, PhType.CMD, mand=mand)
             return
         end = b
         fname = ""
@@ -703,6 +903,9 @@ class _Scanners:
             nxt = cur.peek(0)
             if nxt is not None and nxt.gen == 0 and nxt.pos[0] == fid:
                 end = nxt.pos[1]
+            cond_end = _scan_cond_operands(cur, name, fid=fid)
+            if cond_end is not None:
+                end = max(end, cond_end)
         for _ in range(_COND_GROUP_ARGS.get(name, 0)):
             m = cur.mark()
             x = _skip_spaces_cursor(cur)

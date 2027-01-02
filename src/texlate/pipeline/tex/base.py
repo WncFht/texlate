@@ -16,6 +16,7 @@ from texlate.core.fs import copytree_asset_links, safe_resolve
 from texlate.core.models import ChunkIn
 from texlate.latex.api import scan_tex_tree
 from texlate.latex.reconstruct import collect_math_marks
+from texlate.latex.tables import ARG_TRANSPARENT_ENVS, REGISTRY
 from texlate.llm.gateway.client import usage_stage
 from texlate.llm.mock import MockTranslator
 from texlate.llm.translator import call_translator
@@ -258,6 +259,31 @@ async def judge_unknown_envs(
     return _parse_env_verdicts(raw, samples.keys())
 
 
+_KNOWN_PROSE_ENVS = frozenset(
+    {
+        "document",
+        "abstract",
+        "figure",
+        "figure*",
+        "table",
+        "table*",
+        "tabular",
+        "tabular*",
+        "longtable",
+    }
+)
+
+
+def _is_known_env(env: str, sres: ScanResult) -> bool:
+    lookup_env = getattr(sres.macros, "lookup_env", None)
+    return (
+        env in _KNOWN_PROSE_ENVS
+        or env in ARG_TRANSPARENT_ENVS
+        or REGISTRY.lookup_env(env) is not None
+        or (callable(lookup_env) and lookup_env(env) is not None)
+    )
+
+
 async def collect_blocked_env_cids(
     scans: Mapping[str, ScanResult],
     translator: Translator,
@@ -268,7 +294,7 @@ async def collect_blocked_env_cids(
     samples: dict[str, str] = {}
     for sres in scans.values():
         for c in sres.chunks:
-            if c.env and c.env not in samples:
+            if c.env and c.env not in samples and not _is_known_env(c.env, sres):
                 samples[c.env] = c.content
     if not samples:
         return set()

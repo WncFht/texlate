@@ -63,8 +63,7 @@ def resolve_tex_input(  # noqa: PLR0913 -- 通用 TeX 路径解析参数面
             names.append(fname)
     paths = [d / n for d in resolved_dirs for n in names]
     if allow_basename:
-        stem = Path(fname).name
-        paths += [d / (stem + ext) for d in resolved_dirs for ext in exts]
+        paths += [d / Path(n).name for d in resolved_dirs for n in names]
     for p in paths:
         rp = safe_resolve(p)
         if rp is None:
@@ -86,7 +85,6 @@ def resolve_input(
         exts=(".tex", ".TEX"),
         allow_bare=True,
         allow_basename=True,
-        require_file=False,
     )
     return str(hit) if hit is not None else None
 

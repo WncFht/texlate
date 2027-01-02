@@ -90,7 +90,7 @@ CTAN_LITERALS: dict[str, frozenset[str]] = {
         "vartriangleright vdash vdots vec vee veebar vert vol wedge widehat widetilde wp wr xcancel xi xtofrom "
         "xtwoheadleftarrow xtwoheadrightarrow zeta"
     ).split()),
-    "single-char": frozenset("\t\n !\"#$%&'*+,-./:;<=>?@`{|}~"),
+    "single-char": frozenset("\t\n !\"#$%&'*+,-./:;<=>?@^_`{|}~"),
 }
 
 CTAN_ZERO_PROTECT: frozenset[str] = frozenset((
@@ -109,7 +109,7 @@ CTAN_MACROS: dict[str, str | tuple[str, tuple[str, ...]]] = {
     "NewDocumentEnvironment": ("m m m m", ("key", "key", "skip", "skip")), "NewExpandableDocumentCommand": "m m m",
     "NiceMatrixOptions": "m", "ProvideDocumentEnvironment": "m m m m", "ProvideExpandableDocumentCommand": "m m m",
     "RenewDocumentEnvironment": ("m m m m", ("key", "key", "skip", "skip")),
-    "RenewExpandableDocumentCommand": "m m m", "SolutionEmphasis": "m", "\\": "!s !o", "^": "m", "_": "m",
+    "RenewExpandableDocumentCommand": "m m m", "SolutionEmphasis": "m", "\\": "!s !o",
     "action": "d<> m", "adjustbox": ("m m", ("skip", "text")),
     "againframe": ("d<> o o m", ("skip", "key", "key", "key")), "alert": ("m", ("text",)), "alsoname": "m",
     "alt": "d<> m m d<>", "animate": "r<>", "animatevalue": "r<> m m m", "answerline": ("o", ("opt-text",)),
@@ -135,7 +135,7 @@ CTAN_MACROS: dict[str, str | tuple[str, tuple[str, ...]]] = {
     "insertverticalnavigation": "m", "invisible": "d<> m", "joref": "m m m m m", "label@beamer": ("m", ("key",)),
     "labelcpageref": "m", "lcnamecref": "m", "lcnamecrefs": "m", "lecture": "o m m", "logo": "m",
     "lstDeleteShortInline": "m", "lstMakeShortInline": "o m", "lstalias": "o m o m", "lstdefineformat": "m m",
-    "lstdefinestyle": ("m m", ("key", "key")), "lstinline": "", "lstloadlanguages": "m",
+    "lstdefinestyle": ("m m", ("key", "key")), "lstloadlanguages": "m",
     "lstnewenvironment": ("m o o m m", ("key", "skip", "skip", "key", "skip")),
     "makecell": ("o o m", ("skip", "skip", "text")), "makeemptybox": "m", "marginpar": "o m",
     "marginpointname": "m", "maskcolors": "o m", "mathclap": "o m", "mathllap": "o m", "mathmakebox": "o o m",
@@ -167,7 +167,7 @@ CTAN_MACROS: dict[str, str | tuple[str, tuple[str, ...]]] = {
     "tikz": "o o m", "tikzoption": "m", "tikzstyle": "m", "titledquestion": "m o", "titlegraphic": "m",
     "totalformat": "m", "uncover": "d<> m", "underbracket": "o o m", "uplevel": "m", "urladdr": "o m",
     "usebeamercolor": "s m", "usebeamertemplate": "s m", "usemintedstyle": "m", "usepgfmodule": "m",
-    "usetagform": "m", "vdotswithin": "m", "verb": ("m", ("verbatim",)), "verb*": ("m", ("verbatim",)),
+    "usetagform": "m", "vdotswithin": "m",
     "visible": "d<> m", "vphantom": "m", "xLeftarrow": "o m", "xLeftrightarrow": "o m", "xRightarrow": "o m",
     "xhookleftarrow": "o m", "xhookrightarrow": "o m", "xleftrightarrow": "o m", "xmathstrut": "o m",
 }
@@ -181,12 +181,12 @@ CTAN_EMPTY_ENVS: dict[str, frozenset[str]] = {
 
 # 字符串=(sig, text, 全skip)；二元组=(sig, body_role)；三元组=(sig, roles, body_role)
 CTAN_ENVS: dict[str, str | tuple[str, str] | tuple[str, tuple[str, ...], str]] = {
-    "BNiceMatrix": "!o", "Bsmallmatrix*": ("o", "math"), "Mizar": ("m", ("key",), "verbatim"),
-    "NiceArrayWithDelims": "m m o m !o", "NiceMatrix": "!o", "NiceMatrixBlock": "!o", "VNiceMatrix": "!o",
+    "BNiceMatrix": ("!o", "math"), "Bsmallmatrix*": ("o", "math"), "Mizar": ("m", ("key",), "verbatim"),
+    "NiceArrayWithDelims": ("m m o m !o", "math"), "NiceMatrix": ("!o", "math"), "NiceMatrixBlock": "!o", "VNiceMatrix": ("!o", "math"),
     "Vmatrix*": ("o", "math"), "Vsmallmatrix*": ("o", "math"), "actionenv": "!d<>", "addmargin": "o m",
     "addmargin*": "o m", "adjustwidth": "m m", "adjustwidth*": "m m",
     "alertblock": ("!d<> !d{} !d<>", ("skip", "text", "skip"), "text"), "altenv": "!d<> m m m m !d<>", "axis": "o",
-    "bNiceMatrix": "!o", "behindforegroundpath": "m", "block": ("!d<> !d{} !d<>", ("skip", "text", "skip"), "text"),
+    "bNiceMatrix": ("!o", "math"), "behindforegroundpath": "m", "block": ("!d<> !d{} !d<>", ("skip", "text", "skip"), "text"),
     "boxedminipage": "m", "bsmallmatrix*": ("o", "math"), "changemargin": "m m",
     "chapthebibliography": ("m", "protect"), "checkboxes": "o", "choices": "o", "chronology": "o m m m m",
     "colormixin": "m", "column": "d<> o m", "columns": "d<> o", "corollary": "o", "crampedsubarray": ("m", "math"),
@@ -197,12 +197,12 @@ CTAN_ENVS: dict[str, str | tuple[str, str] | tuple[str, tuple[str, ...], str]] =
     "lemma": "o", "lgathered": ("o", "math"), "lrbox": "m", "lyxlist": "m", "mdframed": ("o", ("key",), "text"),
     "multicols": "m o o", "multicols*": "m o o", "multilined": ("o o", "math"), "numcases": "m",
     "oneparcheckboxes": "o", "oneparchoices": "o", "onlyenv": "!d<>", "overlayarea": "m m", "overprint": "o",
-    "pNiceMatrix": "!o", "parts": "o", "pgflowlevelscope": "m", "pgfmetadecoration": "m", "pgfonlayer": "m",
+    "pNiceMatrix": ("!o", "math"), "parts": "o", "pgflowlevelscope": "m", "pgfmetadecoration": "m", "pgfonlayer": "m",
     "pgftransparencygroup": "o", "pgfviewboxscope": "m m m m m", "proof": "o", "proposition": "o",
     "psmallmatrix*": ("o", "math"), "questions": "o", "remark": "!o", "rgathered": ("o", "math"), "rotate": "m",
     "scope": "o", "spreadlines": ("m", "math"), "subnumcases": "m", "subparts": "o", "subsubparts": "o",
     "testcolors": "o", "textblock": "m r()", "textblock*": "m r()", "theorem": "o",
-    "translatedabstract": ("m", ("key",), "text"), "turn": "m", "vNiceMatrix": "!o", "varwidth": "o m",
+    "translatedabstract": ("m", ("key",), "text"), "turn": "m", "vNiceMatrix": ("!o", "math"), "varwidth": "o m",
     "vsmallmatrix*": ("o", "math"), "widercases": "m",
 }
 # fmt: on

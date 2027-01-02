@@ -13,6 +13,7 @@ from texlate.compile.project.graph import ProjectGraph
 from texlate.compile.project.preamble import (
     Anchor,
     PreamblePatcher,
+    _before_docclass_pos,
     find_docclass_ends,
     sentinel_wrap,
     splice_after_seams,
@@ -278,6 +279,25 @@ def _pixel_dim_edits(visible: str) -> list[tuple[int, int, str]]:
     return [(s, e, v) for (s, e), v in edits.items()]
 
 
+def _drop_contained_edits(
+    edits: list[tuple[int, int, str]],
+) -> list[tuple[int, int, str]]:
+    """保留外层编辑并丢弃被其包含/重叠的子区间，确保编辑集合不相交。"""
+    kept: list[tuple[int, int, str]] = []
+    for edit in sorted(edits, key=lambda e: (e[0], -(e[1] - e[0]))):
+        if kept and edit[0] < kept[-1][1]:
+            continue
+        kept.append(edit)
+    return kept
+
+
+def _prepend_after_header(text: str, prefix: str) -> str:
+    pos = _before_docclass_pos(text)
+    if pos > 0 and text[pos - 1] not in "\ufeff\n":
+        prefix = "\n" + prefix
+    return text[:pos] + prefix + text[pos:]
+
+
 def _adapt_xetex_text(text: str, *, doc_source: bool = True) -> str:
     """单遍 ``TexMask`` 融合 pdfTeX 剥离、像素维度适配、inputenc/fontenc 去除与旧 CJK 转换。"""
     visible = TexMask.build(text).masked
@@ -302,9 +322,9 @@ def _adapt_xetex_text(text: str, *, doc_source: bool = True) -> str:
         for match in _LEGACY_CJK_ENV_RX.finditer(visible)
     )
     if edits:
-        text = apply_edits(text, edits)
+        text = apply_edits(text, _drop_contained_edits(edits))
         visible = TexMask.build(text).masked
-    if "pdftex" in text:
+    if "pdftex" in visible:
         text, drv_n = rewrite_driver_options(
             text,
             replace_fn=lambda tok: "xetex" if tok == "pdftex" else tok,
@@ -320,7 +340,7 @@ def _adapt_xetex_text(text: str, *, doc_source: bool = True) -> str:
     if preamble_ok and r"\PassOptionsToPackage{no-math}{fontspec}" not in visible:
         prefix += "\\PassOptionsToPackage{no-math}{fontspec}\n"
     if prefix:
-        text = prefix + text
+        text = _prepend_after_header(text, prefix)
         visible = TexMask.build(text).masked
     if (
         doc_source

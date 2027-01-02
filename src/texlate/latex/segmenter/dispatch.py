@@ -41,10 +41,11 @@ from texlate.latex.tables import (
 )
 
 from .cursor_ops import advance_slice_from, read_env_tag_cursor, skip_math_textarg
-from .prose_mine import _keyval_tail_end
+from .prose_mine import _DEFAULT_CHUNK_SPEC, _keyval_tail_end
 from .scanners import (
     _cite_ref_mand,
     _handle_protect_cs,
+    _scan_cond_operands,
     _Scanners,
     _skip_spaces_cursor,
 )
@@ -427,7 +428,7 @@ class _Dispatch(_Scanners):
                 return
             if name == "endinput":
                 if self.in_arg:
-                    self._stream_protect_cs(self, t, cur, PhType.CMD)
+                    self._stream_protect_cs(self, t, cur, PhType.CMD, mand=0)
                     return
                 vspan = self._cover_to(fid, len(self.file_texts[fid]))
                 self._flush_run(vspan.start)
@@ -481,9 +482,11 @@ class _Dispatch(_Scanners):
             self._handle_unknown_stream(self, t, cur, name, m_entry)
             return
         if t.kind == "mathshift":
+            self._reset_pending_flags()
             self._on_math_stream(self, t, cur)
             return
         if t.kind == "eol_par":
+            self._reset_pending_flags()
             cons0 = self._cons(fid)
             vspan, ident = self._cover_text(fid, b)
             self._rappend(
@@ -524,12 +527,13 @@ class _Dispatch(_Scanners):
                 self._env_arg_depth -= 1
             cur.scope_pop()
             return
-        if t.kind in {"eol_par", "mathshift"}:
-            self._pending_cs_flag = SiteFlags.NONE
-            self._pending_opt_depth = 0
-            if self._in_env_args and self._env_arg_depth == 0:
-                self._in_env_args = False
         self._rappend_tok(t)
+
+    def _reset_pending_flags(self: Segmenter) -> None:
+        self._pending_cs_flag = SiteFlags.NONE
+        self._pending_opt_depth = 0
+        if self._in_env_args and self._env_arg_depth == 0:
+            self._in_env_args = False
 
     def _try_head_spec(
         self: Segmenter, t: Tok, cur: StreamCursor, fid: int, b: int, name: str
@@ -562,6 +566,18 @@ class _ExpandRunner(_Scanners):
 
     def _ph(self, typ: PhType, body: str) -> str:
         return self.seg._grp_ph(typ, body)  # noqa: SLF001
+
+    def _warn_if_keyarg_unbound(
+        self, cur: SliceCursor | BridgeCursor, name: str, got: list[Tok]
+    ) -> None:
+        if (
+            isinstance(cur, BridgeCursor)
+            and not self._head_more(cur)
+            and not any(x.kind == "lbrace" for x in got)
+        ):
+            self.seg.state.warnings.append(
+                ScanWarning("keyarg_unbound", len(self.seg.vt), f"\\{name} 尾参缺席")
+            )
 
     def _env_macro(self, t: Tok) -> tuple[str, str] | None:
         m = self.seg.state.macros.resolve(self.seg.state.macros.lookup(t.text))
@@ -881,14 +897,7 @@ class _ExpandRunner(_Scanners):
                 m0 = cur.mark()
                 _handle_protect_cs(seg, t, cur, fam, mand=_cite_ref_mand(name))
                 got_cr = advance_slice_from(cur, m0)
-                if (
-                    isinstance(cur, BridgeCursor)
-                    and not self._head_more(cur)
-                    and not any(x.kind == "lbrace" for x in got_cr)
-                ):
-                    seg.state.warnings.append(
-                        ScanWarning("keyarg_unbound", len(seg.vt), f"\\{name} 尾参缺席")
-                    )
+                self._warn_if_keyarg_unbound(cur, name, got_cr)
                 _cat_surf(out, self._ph(fam, _surfs([t, *got_cr])))
                 continue
             if name in PROTECT_NAMES:
@@ -903,14 +912,7 @@ class _ExpandRunner(_Scanners):
                     verbatim=name in ("url", "path"),
                 )
                 got_pr = advance_slice_from(cur, m0)
-                if (
-                    isinstance(cur, BridgeCursor)
-                    and not self._head_more(cur)
-                    and not any(x.kind == "lbrace" for x in got_pr)
-                ):
-                    seg.state.warnings.append(
-                        ScanWarning("keyarg_unbound", len(seg.vt), f"\\{name} 尾参缺席")
-                    )
+                self._warn_if_keyarg_unbound(cur, name, got_pr)
                 _cat_surf(out, self._ph(typ, _surfs([t, *got_pr])))
                 continue
             if name == "href":
@@ -983,6 +985,8 @@ class _ExpandRunner(_Scanners):
                 continue
             if COND_RX.match(name):
                 m0 = cur.mark()
+                if name.startswith("if"):
+                    _scan_cond_operands(cur, name)
                 n_grp = _COND_GROUP_ARGS.get(name, 0)
                 if n_grp:
                     read_args(
@@ -1013,9 +1017,15 @@ class _ExpandRunner(_Scanners):
                         cur.next()
                 elif x is not None and x.kind in ("letter", "other") and x.text == '"':
                     cur.next()
+                    closed = False
                     while (y := cur.next()) is not None:
                         if y.kind in ("letter", "other") and y.text == '"':
+                            closed = True
                             break
+                    if not closed:
+                        cur.rewind(m0)
+                        mand = 2 if name in IMPORT2_CMDS else 1
+                        _handle_protect_cs(seg, t, cur, PhType.CMD, mand=mand)
                 elif x is not None and x.kind == "cs":
                     cur.next()
                     seg.state.input_dyn += 1
@@ -1030,29 +1040,9 @@ class _ExpandRunner(_Scanners):
                     self._ph(PhType.CMD, _surfs([t, *advance_slice_from(cur, m0)])),
                 )
                 continue
-            em = self._env_macro(t)
-            if em is not None:
-                ek, eenv = em
-                m0 = cur.mark()
-                reg2 = seg.state.macros.lookup_env(eenv)
-                ae2 = seg._argspec_env(eenv, reg2) if ek == "env_begin" else None  # noqa: SLF001
-                typ = _env_ph_type(eenv, ae2, reg2) if ek == "env_begin" else None
-                if typ is not None:
-                    e_toks = self._find_env_end_head(cur, eenv)
-                    if e_toks is None:
-                        return None
-                    _cat_surf(out, self._ph(typ, _surfs([t, *e_toks])))
-                    continue
-                if ek == "env_begin":
-                    self._env_args_consume(cur, eenv, reg2, ae2)
-                _cat_surf(
-                    out,
-                    self._ph(PhType.ENVTAG, _surfs([t, *advance_slice_from(cur, m0)])),
-                )
-                continue
             if name in CHUNK_ARG_NAMES:
                 m0 = cur.mark()
-                spec_ir, tidx = CHUNK_ARG_SPEC[name]
+                spec_ir, tidx = CHUNK_ARG_SPEC.get(name, (_DEFAULT_CHUNK_SPEC, 1))
                 read_args(cur, _STAR_SPEC, strict=False, star_ws=False)
                 read_args(
                     cur,
@@ -1164,6 +1154,9 @@ class _ExpandRunner(_Scanners):
                 if name == "hbox":
                     _cat_surf(out, _tok_surface(t))
                     continue
+            if name in TRANSPARENT_NAMES:
+                _cat_surf(out, _tok_surface(t))
+                continue
             if _accent_cs(name):
                 m0 = cur.mark()
                 x = _skip_spaces_cursor(cur)
@@ -1191,6 +1184,41 @@ class _ExpandRunner(_Scanners):
                 else:
                     _cat_surf(out, _tok_surface(t))
                 continue
+            m2 = seg.state.macros.resolve(seg.state.macros.lookup(name))
+            m2_kind = getattr(m2, "kind", "")
+            if m2_kind in ("env_begin", "env_end"):
+                eenv = getattr(m2, "target_env", "")
+                m0 = cur.mark()
+                reg2 = seg.state.macros.lookup_env(eenv)
+                ae2 = seg._argspec_env(eenv, reg2) if m2_kind == "env_begin" else None  # noqa: SLF001
+                typ = _env_ph_type(eenv, ae2, reg2) if m2_kind == "env_begin" else None
+                if typ is not None:
+                    e_toks = self._find_env_end_head(cur, eenv)
+                    if e_toks is None:
+                        return None
+                    _cat_surf(out, self._ph(typ, _surfs([t, *e_toks])))
+                    continue
+                if m2_kind == "env_begin":
+                    self._env_args_consume(cur, eenv, reg2, ae2)
+                _cat_surf(
+                    out,
+                    self._ph(PhType.ENVTAG, _surfs([t, *advance_slice_from(cur, m0)])),
+                )
+                continue
+            if isinstance(m2, IfSetter):
+                _cat_surf(out, self._ph(PhType.COND, _tok_surface(t)))
+                continue
+            if m2_kind in ("opaque", "math"):
+                self._expand_cmd_args_span(seg, t, cur, out, depth, m2, PhType.CMD)
+                continue
+            if name in PAIR_BLOCK_ALL:
+                if name not in PAIR_BLOCK_CMDS:
+                    _cat_surf(out, self._ph(PhType.CMD, _tok_surface(t)))
+                    continue
+                pe = self._find_pair_end_head(cur, name, PAIR_BLOCK_CMDS[name])
+                if pe is not None:
+                    _cat_surf(out, self._ph(PhType.ENV, _surfs([t, *pe])))
+                    continue
             kind2 = DIMEN_TAIL_KIND.get(name)
             m_tail = cur.mark()
             if (
@@ -1204,21 +1232,6 @@ class _ExpandRunner(_Scanners):
                     self._ph(PhType.CMD, _surfs([t, *advance_slice_from(cur, m_tail)])),
                 )
                 continue
-            m2 = seg.state.macros.resolve(seg.state.macros.lookup(name))
-            if isinstance(m2, IfSetter):
-                _cat_surf(out, self._ph(PhType.COND, _tok_surface(t)))
-                continue
-            if getattr(m2, "kind", "") in ("opaque", "math"):
-                self._expand_cmd_args_span(seg, t, cur, out, depth, m2, PhType.CMD)
-                continue
-            if name in PAIR_BLOCK_ALL:
-                if name not in PAIR_BLOCK_CMDS:
-                    _cat_surf(out, self._ph(PhType.CMD, _tok_surface(t)))
-                    continue
-                pe = self._find_pair_end_head(cur, name, PAIR_BLOCK_CMDS[name])
-                if pe is not None:
-                    _cat_surf(out, self._ph(PhType.ENV, _surfs([t, *pe])))
-                    continue
             if m2 is None and name in FOREACH_NAMES:
                 m_fe = cur.mark()
                 if scan_foreach_tail_cursor(cur, t.pos[0], t.pos[2]) is not None:
@@ -1229,9 +1242,6 @@ class _ExpandRunner(_Scanners):
                         ),
                     )
                     continue
-            if m2 is None and name in TRANSPARENT_NAMES:
-                _cat_surf(out, _tok_surface(t))
-                continue
             e2 = _tables.REGISTRY.fallback_cmd(name) if m2 is None else None
             if e2 is not None:
                 policy = e2.policy

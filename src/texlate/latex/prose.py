@@ -245,8 +245,9 @@ def is_translatable_cell(text: str) -> bool:
     if len(words) < _CELL_MIN_WORDS or latin < _CELL_MIN_LATIN:
         return False
     if len(words) < _CELL_FULL_WORDS:
-        dig = sum(1 for w in words if _CELL_DIGIT_RX.search(w))
-        if dig * 2 >= len(words):
+        toks = core.split()
+        dig = sum(1 for t in toks if _CELL_DIGIT_RX.search(t))
+        if dig * 2 >= len(toks):
             return False
         segs = [s.strip() for s in core.split(",") if s.strip()]
         if len(segs) >= 2 and all(  # noqa: PLR2004

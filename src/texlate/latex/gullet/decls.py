@@ -59,7 +59,7 @@ class _Decls:
             for x in inner:
                 if x.kind == "cs":
                     return x.text
-            return ""
+            return None
         return None
 
     def _read_opt_int(self: Gullet, trace: list[Tok]) -> int | None:
@@ -303,20 +303,25 @@ class _Decls:
         )
 
     def _do_let(
-        self: Gullet, trig: Tok, *, global_: bool = False, head: Tok | None = None
+        self: Gullet,
+        trig: Tok,
+        *,
+        global_: bool = False,
+        head: Tok | None = None,
+        trace: list[Tok] | None = None,
     ) -> Tok | None:
-        trace = self._trace = []
+        trace = self._trace = [] if trace is None else trace
         scope = "global" if global_ else "local"
         nt = self._rt_skip(trace)
         # active token 不查 macros，登记会污染同名 cs
         if nt is None or nt.kind != "cs":
             self.unread(trace)
-            return trig
+            return head or trig
         self._read_eq(trace)
         src = self._rt_skip(trace)
         if src is None:
             self.unread(trace)
-            return trig
+            return head or trig
         if src.kind == "cs":
             e = self.macros.lookup(src.text)
             if e is not None:
@@ -336,15 +341,20 @@ class _Decls:
         return self._consumed(f"let:{nt.text}", trig, trace, head)
 
     def _do_newif(
-        self: Gullet, trig: Tok, *, global_: bool = False, head: Tok | None = None
+        self: Gullet,
+        trig: Tok,
+        *,
+        global_: bool = False,
+        head: Tok | None = None,
+        trace: list[Tok] | None = None,
     ) -> Tok | None:
-        trace = self._trace = []
+        trace = self._trace = [] if trace is None else trace
         scope = "global" if global_ else "local"
         nt = self._rt_skip(trace)
         if nt is None or nt.kind != "cs" or not nt.text.startswith("if"):
             self.unread(trace)
-            self._warn("def_parse_fail", trig, "newif name")
-            return trig
+            self._warn("def_parse_fail", head or trig, "newif name")
+            return head or trig
         flag = nt.text[2:]
         self.ifflags[flag] = False
         self.macros.set(nt.text, IfCond(flag), scope)

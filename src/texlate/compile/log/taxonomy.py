@@ -337,7 +337,12 @@ def err_candidates(
     out: list[tuple[str | None, str | None, str, str]] = []
     seen: set[tuple[str | None, str | None]] = set()
     for rec in pl.errors:
-        cat, pay = classify_head(rec.head, rec.ctx_text) or ("other", None)
+        cat, pay = classify_head(
+            rec.head,
+            rec.ctx_text,
+            pre="\n".join(rec.pre),
+            post="\n".join(rec.post),
+        ) or ("other", None)
         if (cat, pay) in seen:
             continue
         seen.add((cat, pay))

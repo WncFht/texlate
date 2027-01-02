@@ -153,8 +153,16 @@ def _nested_construct_end(vis: str, start: int, depth: int) -> int:
 
 def _def_body_spans(vis: str) -> list[tuple[str, int, int, int]]:
     spans: list[tuple[str, int, int, int]] = []
+    n = len(vis)
     for m in _DEF_CMD_RX.finditer(vis):
-        brace = vis.find("{", m.end())
+        i = m.end()
+        while i < n and vis[i] in " \t\r\n":
+            i += 1
+        while i < n and vis[i] == "[":
+            i = group_end(vis, i)
+            while i < n and vis[i] in " \t\r\n":
+                i += 1
+        brace = vis.find("{", i)
         if brace >= 0:
             spans.append((m.group(1), m.start(1) - 1, brace, group_end(vis, brace)))
     return spans
@@ -245,7 +253,7 @@ def _balance_or_fallback(tex: str, vis: str, out: str, block: str, n: int) -> st
     if _conditional_delta(TexMask.build(out).masked) == expect:
         return out
     # \documentclass 前禁用 \usepackage，降为 \RequirePackage
-    safe_block = block.replace("\\usepackage", "\\RequirePackage")
+    safe_block = re.sub(r"\\usepackage(?![a-zA-Z@])", r"\\RequirePackage", block)
     m = DOCCLASS_RX.search(vis)
     pos = m.start() if m else _before_docclass_pos(tex)
     return tex[:pos] + "\n" + safe_block + "\n" + tex[pos:]

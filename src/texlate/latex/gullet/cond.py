@@ -54,8 +54,10 @@ def _branch_markers(
 
 class _Cond:
     def _do_if(self: Gullet, t: Tok) -> Tok | None:
-        which = self._eval_if(t.text)
+        trace = self._trace = []
+        which = self._eval_if(t.text, trace)
         if which is None:
+            self.unread(trace)
             return t
         lr = self._last_read
         cond_end = (
@@ -68,7 +70,7 @@ class _Cond:
             f"if:{t.text}", t, None, end=end if end is not None else cond_end
         )
 
-    def _eval_if(self: Gullet, name: str) -> bool | int | None:  # noqa: C901, PLR0911, PLR0912 -- evaluable \if family dispatch
+    def _eval_if(self: Gullet, name: str, trace: list[Tok]) -> bool | int | None:  # noqa: C901, PLR0911, PLR0912 -- evaluable \if family dispatch
         if name == "iftrue":
             return True
         if name == "iffalse":
@@ -82,12 +84,12 @@ class _Cond:
         if name == "ifinner":
             return False
         if name in ("ifeof", "ifvoid", "ifhbox", "ifvbox"):
-            self._read_number()
+            self._read_number(trace)
             return False
         if name in ("ifnum", "ifdim"):
-            v1 = self._read_number()
-            rel = self._read_relation()
-            v2 = self._read_number()
+            v1 = self._read_number(trace)
+            rel = self._read_relation(trace)
+            v2 = self._read_number(trace)
             if v1 is None or v2 is None or rel is None:
                 return None
             if rel == "<":
@@ -96,22 +98,22 @@ class _Cond:
                 return v1 > v2
             return v1 == v2
         if name == "ifodd":
-            v = self._read_number()
+            v = self._read_number(trace)
             return (int(v) % 2 == 1) if v is not None else None
         if name == "ifcase":
-            v = self._read_number()
+            v = self._read_number(trace)
             return int(v) if v is not None and v >= 0 else None
         if name in ("if", "ifcat"):
-            t1 = self._read_if_tok()
-            t2 = self._read_if_tok()
+            t1 = self._read_if_tok(trace)
+            t2 = self._read_if_tok(trace)
             if t1 is None or t2 is None or t1.kind == "cs" or t2.kind == "cs":
                 return None
             if name == "if":
                 return _tok_eq(t1, t2)
-            return t1.text.isalpha() == t2.text.isalpha()
+            return t1.kind == t2.kind
         if name == "ifx":
-            t1 = self._read_if_tok()
-            t2 = self._read_if_tok()
+            t1 = self._read_if_tok(trace)
+            t2 = self._read_if_tok(trace)
             if t1 is None or t2 is None:
                 return None
             if t1.kind == "cs" or t2.kind == "cs":
@@ -120,14 +122,14 @@ class _Cond:
                 return None
             return _tok_eq(t1, t2)
         if name == "ifdefined":
-            t = self._read_if_tok()
+            t = self._read_if_tok(trace)
             if t is None or t.kind != "cs":
                 return None
             return True if self._is_defined(t.text) else None
         if name == "ifcsname":
             toks: list[Tok] = []
             while True:
-                x = self.read()
+                x = self._rt(trace)
                 if x is None:
                     return None
                 if x.kind == "cs" and x.text == "endcsname":
@@ -140,18 +142,21 @@ class _Cond:
     def _is_defined(self: Gullet, name: str) -> bool:
         return self.macros.lookup(name) is not None or name in _BUILTINS
 
-    def _read_if_tok(self: Gullet) -> Tok | None:
+    def _read_if_tok(self: Gullet, trace: list[Tok] | None = None) -> Tok | None:
         while True:
-            t = self.read()
+            t = self._rt(trace) if trace is not None else self.read()
             if t is None or t.kind != "space":
                 return t
 
-    def _read_relation(self: Gullet) -> str | None:
-        t = self._read_if_tok()
+    def _read_relation(self: Gullet, trace: list[Tok] | None = None) -> str | None:
+        t = self._read_if_tok(trace)
         if t is not None and t.kind != "cs" and t.text in _REL_CHARS:
             return t.text
         if t is not None:
-            self.unread([t])
+            if trace is not None:
+                self._pushback(trace, t)
+            else:
+                self.unread([t])
         return None
 
     def _read_run(
@@ -265,11 +270,13 @@ class _Cond:
                 continue
             if name.startswith("if"):
                 r = self.macros.resolve(self.macros.lookup(name))
-                # 仅真 TeX 条件计嵌套，排除包宏与 IfSetter 以防错配外层 \fi
+                # 仅真 TeX 条件计嵌套，排除包宏、IfSetter 与无 \fi 的 \ifundefined 以防错配外层 \fi
                 if (
                     isinstance(r, IfCond)
-                    or (isinstance(r, str) and r.startswith("if"))
-                    or (r is None and name in _PRIMS)
+                    or (
+                        isinstance(r, str) and r.startswith("if") and r != "ifundefined"
+                    )
+                    or (r is None and name in _PRIMS and name != "ifundefined")
                 ):
                     cases[-1].append(t)
                     nesting += 1

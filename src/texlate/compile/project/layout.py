@@ -239,7 +239,7 @@ def _wrap_args(
     vis: str, pos: int, kind: str
 ) -> tuple[int, str | None, str | None] | None:
     captype = None
-    if kind == "wrapfloat":
+    if kind.rstrip("*") == "wrapfloat":
         i = ws_skip(vis, pos)
         if i >= len(vis) or vis[i] != "{":
             return None

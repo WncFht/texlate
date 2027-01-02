@@ -74,9 +74,11 @@ def _norm_dep(p: str) -> str:
 
 def _dep_match(recorded: frozenset[str], fname: str) -> bool:
     norm = _norm_dep(fname)
-    return norm in recorded or any(
-        r.rsplit("/", 1)[-1] == norm.rsplit("/", 1)[-1] for r in recorded
-    )
+    if norm in recorded:
+        return True
+    if "/" not in norm:
+        return any(r.rsplit("/", 1)[-1] == norm for r in recorded)
+    return any(r.endswith("/" + norm) for r in recorded)
 
 
 @dataclass(frozen=True, slots=True)
@@ -344,6 +346,7 @@ class ProjectGraph:
             cur = work.pop() if order == "dfs" else work.popleft()
             yield cur
             vis_ov = vis_overrides.get(cur) if vis_overrides is not None else None
+            targets: list[Path] = []
             for edge in self.iter_refs(
                 cur,
                 include_virtual=include_virtual,
@@ -355,4 +358,5 @@ class ProjectGraph:
                 if edge.target is None or edge.target in seen or len(seen) >= max_files:
                     continue
                 seen.add(edge.target)
-                work.append(edge.target)
+                targets.append(edge.target)
+            work.extend(reversed(targets) if order == "dfs" else targets)

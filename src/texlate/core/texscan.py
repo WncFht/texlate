@@ -545,8 +545,10 @@ def iter_depth(rx: re.Pattern[str], vis: str) -> Iterator[tuple[re.Match[str], i
             if c == "{":
                 depth += 1
             elif c == "}":
-                depth -= 1
+                depth = max(depth - 1, 0)
             pos += 1
+        if pos > m.start():
+            continue
         pos = m.end()
         yield m, depth
 

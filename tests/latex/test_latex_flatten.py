@@ -85,12 +85,26 @@ def test_include(tmp_path: Path) -> None:
 
 
 def test_input_if_file_exists(tmp_path: Path) -> None:
-    r"""``\InputIfFileExists{f}{then}{else}``：只消费 file 参数，then/else 留流内。"""
-    _w(tmp_path, "opt.tex", "OPT CONTENT")
-    res = _parse_src("\\InputIfFileExists{opt}{THENPART}{ELSEPART}", tmp_path)
-    assert "OPT CONTENT" in res.vtex
-    assert "THENPART" in res.vtex
-    assert "ELSEPART" in res.vtex
+    r"""``\InputIfFileExists{f}{then}{else}``：命中取 then+文件，缺失告警并取 else。"""
+    _w(tmp_path, "opt.tex", "OPT CONTENT words from included file.")
+    res = _parse_src(
+        "\\InputIfFileExists{opt}{THEN branch words here long enough}"
+        "{ELSE branch words here long enough}",
+        tmp_path,
+    )
+    chunks = "\n".join(c.content for c in res.chunks)
+    assert "OPT CONTENT words from included file." in chunks
+    assert "THEN branch words here long enough" in chunks
+    assert "ELSE branch words here long enough" not in chunks
+    res_miss = _parse_src(
+        "\\InputIfFileExists{missing_opt}{THEN branch words here long enough}"
+        "{ELSE branch words here long enough}",
+        tmp_path,
+    )
+    miss_chunks = "\n".join(c.content for c in res_miss.chunks)
+    assert "ELSE branch words here long enough" in miss_chunks
+    assert "THEN branch words here long enough" not in miss_chunks
+    assert any(w.kind == "missing_input" for w in res_miss.warnings)
 
 
 def test_import_subdir(tmp_path: Path) -> None:

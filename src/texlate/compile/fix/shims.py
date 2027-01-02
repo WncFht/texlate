@@ -158,6 +158,5 @@ def legacy_journal_shim(
     if dest is None or dest.exists():
         return _NOT_APPLIED
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(_render_shim(payload, shim), encoding="utf-8")
-    ctx.modified_files.add(dest)
+    ctx.write(dest, _render_shim(payload, shim))
     return FixActionResult(applied=True, detail=f"wrote legacy shim {payload}")

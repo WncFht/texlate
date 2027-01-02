@@ -216,26 +216,28 @@ def _sanitize_ps_comments(blob: bytes) -> bytes:
         pass
     else:
         return blob
+    parts = re.split(rb"(\r\n|\n|\r)", blob)
     out: list[bytes] = []
     changed = False
     depth = 0
-    for raw_line in blob.split(b"\n"):
-        line = raw_line
-        if _PS_DATA_BEGIN_RX.match(line):
+    for i in range(0, len(parts), 2):
+        body = parts[i]
+        eol = parts[i + 1] if i + 1 < len(parts) else b""
+        if _PS_DATA_BEGIN_RX.match(body):
             depth += 1
-        elif _PS_DATA_END_RX.match(line):
+        elif _PS_DATA_END_RX.match(body):
             depth = max(0, depth - 1)
-        elif depth == 0 and line.lstrip(b" \t").startswith(b"%"):
+        elif depth == 0 and body.lstrip(b" \t").startswith(b"%"):
             try:
-                line.decode("utf-8")
+                body.decode("utf-8")
             except UnicodeDecodeError:
-                trail = b"\r" if line.endswith(b"\r") else b""
-                body = line[:-1] if trail else line
-                new = decode_tex(body).encode("utf-8") + trail
-                changed = changed or new != line
-                line = new
-        out.append(line)
-    return b"\n".join(out) if changed else blob
+                new = decode_tex(body).encode("utf-8")
+                changed = changed or new != body
+                body = new
+        out.append(body)
+        if eol:
+            out.append(eol)
+    return b"".join(out) if changed else blob
 
 
 def _resolve_atend_bbox(blob: bytes) -> bytes:

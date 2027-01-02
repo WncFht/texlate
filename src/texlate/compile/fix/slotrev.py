@@ -85,6 +85,22 @@ def find_colspec_holders(src: str) -> dict[str, tuple[str, ArgSpecIR, tuple[int,
     return out
 
 
+def _scan_env_args(src: str, view: str, cur: int) -> Iterator[SlotHit]:
+    g = skip_gap(view, cur, allow_nl=False)
+    if opt := balanced_span(view, g, "[", "]", allow_nl=False):
+        yield SlotHit(
+            "envarg", opt[0], opt[1], src[opt[0] : opt[1]], SlotIdentKind.STRICT
+        )
+        g = skip_gap(view, opt[2], allow_nl=False)
+    for _ in range(4):
+        if (mand := balanced_span(view, g, "{", "}", allow_nl=False)) is None:
+            break
+        yield SlotHit(
+            "envarg", mand[0], mand[1], src[mand[0] : mand[1]], SlotIdentKind.STRICT
+        )
+        g = skip_gap(view, mand[2], allow_nl=False)
+
+
 def _scan_env_begin(src: str, view: str, after: int) -> Iterator[SlotHit]:
     if (
         sp := balanced_span(
@@ -94,41 +110,28 @@ def _scan_env_begin(src: str, view: str, after: int) -> Iterator[SlotHit]:
         return
     env_name, cur = src[sp[0] : sp[1]], sp[2]
     ee = lookup_env_stem(env_name)
-    if ee is not None:
-        if EnvFlags.COLSPEC in ee.flags or EnvFlags.SLOT_AUDIT in ee.flags:
-            yield from read_spec_hits(
-                src,
-                view,
-                cur,
-                ee.spec,
-                ee.spec.slot_indices,
-                "colspec" if EnvFlags.COLSPEC in ee.flags else ee.slot_kind,
+    if ee is None:
+        return
+    if EnvFlags.COLSPEC in ee.flags or EnvFlags.SLOT_AUDIT in ee.flags:
+        yield from read_spec_hits(
+            src,
+            view,
+            cur,
+            ee.spec,
+            ee.spec.slot_indices,
+            "colspec" if EnvFlags.COLSPEC in ee.flags else ee.slot_kind,
+        )
+        return
+    if EnvFlags.TCB_OPT in ee.flags:
+        g = skip_gap(view, cur)
+        if opt := balanced_span(view, g, "{", "}") or balanced_span(view, g, "[", "]"):
+            yield SlotHit(
+                "tcbopt", opt[0], opt[1], src[opt[0] : opt[1]], SlotIdentKind.KVNL
             )
-            return
-        if EnvFlags.TCB_OPT in ee.flags:
-            g = skip_gap(view, cur)
-            if opt := balanced_span(view, g, "{", "}") or balanced_span(
-                view, g, "[", "]"
-            ):
-                yield SlotHit(
-                    "tcbopt", opt[0], opt[1], src[opt[0] : opt[1]], SlotIdentKind.KVNL
-                )
-            return
-        if EnvFlags.TEXT_BODY in ee.flags:
-            return
-    g = skip_gap(view, cur)
-    if opt := balanced_span(view, g, "[", "]", allow_nl=False):
-        yield SlotHit(
-            "envarg", opt[0], opt[1], src[opt[0] : opt[1]], SlotIdentKind.STRICT
-        )
-        g = skip_gap(view, opt[2])
-    for _ in range(4):
-        if (mand := balanced_span(view, g, "{", "}")) is None:
-            break
-        yield SlotHit(
-            "envarg", mand[0], mand[1], src[mand[0] : mand[1]], SlotIdentKind.STRICT
-        )
-        g = skip_gap(view, mand[2])
+        return
+    if EnvFlags.TEXT_BODY in ee.flags:
+        return
+    yield from _scan_env_args(src, view, cur)
 
 
 def _scan_tcb_def(src: str, view: str, pos: int) -> SlotHit | None:

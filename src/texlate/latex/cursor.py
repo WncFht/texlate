@@ -15,11 +15,11 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NoReturn, Protocol
 
 from texlate.latex.argspec import ArgParam, ArgSpecIR, ParamKind
-from texlate.latex.mouth import Tok
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from texlate.latex.mouth import Tok
     from texlate.latex.segmenter.tok import TokenSource
 
 __all__ = [
@@ -634,11 +634,12 @@ def read_delimited(  # noqa: C901 -- clean brace-shielded delimited scan
             return None
         if t.kind == "lbrace":
             if strict:
-                stream.next()
-                grp = read_balanced(stream)
-                out.append(t)
+                hit = read_grouping(stream, "{", "}", strict=True, skip_ws=False)
+                assert hit is not None  # noqa: S101
+                op_t, grp, cl_t, _ = hit
+                out.append(op_t)
                 out.extend(grp)
-                out.append(Tok("rbrace", "}", grp[-1].pos if grp else t.pos))
+                out.append(cl_t)
             else:
                 hit = read_group(stream, brace=True, stop_on_par=False, fid=fid)
                 if hit is None:
@@ -691,15 +692,17 @@ def _read_undelimited_strict(stream: ArgStream) -> list[Tok]:
     assert t is not None  # noqa: S101
     if t.kind == "eol_par":
         _raise_mismatch()
-    stream.next()
     if t.kind == "lbrace":
-        return read_balanced(stream)
+        hit = read_grouping(stream, "{", "}", strict=True, skip_ws=False)
+        assert hit is not None  # noqa: S101
+        return hit[1]
+    stream.next()
     if t.kind == "mathshift":
         out = [t]
         while True:
             t2 = stream.next()
             if t2 is None:
-                return out
+                _raise_mismatch()
             out.append(t2)
             if t2.kind == "mathshift":
                 return out
@@ -793,7 +796,6 @@ def _read_embel_arg(  # noqa: PLR0913 -- xparse e/E multi-slot binding
         if strict:
             vals[pos_map[t.text]] = tuple(_read_undelimited_strict(stream))
             continue
-        m_val = stream.mark()
         ws2: list[Tok] = []
         z = _skip_ws(stream, ws2, stop_on_par=stop_on_par)
         if z is None or not _fid_ok(z, fid) or z.kind in ("cs", "rbrace", "mathshift"):
@@ -810,8 +812,10 @@ def _read_embel_arg(  # noqa: PLR0913 -- xparse e/E multi-slot binding
                 unmatched_open=unmatched_open,
             )
             if hit is None:
-                stream.rewind(m_val)
-                continue
+                stream.rewind(m_ch)
+                del all_raw[prev_raw:], inner_all[prev_in:]
+                end = prev_end
+                break
             op_t, grp_in, cl_t = hit
             vals[pos_map[t.text]] = tuple(grp_in)
             all_raw.extend([*ws2, op_t, *grp_in, cl_t])

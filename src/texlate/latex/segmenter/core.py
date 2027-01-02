@@ -437,6 +437,62 @@ class _Core:
         self._run_pending_meta = {}
         return out
 
+    def _emit_mined_run(
+        self,
+        items: list[_RunItem],
+        re_: int,
+        pending: dict[str, str],
+        pending_meta: dict[str, PhMeta],
+        s: str,
+    ) -> None:
+        env = self.env_stack[-1] if self.env_stack else None
+        flags = self._site_flags()
+        grp_vs = grp_ve = -1
+        grp_parts: list[str] = []
+
+        def _flush_lit() -> None:
+            nonlocal grp_vs, grp_ve
+            if grp_parts:
+                self.pieces.append(
+                    Piece(
+                        PieceKind.LITERAL,
+                        Span(grp_vs, grp_ve),
+                        "".join(grp_parts),
+                        env,
+                        flags,
+                    )
+                )
+                grp_parts.clear()
+                grp_vs = grp_ve = -1
+
+        for it in items:
+            is_lit = not PH_RX.search(it.ident) and len(it.ident) == it.vend - it.vstart
+            if is_lit:
+                if grp_parts and it.vstart != grp_ve:
+                    _flush_lit()
+                if not grp_parts:
+                    grp_vs = it.vstart
+                grp_ve = it.vend
+                grp_parts.append(it.ident)
+            else:
+                _flush_lit()
+                if it.ident or it.vend > it.vstart:
+                    self.pieces.append(
+                        Piece(
+                            PieceKind.PROTECTED,
+                            Span(it.vstart, it.vend),
+                            it.ident,
+                            env,
+                            flags,
+                        )
+                    )
+        _flush_lit()
+        extent = max(it.vend for it in items)
+        if re_ > extent:
+            self._emit_text(extent, re_, self.vt.slice(extent, re_))
+        self._pending_settle(pending, pending_meta, s, register=False)
+        self._check_literal_fence(s)
+
     def _flush_run(self, end_pos: int) -> None:
         items, rs, run_flags, has_expand, pending, pending_meta = self._pop_run_state()
         if rs is None or not items:
@@ -446,10 +502,13 @@ class _Core:
         s = "".join(it.surface for it in items)
         ident = "".join(it.ident for it in items)
         re_ = end_pos
-        if not s.strip() or self.in_arg or self.mined:
+        if not s.strip():
             self._emit_text(rs, re_, self._lit_text(items, ident, re_))
             self._pending_settle(pending, pending_meta, s, register=False)
             self._check_literal_fence(s)
+            return
+        if self.in_arg or self.mined:
+            self._emit_mined_run(items, re_, pending, pending_meta, s)
             return
         lead = len(m.group(0)) if (m := _LEAD_WS_RX.match(s)) else 0
         trail_m = _TRAIL_WS_RX.search(s)

@@ -608,7 +608,7 @@ class HjfyPdflatexEngine(_TeXLiveBase):
             "cjk_lang": self.cjk_lang,
         }
         if expect_cjk:
-            loc_block = hjfy_zh_localization(self.target_lang or self.cjk_lang)
+            loc_block = hjfy_zh_localization(self.cjk_lang)
             patcher = PreamblePatcher(ProjectGraph(root, root / main))
             pr = patcher.inject_preamble(
                 loc_block,

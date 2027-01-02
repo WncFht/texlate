@@ -26,7 +26,7 @@ def scan(body: str, preamble: str = "", doc: str = ART) -> ScanResult:
 def test_loader_tables() -> None:
     r"""``REGISTRY`` 装载内建与去阴影 CTAN 静态数据且条目字段齐全。"""
     macros, envs = REGISTRY.commands, REGISTRY.envs
-    assert len(macros) == 1983  # noqa: PLR2004 -- 已砍掉 CatchFileBetweenTags
+    assert len(macros) == 1980  # noqa: PLR2004 -- 已移除 CatchFileBetweenTags 与错误/空壳 verb/verb*/lstinline
     assert len(envs) == 364  # noqa: PLR2004
     frametitle = macros["frametitle"]
     assert frametitle.policy == "chunk-arg"

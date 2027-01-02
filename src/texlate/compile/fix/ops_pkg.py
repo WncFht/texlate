@@ -57,7 +57,7 @@ def option_clash_merge(
         hits = [
             m
             for m in live_matches(_USE_RX, t)
-            if payload in [x.strip() for x in m["names"].split(",")]
+            if [x.strip() for x in m["names"].split(",")] == [payload]
         ]
         if len(hits) < 2:  # noqa: PLR2004 -- 至少两处装载才需合并
             continue
@@ -80,7 +80,8 @@ def option_clash_merge(
                 h.start(),
                 h.end(),
                 "% texlate: merged into earlier load: "
-                + t[h.start() : h.end()].replace("\n", " "),
+                + t[h.start() : h.end()].replace("\r", " ").replace("\n", " ")
+                + ("" if h.end() < len(t) and t[h.end()] in "\r\n" else "\n"),
             )
             for h in hits[1:]
         )
@@ -163,7 +164,7 @@ def minted_frozencache(
     if find_tool("latexminted") is None and find_tool("pygmentize") is None:
         return _NOT_APPLIED
     rx = re.compile(
-        r"(\\usepackage\s*\[[^\]]*?)\bfrozencache\b\s*,?\s*([^\]]*\]\s*\{minted\})"
+        r"(\\usepackage\s*\[[^\]]*?)\bfrozencache(?:\s*=\s*[^,\]]*)?\s*,?\s*([^\]]*\]\s*\{minted\})"
     )
     n, _files = rewrite_tree(ctx, rx, r"\1\2")
     added = "-shell-escape" not in ctx.engine_flags
@@ -243,9 +244,13 @@ def cite_natbib_clash_retire(
     ):
         return _NOT_APPLIED
     rx = re.compile(r"\\usepackage\s*(?:\[[^\]]*\])?\s*\{cite\}")
-    n, _ = rewrite_tree(
-        ctx, rx, lambda m: "% texlate: retired (natbib clash) " + m.group(0)
-    )
+
+    def _retire(m: re.Match[str]) -> str:
+        raw = m.group(0).replace("\r", " ").replace("\n", " ")
+        eol = "" if m.end() < len(m.string) and m.string[m.end()] in "\r\n" else "\n"
+        return f"% texlate: retired (natbib clash) {raw}{eol}"
+
+    n, _ = rewrite_tree(ctx, rx, _retire)
     return _res(n > 0, "retired \\usepackage{cite}")
 
 

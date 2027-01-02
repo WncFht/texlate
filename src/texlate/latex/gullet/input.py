@@ -22,6 +22,9 @@ from texlate.latex.tables import (
     strip_fname_quotes,
 )
 
+from .cond import (
+    _branch_markers,
+)
 from .entries import (
     ArgMismatch,
 )
@@ -46,42 +49,60 @@ class _Input:
             self.unread(self._trace)
             return True, None
 
-    def _do_input(self: Gullet, trig: Tok, name: str) -> Tok | None:  # noqa: C901, PLR0912 -- \input family syntax variants
+    def _do_input(self: Gullet, trig: Tok, name: str) -> Tok | None:  # noqa: C901, PLR0912, PLR0915 -- \input family syntax variants
         trace = self._trace = []
         shell = False
         fname: str | None = None
-        if name in ("input", "include", "@input"):
-            if name in ("input", "@input"):
-                grp = self._read_grouping(trace, "{", "}")
-                if grp is not None:
-                    fname = _surface(grp).strip()
-                else:
-                    fname = self._read_bare_filename(trace)
-            else:
-                grp = self._req_grouping(trace, "{", "}")
-                fname = _surface(grp).strip()
-        elif name in ("subfile", "includestandalone"):
-            grp = self._req_grouping(trace, "{", "}")
-            fname, shell = _surface(grp).strip(), True
+        then_grp: list[Tok] | None = None
+        else_grp: list[Tok] | None = None
+        if name in ("input", "@input"):
+            grp = self._read_grouping(trace, "{", "}")
+            fname = (
+                _surface(grp).strip()
+                if grp is not None
+                else self._read_bare_filename(trace)
+            )
+        elif name == "include":
+            fname = _surface(self._req_grouping(trace, "{", "}")).strip()
+        elif name == "subfile":
+            fname = _surface(self._req_grouping(trace, "{", "}")).strip()
+            shell = True
+        elif name == "includestandalone":
+            self._read_star(trace, "*")
+            self._read_grouping(trace, "[", "]")
+            fname = _surface(self._req_grouping(trace, "{", "}")).strip()
+            shell = True
         elif name in ("import", "subimport"):
-            g1 = self._req_grouping(trace, "{", "}")
-            g2 = self._req_grouping(trace, "{", "}")
-            sub = _surface(g1).strip()
-            fn = _surface(g2).strip()
+            self._read_star(trace, "*")
+            sub = _surface(self._req_grouping(trace, "{", "}")).strip()
+            fn = _surface(self._req_grouping(trace, "{", "}")).strip()
             # 用 PurePosixPath 防 Windows 反斜杠误撞下方动态 cs 过滤
             fname = str(PurePosixPath(sub) / fn) if sub else fn
         elif name == "InputIfFileExists":
-            grp = self._req_grouping(trace, "{", "}")
-            fname = _surface(grp).strip()
+            fname = _surface(self._req_grouping(trace, "{", "}")).strip()
+            then_grp = self._read_grouping(trace, "{", "}")
+            else_grp = self._read_grouping(trace, "{", "}")
         if fname is not None:
             fname = strip_fname_quotes(fname)
         if not fname or "\\" in fname:
             raise ArgMismatch
         file_dir = self._file_dir_of(trig)
         hit = self._resolve_input(fname, file_dir, self.root_dir, top_dir=self.top_dir)
-        if hit is None or str(Path(hit).resolve()) in self._seen:
-            if hit is None:
-                self._warn("missing_input", trig, f"{name}:{fname}", path=fname)
+        if hit is None:
+            self._warn("missing_input", trig, f"{name}:{fname}", path=fname)
+            if name == "InputIfFileExists" and else_grp is not None:
+                lead_end, tail = _branch_markers(
+                    else_grp, trace[-1], trig, f"iife-end:{name}"
+                )
+                self.unread([*else_grp, *([tail] if tail is not None else [])])
+                return self._consumed(
+                    f"input_miss:{fname}",
+                    trig,
+                    trace,
+                    end=lead_end if lead_end is not None else -1,
+                )
+            raise ArgMismatch
+        if str(Path(hit).resolve()) in self._seen:
             raise ArgMismatch
         if len(self.inputs) > MAX_INPUTS:
             self._warn("missing_input", trig, f"depth>{MAX_INPUTS}:{fname}", path=fname)
@@ -93,6 +114,21 @@ class _Input:
             raise ArgMismatch from None
         if shell:
             sub = strip_doc_shell(sub)
+        if name == "InputIfFileExists" and then_grp is not None:
+            lead_end, tail = _branch_markers(
+                then_grp, trace[-1], trig, f"iife-end:{name}"
+            )
+            if tail is not None:
+                self.unread([tail])
+            self.push_source(sub, hit)
+            if then_grp:
+                self.unread(then_grp)
+            return self._consumed(
+                f"input:{hit}",
+                trig,
+                trace,
+                end=lead_end if lead_end is not None else -1,
+            )
         self.push_source(sub, hit)
         return self._consumed(f"input:{hit}", trig, trace)
 

@@ -189,27 +189,28 @@ def _live_roots(file_dir: str, root_dir: str, top_dir: str) -> list[Path]:
 def _oracle_resolve(
     fname: str, file_dir: str, root_dir: str, top_dir: str
 ) -> str | None:
-    """``_resolve_input`` 规格直译 oracle——阶段序与命中闸逐条对契约。
+    """``resolve_input`` 规格直译 oracle——阶段序与命中闸逐条对契约。
 
-    候选序：各根 × 名组（无 ``.tex`` 尾补 ``.tex``/``.TEX``/裸名；
-    有 ``.tex`` 尾原样——词干点号不算扩展名，``2.1_x`` 族照补）
-    → 各根 × basename+``.tex``/``.TEX``；首个 real path 存在且落根集内者胜。
+    候选序：各根 × 名组（按尾段非数字起头判定扩展名，无扩展名补 ``.tex``/``.TEX``/裸名）
+    → 各根 × ``Path(n).name``；首个 real path 为普通文件且落根集内者胜。
     """
+    if not fname or not fname.strip():
+        return None
     roots = _live_roots(file_dir, root_dir, top_dir)
+    sfx = Path(fname).suffix
     names = (
         [fname]
-        if fname.lower().endswith(".tex")
+        if sfx and not sfx[1:2].isdigit()
         else [fname + ".tex", fname + ".TEX", fname]
     )
-    stem = Path(fname).name
     paths = [r / n for r in roots for n in names]
-    paths += [r / (stem + ext) for r in roots for ext in (".tex", ".TEX")]
+    paths += [r / Path(n).name for r in roots for n in names]
     for p in paths:
         try:
             rp = p.resolve()
         except (OSError, RuntimeError):
             continue
-        if rp.exists() and any(rp.is_relative_to(r) for r in roots):
+        if rp.is_file() and any(rp.is_relative_to(r) for r in roots):
             return str(rp)
     return None
 
@@ -615,10 +616,17 @@ class TestContractCorners:
         assert not g.warnings
 
     def test_iife_groups_stay_in_stream(self, tmp_path: Path) -> None:
-        r"""观察钉：``\InputIfFileExists`` 命中后 ``{then}{else}`` 双组留流面。"""
+        r"""``\InputIfFileExists`` 命中仅展 ``{then}``，缺失仅展 ``{else}``。"""
         _mkfile(tmp_path / "h.tex", "HH")
         g = Gullet("\\InputIfFileExists{h}{YES}{NO}", root_dir=str(tmp_path))
         surf = text_of(_drive(g))
         assert "HH" in surf
-        assert "{YES}{NO}" in surf
+        assert "YES" in surf
+        assert "NO" not in surf
         assert not g.warnings
+
+        g_miss = Gullet("\\InputIfFileExists{missing}{YES}{NO}", root_dir=str(tmp_path))
+        surf_miss = text_of(_drive(g_miss))
+        assert "NO" in surf_miss
+        assert "YES" not in surf_miss
+        assert any(w.kind == "missing_input" for w in g_miss.warnings)

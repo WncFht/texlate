@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING, Any, Final
 from texlate.compile.contracts import UNICODE_ENGINE_PKG_RX, visible_tex
 from texlate.compile.engine.hjfy import HjfyPdflatexEngine
 from texlate.compile.engine.xelatex import InjectRejectError, XelatexEngine
-from texlate.compile.project.graph import MAIN_TEX_SUFFIXES
+from texlate.compile.project.graph import MAIN_TEX_SUFFIXES, ProjectGraph
 from texlate.compile.project.layout import apply_shared_layout, inject_anchor_preamble
 from texlate.compile.project.mainfile import find_main_tex
-from texlate.compile.project.preamble import find_docclass_ends
+from texlate.compile.project.preamble import PreamblePatcher, find_docclass_ends
 from texlate.compile.project.prepare import iter_project_files, read_tex_safe
 from texlate.core.fs import safe_is_file, safe_resolve
 from texlate.core.texscan import dead_tail_view
@@ -115,6 +115,11 @@ def route_project(
             reasons=("explicit prefer=xelatex",),
         )
     if prefer == "hjfy-pdflatex":
+        if not hjfy_enabled:
+            return RouteDecision(
+                engines=("xelatex",),
+                reasons=("hjfy disabled; falling back to xelatex",),
+            )
         return RouteDecision(
             engines=("hjfy-pdflatex", "xelatex"),
             reasons=("explicit prefer=hjfy-pdflatex",),
@@ -150,6 +155,29 @@ def engine_for(name: str, **kwargs: Any) -> Engine:  # noqa: ANN401 -- 透传引
     raise ValueError(msg)
 
 
+def _reject_if_latex209(root: Path, main_rel: str) -> None:
+    main_path = root / main_rel
+    graph = ProjectGraph(root, main_path)
+    main_text = graph.read(main_path)
+    if main_text is None:
+        return
+    hits = find_docclass_ends(main_text, vis=graph.visible(main_path))
+    if hits:
+        if all(cmd == "documentstyle" for _pos, _ln, cmd in hits):
+            raise InjectRejectError(reason="latex209")
+        return
+    for hop, _pos in PreamblePatcher(graph).find_preamble_hops(main_path):
+        sub = graph.read(hop)
+        if sub is None:
+            continue
+        sub_hits = find_docclass_ends(sub, vis=graph.visible(hop))
+        if not sub_hits:
+            continue
+        if all(cmd == "documentstyle" for _pos, _ln, cmd in sub_hits):
+            raise InjectRejectError(reason="latex209")
+        return
+
+
 def prepare_build(  # noqa: PLR0913 -- 构建准备总入口独立开关面
     root: Path,
     main_rel: str,
@@ -161,11 +189,7 @@ def prepare_build(  # noqa: PLR0913 -- 构建准备总入口独立开关面
     target_lang: str | None = None,
 ) -> dict[str, object]:
     """统一构建期准备入口：校验不可升级 LaTeX 2.09 + 引擎专属 ``prepare`` + 共享布局与锚点导言注入。"""
-    main_text = read_tex_safe(root / main_rel)
-    if main_text is not None:
-        hits = find_docclass_ends(main_text)
-        if hits and all(cmd == "documentstyle" for _pos, _ln, cmd in hits):
-            raise InjectRejectError(reason="latex209")
+    _reject_if_latex209(root, main_rel)
     eng_kwargs: dict[str, Any] = {}
     if engine_name == "hjfy-pdflatex" and target_lang is not None:
         eng_kwargs["target_lang"] = target_lang

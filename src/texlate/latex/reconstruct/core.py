@@ -133,18 +133,22 @@ def _shift_spans_after_strip(
     return out
 
 
-def _apply_pending_dmath(
+def _apply_pending_dmath(  # noqa: PLR0913 -- 邻接标点状态直传
     prev_seg: str,
     prev_spans: dict[int, tuple[int, int]],
     pending: tuple[PhMeta, int],
     nxt: str,
     nxt_spans: dict[int, tuple[int, int]] | None = None,
+    *,
+    prior_nl: int = 0,
 ) -> tuple[str, dict[int, tuple[int, int]], str, dict[int, tuple[int, int]], bool]:
     """原地处理 ``[[DMATH_n]]`` 紧邻后继段（块内/跨 Chunk/跨 Piece）的前导标点并同步投影区间。"""
     meta, tail_off = pending
     out_nxt_spans = nxt_spans if nxt_spans is not None else {}
     if nxt == r"\TlxSE{}":
         return prev_seg, prev_spans, nxt, out_nxt_spans, False
+    if nxt.strip() == "":
+        return prev_seg, prev_spans, nxt, out_nxt_spans, prior_nl + nxt.count("\n") >= 2  # noqa: PLR2004
     lead_skip = m0.end() if (m0 := TLXS_OPEN_RX.match(nxt)) is not None else 0
     m = POST_DMATH_LEAD_RX.match(nxt, lead_skip)
     if m is not None and ".." not in m.group(2):
@@ -196,11 +200,24 @@ def _push_with_dmath(  # noqa: PLR0913, PLR0917 -- 邻接段拼接状态直传
     nxt_dmath: tuple[PhMeta, int] | None,
 ) -> tuple[tuple[PhMeta, int] | None, int]:
     if pending is not None and nxt:
-        new_prev, new_sp, nxt, nxt_spans, consumed = _apply_pending_dmath(
-            segs[pending_idx], seg_spans[pending_idx], pending, nxt, nxt_spans
+        prior_nl = sum(s.count("\n") for s in segs[pending_idx + 1 :])
+        new_prev, new_sp, new_nxt, new_nxt_sp, consumed = _apply_pending_dmath(
+            segs[pending_idx],
+            seg_spans[pending_idx],
+            pending,
+            nxt,
+            nxt_spans,
+            prior_nl=prior_nl,
         )
+        if new_prev != segs[pending_idx] or new_nxt != nxt:
+            for j in range(pending_idx + 1, len(segs)):
+                s = segs[j]
+                if s.strip() == "":
+                    segs[j] = s[: s.rfind("\n") + 1] if "\n" in s else ""
         segs[pending_idx] = new_prev
         seg_spans[pending_idx] = new_sp
+        nxt = new_nxt
+        nxt_spans = new_nxt_sp
         if consumed:
             pending = None
             pending_idx = -1
@@ -208,8 +225,6 @@ def _push_with_dmath(  # noqa: PLR0913, PLR0917 -- 邻接段拼接状态直传
     seg_spans.append(nxt_spans)
     if nxt_dmath is not None:
         return nxt_dmath, len(segs) - 1
-    if nxt and nxt != r"\TlxSE{}":
-        return None, -1
     return pending, pending_idx
 
 
