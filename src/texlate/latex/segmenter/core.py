@@ -40,8 +40,11 @@ from .util import (
 )
 
 if TYPE_CHECKING:
+    import re
+
     from texlate.latex.mouth import Tok
     from texlate.latex.segmenter import Segmenter
+    from texlate.latex.segmenter.tok import TokenSource
 
 
 class _Core:
@@ -184,8 +187,8 @@ class _Core:
         if "[[" not in body:
             return body
 
-        def _repl(m: object) -> str:
-            tok = m.group(0)  # type: ignore[attr-defined]
+        def _repl(m: re.Match[str]) -> str:
+            tok = m.group(0)
             if tok in active:
                 return tok
             if tok in self.state.ph_map:
@@ -256,7 +259,7 @@ class _Core:
         tok_start: int,
         end: int,
         *,
-        src: object | None = None,
+        src: TokenSource | None = None,
     ) -> Span:
         self._cover_gap(fid, tok_start)
         vspan, body = self._cover_text(fid, end)

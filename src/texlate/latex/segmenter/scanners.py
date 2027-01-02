@@ -6,7 +6,7 @@ import re
 from typing import TYPE_CHECKING
 
 import texlate.latex.tables as _tables
-from texlate.latex.argspec import ArgSpecIR, ParamKind, compile_xparse
+from texlate.latex.argspec import EMPTY_SPEC, ArgSpecIR, ParamKind, compile_xparse
 from texlate.latex.chars import match_brace
 from texlate.latex.cursor import (
     BoundArg,
@@ -67,6 +67,8 @@ if TYPE_CHECKING:
     from texlate.latex.segmenter import Segmenter
     from texlate.latex.segmenter.tok import TokenSource
 
+    from .cursor_ops import ExpandCursor
+
 _CITE_RANGE_KEY_RX = re.compile(r"\s*\d+\s*-+\s*\d+\s*")
 _PROBE_SPEC = compile_xparse("ommmmmm")
 _CALL1_SPEC = compile_xparse("sooom")
@@ -105,8 +107,12 @@ def _keyarg_tail(  # noqa: C901 -- macro body tail classification
         mm = _KEYARG_TAIL_RX.search(body)
         if mm is not None:
             name = mm.group(1)
-    elif hasattr(m, "kind") and getattr(m, "kind", "") == "cs":
-        name = m.text  # type: ignore[union-attr]
+    elif (
+        hasattr(m, "kind")
+        and getattr(m, "kind", "") == "cs"
+        and isinstance(text := getattr(m, "text", None), str)
+    ):
+        name = text
     elif isinstance(m, str):
         name = m
     if name is None:
@@ -503,7 +509,7 @@ class _Scanners:
         if d is None or d.kind in ("space", "eol_par"):
             cur.rewind(m)
             return False
-        if cur.is_stream:
+        if isinstance(cur, StreamCursor):
             ftext = cur.file_texts[fid]
             if d.kind == "lbrace":
                 e = match_brace(ftext, d.pos[1], verbatim=True)
@@ -531,6 +537,7 @@ class _Scanners:
             cur.skip_to_byte(fid, end)
             return True
         # 展开组内
+        assert isinstance(cur, (SliceCursor, BridgeCursor))  # noqa: S101 -- 非流模式仅展开或桥接游标
         if d.kind == "lbrace":
             cur.rewind(m_d)
             hit = read_group(cur, brace=True, stop_on_par=True)
@@ -942,11 +949,12 @@ class _Scanners:
         self: Segmenter, t: Tok, cur: StreamCursor, m_entry: object
     ) -> None:
         fid, _a, b = t.pos
-        gspec = (
+        raw_spec = (
             m_entry.spec
             if isinstance(m_entry, MacroDef)
-            else getattr(m_entry, "spec", ())
+            else getattr(m_entry, "spec", EMPTY_SPEC)
         )
+        gspec = raw_spec if isinstance(raw_spec, ArgSpecIR) else EMPTY_SPEC
         res = read_args(
             cur,
             gspec,
@@ -1075,7 +1083,7 @@ class _Scanners:
         self,
         seg: Segmenter,
         t: Tok,
-        cur: SliceCursor | BridgeCursor,
+        cur: ExpandCursor,
         out: list[str],
         depth: int,
         m_entry: object,
@@ -1088,11 +1096,12 @@ class _Scanners:
             spec = _PROBE_SPEC
             allow_single = False
         else:
-            spec = (
+            raw_spec = (
                 m_entry.spec
                 if isinstance(m_entry, MacroDef)
-                else getattr(m_entry, "spec", ())
+                else getattr(m_entry, "spec", EMPTY_SPEC)
             )
+            spec = raw_spec if isinstance(raw_spec, ArgSpecIR) else EMPTY_SPEC
             allow_single = True
         res = read_args(
             cur,

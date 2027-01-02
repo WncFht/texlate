@@ -86,6 +86,8 @@ if TYPE_CHECKING:
     from texlate.latex.segmenter.tok import TokenSource
     from texlate.latex.tables import EnvEntry
 
+    from .cursor_ops import ExpandCursor
+
 _FRONT_ARG_NAMES = frozenset({"title", "author", "abstract", "abst"})
 
 
@@ -537,14 +539,17 @@ class _ExpandRunner(_Scanners):
     def __init__(self, seg: Segmenter) -> None:
         self.seg = seg
 
-    def _head_more(self, cur: SliceCursor | BridgeCursor) -> bool:
-        return cur.head_has_more() if isinstance(cur, BridgeCursor) else cur.has_more()
+    def _head_more(self, cur: ExpandCursor) -> bool:
+        if isinstance(cur, BridgeCursor):
+            return cur.head_has_more()
+        assert isinstance(cur, SliceCursor)  # noqa: S101 -- 展开游标仅 SliceCursor/BridgeCursor
+        return cur.has_more()
 
     def _ph(self, typ: PhType, body: str) -> str:
         return self.seg._grp_ph(typ, body)  # noqa: SLF001 -- 包内展开组复用分段器占位签发
 
     def _warn_if_keyarg_unbound(
-        self, cur: SliceCursor | BridgeCursor, name: str, got: list[Tok]
+        self, cur: ExpandCursor, name: str, got: list[Tok]
     ) -> None:
         if (
             isinstance(cur, BridgeCursor)
@@ -563,7 +568,7 @@ class _ExpandRunner(_Scanners):
         return None
 
     def _find_env_end_head(  # noqa: C901, PLR0912 -- head-bounded env end match
-        self, cur: SliceCursor | BridgeCursor, env: str
+        self, cur: ExpandCursor, env: str
     ) -> list[Tok] | None:
         m0 = cur.mark()
         target = env.rstrip("*")
@@ -609,9 +614,7 @@ class _ExpandRunner(_Scanners):
         cur.rewind(m0)
         return None
 
-    def _find_math_end_head(
-        self, cur: SliceCursor | BridgeCursor, *, dbl: bool
-    ) -> list[Tok] | None:
+    def _find_math_end_head(self, cur: ExpandCursor, *, dbl: bool) -> list[Tok] | None:
         m0 = cur.mark()
         if dbl:
             cur.next()
@@ -637,9 +640,7 @@ class _ExpandRunner(_Scanners):
         cur.rewind(m0)
         return None
 
-    def _find_delim_end_head(
-        self, cur: SliceCursor | BridgeCursor, want: str
-    ) -> list[Tok] | None:
+    def _find_delim_end_head(self, cur: ExpandCursor, want: str) -> list[Tok] | None:
         m0 = cur.mark()
         steps = 0
         while self._head_more(cur) and steps < _GRP_SCAN_CAP:
@@ -655,7 +656,7 @@ class _ExpandRunner(_Scanners):
         return None
 
     def _find_pair_end_head(
-        self, cur: SliceCursor | BridgeCursor, open_: str, close: str
+        self, cur: ExpandCursor, open_: str, close: str
     ) -> list[Tok] | None:
         m0 = cur.mark()
         steps = 0
@@ -675,7 +676,7 @@ class _ExpandRunner(_Scanners):
 
     def _env_args_consume(
         self,
-        cur: SliceCursor | BridgeCursor,
+        cur: ExpandCursor,
         env: str,
         reg: object | None,
         ae: EnvEntry | None,
@@ -724,9 +725,7 @@ class _ExpandRunner(_Scanners):
             cur.rewind(m)
 
     @staticmethod
-    def _env_spec_consume(
-        cur: SliceCursor | BridgeCursor, env: str, ae: EnvEntry
-    ) -> None:
+    def _env_spec_consume(cur: ExpandCursor, env: str, ae: EnvEntry) -> None:
         m = cur.mark()
         res = read_args(
             cur,
@@ -768,7 +767,7 @@ class _ExpandRunner(_Scanners):
                 )
                 return
 
-    def _consume_bsbs_opt(self, cur: SliceCursor | BridgeCursor) -> list[Tok] | None:
+    def _consume_bsbs_opt(self, cur: ExpandCursor) -> list[Tok] | None:
         m = cur.mark()
         x = cur.peek(0)
         if x is not None and x.kind == "other" and x.text == "*":
@@ -784,7 +783,7 @@ class _ExpandRunner(_Scanners):
         return None
 
     def run(  # noqa: C901, PLR0912, PLR0915 -- unified expand-group dispatch
-        self, cur: SliceCursor | BridgeCursor, depth: int = 0
+        self, cur: ExpandCursor, depth: int = 0
     ) -> list[str] | None:
         seg = self.seg
         segs: list[str] = []

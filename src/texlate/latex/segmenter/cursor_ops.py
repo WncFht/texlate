@@ -2,9 +2,9 @@ r"""``latex/segmenter/cursor_ops``: 游标级小原语（供 ``scanners`` 与 ``
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Protocol
 
-from texlate.latex.cursor import BridgeCursor, SliceCursor, TokCursor
+from texlate.latex.cursor import BridgeCursor, TokCursor
 from texlate.latex.tables import FILENAME_CHARS
 
 from .util import _MATH_TEXTARG_OPT_CAP, _scan_envtag, _tok_surface
@@ -12,10 +12,25 @@ from .util import _MATH_TEXTARG_OPT_CAP, _scan_envtag, _tok_surface
 if TYPE_CHECKING:
     from texlate.latex.mouth import Tok
 
+    class ExpandCursor(TokCursor, Protocol):
+        """支持切片回取的展开游标协议（``SliceCursor`` / ``BridgeCursor``）。"""
 
-def advance_slice_from(cur: SliceCursor | BridgeCursor, mark: object) -> list[Tok]:
+        @property
+        def unmatched_open(self) -> set[tuple[tuple[int, int, int], int]]:
+            """未配对定界符缓存。"""
+            ...
+
+        def slice_from(self, m: Any) -> list[Tok]:  # noqa: ANN401 -- 锚点类型随具体游标而定
+            """返回自锚点 ``m`` 起消费的 token。"""
+            ...
+
+
+def advance_slice_from(
+    cur: ExpandCursor,
+    mark: Any,  # noqa: ANN401 -- 锚点类型随具体游标为 int 或三元组
+) -> list[Tok]:
     """返回 ``SliceCursor``/``BridgeCursor`` 自 ``mark`` 起消费的 token。"""
-    return cur.slice_from(mark)  # type: ignore[arg-type]
+    return cur.slice_from(mark)
 
 
 def read_env_tag_cursor(

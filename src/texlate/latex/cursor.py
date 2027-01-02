@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from texlate.latex.argspec import ArgParam, ArgSpecIR, ParamKind
 
@@ -59,11 +59,11 @@ class ArgStream(Protocol):
         """消费并返回当前 token。"""
         ...
 
-    def mark(self) -> object:
+    def mark(self) -> Any:  # noqa: ANN401 -- 锚点表示由具体游标定义（int 或复合元组）
         """记录可回滚游标锚点。"""
         ...
 
-    def rewind(self, m: object) -> None:
+    def rewind(self, m: Any) -> None:  # noqa: ANN401 -- 与 mark() 返回的不透明锚点配对
         """无损回滚到锚点 ``m``。"""
         ...
 

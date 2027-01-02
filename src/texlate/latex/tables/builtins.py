@@ -2,6 +2,8 @@ r"""内建命令与环境紧凑表驱动声明（零阴影、冲突 ``spec`` 必
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from texlate.core.texscan import DEAD_ENVS, VERBATIM_ENVS
 from texlate.core.texscan import MATH_ENVS as _CORE_MATH_ENVS
 from texlate.latex.argspec import (
@@ -12,6 +14,9 @@ from texlate.latex.argspec import (
     compile_xparse,
 )
 from texlate.latex.tables.registry import CmdEntry, CmdFlags, EnvEntry, EnvFlags
+
+if TYPE_CHECKING:
+    from collections.abc import Set as AbstractSet
 
 __all__ = [
     "ACCENT_CHARS",
@@ -91,7 +96,7 @@ def _merge_cmd(  # noqa: PLR0913 -- 表驱动命令合并参数
 
 def _merge_env(
     out: dict[str, EnvEntry],
-    names: str | tuple[str, ...] | frozenset[str],
+    names: str | tuple[str, ...] | AbstractSet[str],
     flags: EnvFlags,
     spec: ArgSpecIR = EMPTY_SPEC,
     *,

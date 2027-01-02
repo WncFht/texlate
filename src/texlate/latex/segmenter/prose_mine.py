@@ -257,7 +257,7 @@ class _ProseMine:
             flags: SiteFlags | None = None,
         ) -> str: ...
         def _stream_protect_cs(
-            self: Segmenter,
+            self,
             t: Tok,
             cur: StreamCursor,
             typ: PhType,
