@@ -22,7 +22,7 @@
     flex-wrap: wrap;
     gap: 2px;
     align-items: center;
-    padding-right: 10px;
+    padding-right: 14px;
     transition: background-color var(--dur-fast) var(--ease);
 }
 
@@ -79,7 +79,11 @@
     border-radius: 4px;
 }
 
-/* 行尾动作按钮：无边框 28×28 幽灵图标钮，桌面悬停/聚焦渐显 */
+/* 行尾动作按钮：无边框 28×28 幽灵图标钮，桌面悬停/聚焦渐显并滑入（排在多译本钮左侧，避免 N 版 ▾ 晃动或错位） */
+.task-wrap > :is(.task-act, .task-retry, .task-another, .task-dlt, .task-del) {
+    order: 1;
+}
+
 .task-act,
 .task-dlt,
 .task-del {
@@ -97,8 +101,10 @@
     border: 0;
     border-radius: var(--r-sm);
     opacity: 0;
+    transform: translateX(4px);
     transition:
         opacity var(--dur-fast) var(--ease),
+        transform var(--dur-fast) var(--ease),
         color var(--dur-fast) var(--ease),
         background-color var(--dur-fast) var(--ease);
 }
@@ -108,6 +114,7 @@
 :is(.task-act, .task-dlt, .task-del):focus-visible,
 .task-dlt[aria-expanded="true"] {
     opacity: 1;
+    transform: translateX(0);
 }
 
 :is(.task-act, .task-dlt):hover:not(:disabled) {
@@ -403,7 +410,7 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    margin-right: -10px;
+    margin-right: -14px;
     padding: 9px 16px 11px;
     border-top: 1px solid var(--border);
     background: color-mix(in srgb, var(--bg-subtle) 45%, var(--bg-surface));
@@ -516,8 +523,10 @@
     padding: 5px 6px;
     text-decoration: none;
     opacity: 0;
+    transform: translateX(4px);
     transition:
         opacity var(--dur-fast) var(--ease),
+        transform var(--dur-fast) var(--ease),
         color var(--dur-fast) var(--ease);
 }
 
@@ -525,6 +534,7 @@
 .task-wrap:focus-within .task-another,
 .task-another:focus-visible {
     opacity: 1;
+    transform: translateX(0);
 }
 
 .task-another:hover {
@@ -536,6 +546,8 @@
 .task-editions {
     position: relative;
     flex: none;
+    order: 2;
+    margin-left: 4px;
 }
 
 .task-editions-btn {
@@ -649,6 +661,7 @@
     .task-del:not(:disabled),
     .task-another {
         opacity: 1;
+        transform: none;
     }
 }
 
@@ -726,10 +739,21 @@
         gap: 3px 10px;
     }
 
+    .task-wrap
+        > :is(.task-act, .task-retry, .task-another, .task-dlt, .task-del),
+    .task-editions {
+        order: 0;
+    }
+
+    .task-editions {
+        margin-left: 0;
+    }
+
     .task-wrap > :is(.task-another, .task-retry, .task-dlt),
     .task-wrap .task-act:not(:disabled),
     .task-wrap .task-del:not(:disabled) {
         opacity: 1;
+        transform: none;
     }
 
     .task-wrap .task-del,
