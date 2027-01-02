@@ -68,7 +68,6 @@ from _fuzzkit import fuzz_iters, fuzz_rng, soup_join, soup_pick
 
 from texlate.compile.contracts import (
     TEX_SOURCE_SUFFIXES,
-    apply_edits,
     group_end,
     visible_tex,
     without_comments,
@@ -79,6 +78,7 @@ from texlate.core.texscan import (
     mask_comments,
     mask_tex,
 )
+from texlate.core.text import apply_edits
 
 if TYPE_CHECKING:
     import random
@@ -558,13 +558,13 @@ def test_fuzz_apply_edits_oracle() -> None:
                 edits.append((p, end, soup_pick(rng, repl_pool)))
                 cursor = end
         rng.shuffle(edits)
-        got = apply_edits(text, edits)
+        got = apply_edits(text, edits, preserve_lines=True)
         want = _oracle_apply_edits(text, edits)
         assert got == want, f"{text!r} {edits}: {got!r} != {want!r}"
         delta = sum(max(0, r.count("\n") - text[s:e].count("\n")) for s, e, r in edits)
         assert got.count("\n") - text.count("\n") == delta
-        assert apply_edits(text, edits) == got
-        assert apply_edits(text, sorted(edits)) == got
+        assert apply_edits(text, edits, preserve_lines=True) == got
+        assert apply_edits(text, sorted(edits), preserve_lines=True) == got
 
 
 def test_apply_edits_edge_pins() -> None:

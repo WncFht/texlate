@@ -44,11 +44,7 @@ def _route(ctx) -> dict:
     route = route_project(src)
     metrics["route"] = {
         "engines": route.engines,
-        "reject": route.reject,
         "reasons": route.reasons,
         "requires_xetex": route.requires_xetex,
     }
-    if route.reject:
-        metrics["reject_at"] = "route"
-        return _gate("reject", "route_reject", "route", route.reject, metrics)
     return {"status": "ok", "metrics": metrics}

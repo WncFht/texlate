@@ -384,7 +384,7 @@ def _mark_brace_after(
 
 
 def compile_tex_params(  # TeX 参数文本状态机
-    ptext: Sequence[Tok], *, has_brace: bool = True
+    ptext: Sequence[Tok],
 ) -> ArgSpecIR | None:
     r"""将 TeX ``\def`` 参数文本编译为唯一 ``ArgSpecIR``（强制 ``#1..#9`` 顺序）。"""
     items: list[tuple[ParamKind, list[Tok], bool]] = []
@@ -404,8 +404,6 @@ def compile_tex_params(  # TeX 参数文本状态机
             continue
         nxt = ptext[i + 1] if i + 1 < n else None
         if nxt is None:
-            if not has_brace:
-                return None
             _mark_brace_after(items, pending_idx)
             break
         if nxt.kind == "lbrace":

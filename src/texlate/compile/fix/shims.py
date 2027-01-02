@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from texlate.compile.fix.helpers import (
+    _NOT_APPLIED,
+    inject_before_doc,
     install_via_engine,
     safe_wdir_target,
 )
 from texlate.compile.fix.types import FixActionResult, FixContext
-from texlate.compile.project.preamble import Anchor
 from texlate.compile.project.prepare import JUNK_FILE_STUBS
 
 if TYPE_CHECKING:
@@ -23,8 +24,6 @@ __all__ = [
     "LegacyShim",
     "legacy_journal_shim",
 ]
-
-_NOT_APPLIED: Final = FixActionResult(applied=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,17 +133,12 @@ def legacy_journal_shim(
         if defn is None:
             return _NOT_APPLIED
         sentinel = f"TeXlateShimCS:{key}"
-        pr = ctx.patcher.inject_preamble(
+        ok, detail = inject_before_doc(
+            ctx,
             f"\\providecommand{{\\{key}}}{{{defn}}}\n",
-            anchor=Anchor.BEFORE_DOCUMENT,
             sentinel=sentinel,
-            allow_subfile_fallback=False,
-            tag_sentinel=True,
         )
-        return FixActionResult(
-            applied=pr.applied,
-            detail=f"injected {sentinel}" if pr.applied else "",
-        )
+        return FixActionResult(applied=ok, detail=detail)
 
     shim = LEGACY_JOURNAL_SHIMS.get(payload)
     if shim is None:

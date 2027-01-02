@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Final
 
 from texlate.compile.project.slot_audit import (
     CS_SCAN_RX,
+    EXTRA_OPT_SLOT_KINDS,
     SlotHit,
     balanced_span,
     iter_slot_hits,
@@ -50,7 +51,7 @@ _HOLDER_DEF_RX: Final = re.compile(
 )
 _HOLDER_ENV_ALT: Final = "|".join(
     re.escape(e)
-    for e in sorted(REGISTRY.envs_with(EnvFlags.COLSPEC_HOLDER), key=len, reverse=True)
+    for e in sorted(REGISTRY.envs_with(EnvFlags.COLSPEC), key=len, reverse=True)
 )
 _HOLDER_TAIL_RX: Final = re.compile(
     rf"\\begin\s*\{{(?P<env>{_HOLDER_ENV_ALT})\}}\s*(?:\[[^\]\n]*\]\s*)?$"
@@ -65,7 +66,7 @@ def _is_ident(arg: str, kind: SlotIdentKind | None) -> bool:
 
 
 def find_colspec_holders(src: str) -> dict[str, tuple[str, ArgSpecIR, tuple[int, ...]]]:
-    """扫描无参宏定义，按目标 ``COLSPEC_HOLDER`` 环境真实签名登记列格式宏。"""
+    """扫描无参宏定义，按目标 ``COLSPEC`` 环境真实签名登记列格式宏。"""
     view, out = live_tex(src), {}
     for m in _HOLDER_DEF_RX.finditer(view):
         if is_escaped_bs(view, m.start()) or (name := m.group(1)) in out:
@@ -230,8 +231,8 @@ def _iter_rev_hits(  # noqa: C901, PLR0912 -- 复原机位扫描分派
                     entry.spec,
                     idxs,
                     entry.slot_kind,
-                    broadcast=CmdFlags.SLOT_BROADCAST in entry.flags,
-                    allow_extra_opts=entry.slot_kind in ("refx", "gls", "cite", "path"),
+                    broadcast=CmdFlags.SLOT_PRIM_GAP in entry.flags,
+                    allow_extra_opts=entry.slot_kind in EXTRA_OPT_SLOT_KINDS,
                 ):
                     by_kind[h.kind].append(h)
     return by_kind

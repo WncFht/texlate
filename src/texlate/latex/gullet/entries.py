@@ -11,6 +11,7 @@ from typing import (
 )
 
 from texlate.latex.argspec import EMPTY_SPEC, ArgSpecIR
+from texlate.latex.cursor import ArgMismatch  # noqa: F401 -- 兼容转发
 
 if TYPE_CHECKING:
     from texlate.latex.mouth import (
@@ -28,7 +29,6 @@ class MacroDef:
     kind: str = "opaque"
     target_env: str = ""
     scope: str = "local"
-    src: tuple[int, int, int] = (-1, -1, -1)
 
 
 @dataclass(slots=True)
@@ -59,18 +59,11 @@ class EnvDef:
 
     name: str
     spec: ArgSpecIR = EMPTY_SPEC
-    before: list[Tok] = field(default_factory=list)
-    after: list[Tok] = field(default_factory=list)
-    caption: list[Tok] = field(default_factory=list)
     kind: str = "transparent"
     body_role: str = ""
 
 
 Entry = MacroDef | Alias | IfCond | IfSetter
-
-
-class ArgMismatch(Exception):  # noqa: N818 -- control-flow signal, not an error type
-    """调用点参数不匹配控制流信号。"""
 
 
 class ScopeMacroTable:

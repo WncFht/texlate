@@ -99,7 +99,6 @@ def _build_zh_src_zip_temp(
     base_dir: Path,
     main_tex: str,
     translations: Mapping[str, str],
-    prior_build_dir: Path | None,
     front_matter: frozenset[str],
 ) -> tuple[Path, Path] | None:
     """从 ``base/`` 与已译分块按需重建临时 ``zh-src.zip``，返回 ``(tmp_root, zip_path)``。"""
@@ -119,7 +118,6 @@ def _build_zh_src_zip_temp(
             base_dir,
             main_tex,
             front_matter=front_matter,
-            prior_build_dir=prior_build_dir,
         )
         splice_zh_tree(
             base_dir,
@@ -162,21 +160,12 @@ async def _rebuild_missing_zh_src_zip(
     }
     if not translations:
         return None
-    prior_build_dir: Path | None = None
-    dual_rec = deps.store.files.file_record(task_id, "dual_json")
-    if dual_rec is not None:
-        dual_rel = str(dual_rec.get("path") or "")
-        if "/" in dual_rel:
-            prior_build_dir = confine_task_path(
-                task_dir, dual_rel.rsplit("/", 1)[0], must_exist=False
-            )
     front_matter = front_matter_of(row_json(row, "options_json"))
     rebuilt = await asyncio.to_thread(
         _build_zh_src_zip_temp,
         base_dir,
         main_tex,
         translations,
-        prior_build_dir,
         front_matter,
     )
     if rebuilt is None:

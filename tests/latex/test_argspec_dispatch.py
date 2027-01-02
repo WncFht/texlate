@@ -30,7 +30,7 @@ from texlate.latex.tables import (
     COND_RX,
     FONT_SWITCHES,
     INLINE_LITERAL_CMDS,
-    INPUT_SCAN_CMDS,
+    INPUT_CMDS,
     PROTECT_BLOCK_NAMES,
     PROTECT_NAMES,
     REF_NAMES,
@@ -390,7 +390,7 @@ def test_transparent_boundary_all_family_shadowed() -> None:
         | PROTECT_BLOCK_NAMES
         | CITE_NAMES
         | REF_NAMES
-        | INPUT_SCAN_CMDS
+        | INPUT_CMDS
         | INLINE_LITERAL_CMDS
         | FONT_SWITCHES
         | {"verb", "verb*", "lstinline", "begin", "end", "href", "endinput"}

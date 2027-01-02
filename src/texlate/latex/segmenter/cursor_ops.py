@@ -18,12 +18,17 @@ def advance_slice_from(cur: SliceCursor | BridgeCursor, mark: object) -> list[To
     return cur.slice_from(mark)  # type: ignore[arg-type]
 
 
-def read_env_tag_cursor(cur: TokCursor) -> tuple[str, Tok] | None:
-    """在游标上读取 ``{env}`` 标签（失败时自动回滚）。"""
+def read_env_tag_cursor(
+    cur: TokCursor, out: list[Tok] | None = None
+) -> tuple[str, Tok] | None:
+    """在游标上读取 ``{env}`` 标签（失败时自动回滚，``out`` 仅在成功时追加）。"""
     m = cur.mark()
-    hit = _scan_envtag(cur.next, _tok_surface)
+    buf: list[Tok] | None = [] if out is not None else None
+    hit = _scan_envtag(cur.next, _tok_surface, buf)
     if hit is None:
         cur.rewind(m)
+    elif out is not None and buf is not None:
+        out.extend(buf)
     return hit
 
 

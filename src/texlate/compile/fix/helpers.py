@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Final
 
 from texlate.compile.contracts import visible_tex
 from texlate.compile.fix.types import FixActionResult, FixContext
+from texlate.compile.project.preamble import Anchor
 from texlate.compile.project.prepare import iter_project_files
 from texlate.core.fs import safe_rel
 from texlate.core.sandbox import _apply_sandbox, child_env, find_tool, run_process
@@ -28,8 +29,10 @@ __all__ = [
     "_ok",
     "_purge",
     "_res",
+    "inject_before_doc",
     "install_via_engine",
     "live_matches",
+    "rel_to_wdir",
     "rewrite_tree",
     "run_tool_in_wdir",
     "safe_wdir_target",
@@ -99,6 +102,28 @@ def safe_wdir_target(base: Path, raw_rel: str) -> Path | None:
     return cand
 
 
+def rel_to_wdir(ctx: FixContext, path: Path) -> str:
+    """返回相对 ``ctx.wdir`` 的 POSIX 路径；越界时退回文件名。"""
+    try:
+        return path.relative_to(ctx.wdir).as_posix()
+    except ValueError:
+        return path.name
+
+
+def inject_before_doc(
+    ctx: FixContext, block: str, *, sentinel: str
+) -> tuple[bool, str]:
+    r"""在主文件 ``\begin{document}`` 前幂等注入导言块，返回 ``(applied, detail)``。"""
+    pr = ctx.patcher.inject_preamble(
+        block,
+        anchor=Anchor.BEFORE_DOCUMENT,
+        sentinel=sentinel,
+        allow_subfile_fallback=False,
+        tag_sentinel=True,
+    )
+    return pr.applied, (f"injected {sentinel}" if pr.applied else "")
+
+
 def live_matches(
     rx: re.Pattern[str], text: str, *, masked: bool = True
 ) -> Iterator[re.Match[str]]:
@@ -136,10 +161,7 @@ def rewrite_tree(
             continue
         ctx.write(f, apply_edits(t, edits))
         total += len(edits)
-        try:
-            touched.append(f.relative_to(ctx.wdir).as_posix())
-        except ValueError:
-            touched.append(f.name)
+        touched.append(rel_to_wdir(ctx, f))
     return total, touched
 
 

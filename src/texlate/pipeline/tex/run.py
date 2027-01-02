@@ -312,6 +312,7 @@ async def run_tex_pipeline(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 完整 L
             prefix=frozen_prefix,
             cache=cache,
             file_math_starts=parsed.file_math_starts,
+            file_math_maps=parsed.file_math_maps,
             math_entries=parsed.math_entries,
             ph_frag_map=parsed.ph_frag_map,
         )

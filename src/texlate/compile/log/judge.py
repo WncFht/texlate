@@ -2,7 +2,6 @@ r"""基于 ``CompRes.parsed_log`` 的编译终态裁决。"""
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
@@ -34,7 +33,6 @@ __all__ = [
     "Verdict",
     "judge",
     "judge_compile",
-    "log_died_mid_doc",
     "pdf_text_stats",
 ]
 
@@ -47,10 +45,6 @@ _MISSCHAR_REASON: Final = "missing_character"
 _MISSCHAR_ENGINE_NAME: Final = "missing_chars"
 _MISSCHAR_NULLFONT_NOTE: Final = "missing_character_nullfont"
 _MISSCHAR_SWEEP_NOTE: Final = "missing_character_sweep"
-
-_DIED_MID_DOC_RX: Final = re.compile(
-    r"Emergency stop|cannot \\read|Fatal error|job aborted|makes \d+ errors"
-)
 
 
 @dataclass
@@ -86,12 +80,6 @@ def pdf_text_stats(pdf: Path, *, timeout: float = 60.0) -> tuple[int, int] | Non
     if to or rc != 0:
         return None
     return len(CJK_RX.findall(out)), out.count("\ufffd")
-
-
-def log_died_mid_doc(full_log: str) -> str | None:
-    """Log 全文查致命中止标记 → 命中词素或 ``None``。"""
-    m = _DIED_MID_DOC_RX.search(full_log)
-    return m.group(0) if m else None
 
 
 def _signal_attribution(res: CompRes) -> int | None:
@@ -171,12 +159,12 @@ def _apply_log_probes(  # noqa: PLR0913 -- 终审日志探针显式参数
     pl: ParsedLog,
     *,
     expect_cjk: bool,
+    net_missing: int,
     baseline_missing_chars: int = 0,
     audit_slots: bool = True,
-) -> int:
+) -> None:
     ws = pl.warnings
     v.missing_chars = ws.misschar_gate
-    net_missing = max(0, ws.misschar_gate - max(0, baseline_missing_chars))
     if ws.misschar_nullfont:
         v.notes.append(f"{_MISSCHAR_NULLFONT_NOTE}×{ws.misschar_nullfont}")
     if ws.misschar_sweep:
@@ -194,7 +182,6 @@ def _apply_log_probes(  # noqa: PLR0913 -- 终审日志探针显式参数
     if res.has_pdf and pl.died_mid_doc is not None:
         v.reasons.append("died_mid_doc")
         v.notes.append(f"died:{pl.died_mid_doc}")
-    return net_missing
 
 
 def judge_compile(  # noqa: C901, PLR0912, PLR0913 -- 判定分支顺序直铺
@@ -258,11 +245,12 @@ def judge_compile(  # noqa: C901, PLR0912, PLR0913 -- 判定分支顺序直铺
     v.reasons.extend(f"warn:{hit}" for hit in v.warnings_hit)
     v.notes.extend(f"sys_warn:{hit}" for hit in pl.warnings.sys_hits)
 
-    net_missing = _apply_log_probes(
+    _apply_log_probes(
         v,
         res,
         pl,
         expect_cjk=expect_cjk,
+        net_missing=net_missing,
         baseline_missing_chars=baseline_missing_chars,
         audit_slots=audit_slots,
     )

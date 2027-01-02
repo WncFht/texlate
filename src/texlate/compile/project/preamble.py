@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final, Literal
 
-from texlate.compile.contracts import apply_edits, group_end
+from texlate.compile.contracts import group_end
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
     DOCCLASS_RX,
@@ -15,6 +15,7 @@ from texlate.core.texscan import (
     iter_depth,
     iter_depth0,
 )
+from texlate.core.text import apply_edits
 from texlate.latex.tables import REGISTRY, EnvFlags
 
 if TYPE_CHECKING:
@@ -282,7 +283,9 @@ def splice_after_seams(
     r"""在全部 ``\documentclass`` 缝后插入 ``block``，失衡时回退 ``\documentclass`` 前。"""
     if not hits:
         return tex
-    out = apply_edits(tex, [(pos, pos, "\n" + block) for pos, _ln, _c in hits])
+    out = apply_edits(
+        tex, [(pos, pos, "\n" + block) for pos, _ln, _c in hits], preserve_lines=True
+    )
     masked = vis if vis is not None else TexMask.build(tex).masked
     return _balance_or_fallback(tex, masked, out, block, len(hits))
 
@@ -311,7 +314,9 @@ def splice_before_document(
         if len(positions) > 1
         else block
     )
-    out = apply_edits(tex, [(pos, pos, "\n" + payload) for pos in positions])
+    out = apply_edits(
+        tex, [(pos, pos, "\n" + payload) for pos in positions], preserve_lines=True
+    )
     return _balance_or_fallback(tex, masked, out, payload, len(positions))
 
 

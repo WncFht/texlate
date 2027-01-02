@@ -3,6 +3,7 @@ r"""显示数学后置标点清理、混配括号修复、``PhType.DMATH`` 与�
 from __future__ import annotations
 
 from texlate.latex import parse_tex, reconstruct
+from texlate.latex.dmath import build_dmath_meta
 from texlate.latex.model import PhType
 from texlate.latex.reconstruct import (
     reconstruct_with_spans,
@@ -11,7 +12,6 @@ from texlate.latex.reconstruct import (
 )
 from texlate.latex.reconstruct.core import _apply_pending_dmath, _push_with_dmath
 from texlate.latex.reconstruct.fix import cjk_mixed_paren_fix
-from texlate.latex.segmenter.surface import build_dmath_meta
 from texlate.llm.protocol import placeholders, prompts
 
 _DOC = "\\documentclass{article}\n\\begin{document}\n%s\n\\end{document}\n"

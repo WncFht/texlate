@@ -28,7 +28,6 @@ Mode B/C 注入件唯一事实源 = ``specs/_sabotage.py``（tests/_translators 
   待 resume 复查，本 run 无行（pipe-tec 不在 conditions）→ 直跑。
 - status 映射逐字：verdict clean/partial/fail→同名终态；
   InjectRejectError→partial + reject_at=inject（不得变 reject）；
-  route.reject 只落 metrics 不 gate（仍跑实证拒绝正确性）；
   find_main_tex=None→reject（旧为整行无 cond 键）；湖格取不出→skip。
 - 隔离：``ctx.workspace()/cond`` 每格重打（跨 variant 共享面必须分
   目录+rmtree）；``ctx.src_path()`` 是 0444 湖投影只读面——拷字节经
@@ -333,7 +332,6 @@ def _run(ctx):
     route = route_project(src)
     route_d = {
         "engines": route.engines,
-        "reject": route.reject,
         "reasons": route.reasons,
         "requires_xetex": route.requires_xetex,
     }

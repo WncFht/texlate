@@ -3,12 +3,12 @@ r"""Wave 4.6 对抗审查回归钉版（``B1..B12``）。"""
 from __future__ import annotations
 
 from texlate.latex import parse_tex, reconstruct
+from texlate.latex.dmath import build_dmath_meta
 from texlate.latex.gullet import ScopeMacroTable
 from texlate.latex.model import Chunk, Piece, PieceKind, ScanResult, SiteFlags, Span
 from texlate.latex.reconstruct import make_snippet_expander, reconstruct_with_spans
 from texlate.latex.reconstruct.fix import apply_post_fixes, dblbrace_arg_fix
 from texlate.latex.reconstruct.mark import _brace_events, _open_cs
-from texlate.latex.segmenter.surface import build_dmath_meta
 
 
 def test_b1_b5_cross_chunk_dmath_fold_and_tlxse_offset() -> None:

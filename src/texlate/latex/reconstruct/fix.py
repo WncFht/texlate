@@ -6,6 +6,7 @@ r"""译文侧预处理与单遍 ``TexMask`` + ``SpanLedger`` 后处理修复链�
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right, insort
 from typing import TYPE_CHECKING, Final
 
 from texlate.core.texscan import TexMask, needs_seam_space
@@ -262,18 +263,6 @@ _PRIORITIZED_RULES = (
 )
 
 
-def _overlaps(a: tuple[int, int, str], b: tuple[int, int, str]) -> bool:
-    s1, e1, _ = a
-    s2, e2, _ = b
-    if s1 == e1 and s2 == e2:
-        return s1 == s2
-    if s1 == e1:
-        return s2 < s1 < e2
-    if s2 == e2:
-        return s1 < s2 < e1
-    return s1 < e2 and s2 < e1
-
-
 def _collect_post_fix_edits(s: str) -> list[tuple[int, int, str]]:
     tm = TexMask.build(s)
     candidates: list[tuple[int, int, int, str]] = []
@@ -284,11 +273,28 @@ def _collect_post_fix_edits(s: str) -> list[tuple[int, int, str]]:
         return []
     candidates.sort(key=lambda item: (item[0], item[1], item[2]))
     accepted: list[tuple[int, int, str]] = []
+    occupied_pts: set[int] = set()
+    pts: list[int] = []
+    starts: list[int] = []
+    ends: list[int] = []
     for _prio, st, en, repl in candidates:
-        cand = (st, en, repl)
-        if any(_overlaps(cand, prev) for prev in accepted):
-            continue
-        accepted.append(cand)
+        if st == en:
+            if st in occupied_pts:
+                continue
+            i = bisect_left(starts, st) - 1
+            if i >= 0 and st < ends[i]:
+                continue
+            occupied_pts.add(st)
+            insort(pts, st)
+        else:
+            if bisect_right(pts, st) < bisect_left(pts, en):
+                continue
+            i = bisect_right(ends, st)
+            if i < len(starts) and starts[i] < en:
+                continue
+            starts.insert(i, st)
+            ends.insert(i, en)
+        accepted.append((st, en, repl))
     return accepted
 
 

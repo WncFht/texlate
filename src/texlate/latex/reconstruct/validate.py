@@ -49,10 +49,15 @@ def validate_result(res: ScanResult) -> list[ScanWarning]:  # noqa: C901, PLR091
             )
             break
         pos = p.span.end
-    if res.pieces and res.pieces[0].span.start != 0:
-        warns.append(
-            ScanWarning("pieces_gap", 0, f"pieces[0].start={res.pieces[0].span.start}")
-        )
+    else:
+        if pos != len(res.vtex):
+            warns.append(
+                ScanWarning(
+                    "pieces_gap",
+                    pos,
+                    f"pieces_end={pos} expect={len(res.vtex)}",
+                )
+            )
 
     reachable: set[str] = set()
     stack = list(PH_RX.findall(res.protected_tex))

@@ -6,6 +6,7 @@ from typing import (
     TYPE_CHECKING,
 )
 
+from texlate.latex.cursor import tok_eq
 from texlate.latex.mouth import (
     Tok,
 )
@@ -21,7 +22,6 @@ from .names import (
 )
 from .tokutil import (
     _surface,
-    _tok_eq,
 )
 
 if TYPE_CHECKING:
@@ -109,7 +109,7 @@ class _Cond:
             if t1 is None or t2 is None or t1.kind == "cs" or t2.kind == "cs":
                 return None
             if name == "if":
-                return _tok_eq(t1, t2)
+                return tok_eq(t1, t2)
             return t1.kind == t2.kind
         if name == "ifx":
             t1 = self._read_if_tok(trace)
@@ -120,7 +120,7 @@ class _Cond:
                 if t1.kind == "cs" and t2.kind == "cs" and t1.text == t2.text:
                     return True
                 return None
-            return _tok_eq(t1, t2)
+            return tok_eq(t1, t2)
         if name == "ifdefined":
             t = self._read_if_tok(trace)
             if t is None or t.kind != "cs":

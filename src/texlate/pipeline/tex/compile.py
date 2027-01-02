@@ -219,6 +219,7 @@ async def _prepare_candidate(  # noqa: PLR0913 -- 显式传入候选构建路径
     translations: Mapping[str, str],
     sent_groups: Mapping[str, Sequence[Sequence[int]] | None] | None = None,
     file_math_starts: Mapping[str, tuple[int, int]] | None = None,
+    file_math_maps: Mapping[str, Mapping[tuple[int, str], int]] | None = None,
     seq_marks: bool,
     expect_cjk: bool,
     callbacks: PipelineCallbacks,
@@ -232,6 +233,7 @@ async def _prepare_candidate(  # noqa: PLR0913 -- 显式传入候选构建路径
         seq_marks=seq_marks,
         sent_groups=sent_groups,
         file_math_starts=file_math_starts,
+        file_math_maps=file_math_maps,
         callbacks=callbacks,
     )
     callbacks.sink_event("stage", {"stage": "inject"})
@@ -300,6 +302,7 @@ async def build_candidate_once(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 首�
     callbacks: PipelineCallbacks,
     policy: RepairPolicy,
     file_math_starts: Mapping[str, tuple[int, int]] | None = None,
+    file_math_maps: Mapping[str, Mapping[tuple[int, str], int]] | None = None,
     rescue: Rescue | None = None,
     llm_hook: LlmHook | None = None,
     existing_en_pdf: Path | None = None,
@@ -329,6 +332,7 @@ async def build_candidate_once(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 首�
         translations=cur_trans,
         sent_groups=sg_by_cid,
         file_math_starts=file_math_starts,
+        file_math_maps=file_math_maps,
         seq_marks=seq_marks,
         expect_cjk=expect_cjk,
         callbacks=callbacks,
@@ -413,6 +417,7 @@ async def build_candidate_once(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 首�
             probe_fn=_safe_probe,
             deps_index=config.deps_index,
             file_math_starts=file_math_starts,
+            file_math_maps=file_math_maps,
         )
 
     callbacks.sink_event("stage", {"stage": "compile", "engine": engine_name})
@@ -596,6 +601,7 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
     en_attempted: bool = False,
     en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
     file_math_starts: Mapping[str, tuple[int, int]] | None = None,
+    file_math_maps: Mapping[str, Mapping[tuple[int, str], int]] | None = None,
     math_entries: Sequence[tuple[int, int, str, int, str]] | None = None,
     ph_frag_map: Mapping[str, Mapping[str, str]] | None = None,
 ) -> RunResult:
@@ -616,17 +622,9 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
                 {
                     "stage": "route",
                     "engines": list(route.engines),
-                    "message": f"reject: {route.reject}" if route.reject else "",
+                    "message": "",
                 },
             )
-            if route.reject:
-                return RunResult(
-                    status="partial",
-                    main_rel=main_rel,
-                    reject_at="route",
-                    reject_code="route_reject",
-                    reject_reason=route.reject,
-                )
 
             candidates = list(route.engines)
             primary_engine = candidates[0]
@@ -643,6 +641,7 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
                 callbacks=cb,
                 policy=pol,
                 file_math_starts=file_math_starts,
+                file_math_maps=file_math_maps,
                 rescue=rescue,
                 llm_hook=llm_hook,
                 existing_en_pdf=existing_en_pdf,
@@ -679,6 +678,7 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
                     callbacks=cb,
                     policy=pol,
                     file_math_starts=file_math_starts,
+                    file_math_maps=file_math_maps,
                     existing_en_pdf=existing_en_pdf or attempt.en_pdf,
                     existing_en_sigs=attempt.en_err_sigs or existing_en_sigs,
                     en_attempted=attempt.en_attempted or en_attempted,
@@ -813,7 +813,6 @@ async def build_revision(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 主引擎�
         "fallback_used": fallback_used,
         "route": {
             "engines": candidates,
-            "reject": route.reject,
             "reasons": list(route.reasons),
             "requires_xetex": route.requires_xetex,
         },
@@ -862,7 +861,6 @@ async def replay_revision(  # noqa: PLR0913 -- 显式传入封存修订重放参
         parse_base,
         base_dir,
         main_rel,
-        prior_build_dir=prior_build_dir,
         front_matter=config.front_matter,
         callbacks=callbacks,
     )
@@ -889,6 +887,7 @@ async def replay_revision(  # noqa: PLR0913 -- 显式传入封存修订重放参
         prefix=prefix,
         parent_build_dir=prior_build_dir,
         file_math_starts=parsed.file_math_starts,
+        file_math_maps=parsed.file_math_maps,
         math_entries=parsed.math_entries,
         ph_frag_map=parsed.ph_frag_map,
     )

@@ -13,7 +13,7 @@ r"""gullet — corpus 宏展开抽干评测器（``gullet_bench.py`` 的 Spec v2
 逐格口径移植自 ``gullet_bench.run_doc``：``locate`` → ``decode_tex`` →
 ``Measured.expand_all``（ArgMismatch 回吐 / ``\if`` 可求值 vs 界标两档
 / 选中支分布 / warnings 按 kind）→ fresh ``Measured`` 整列重喂逐枚
-``_tok_eq`` 不动点比对。
+``tok_eq`` 不动点比对。
 
 - **EPOCH**：forever-dedup 下「重测一代」的杠杆——模块常量折进
   ``variant``，换代=改 ``EPOCH``（``code_deps`` 驱动的 fp stale 只
@@ -53,7 +53,8 @@ from specs import _benchlite as benchlib
 from specs import _select as _sel  # run 期收窄单源（ids/only/n 管道）
 from texlate.arxiv.locate import locate
 from texlate.core.encoding import decode_tex
-from texlate.latex.gullet import ArgMismatch, Gullet, _tok_eq
+from texlate.latex.cursor import tok_eq
+from texlate.latex.gullet import ArgMismatch, Gullet
 
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "bench" / "corpus" / "manifest.jsonl"
@@ -200,7 +201,7 @@ def _gexpand(ctx) -> dict:
         metrics["fp"] = f"len {len(toks)}->{len(toks2)}"
     else:
         for k, (a, b) in enumerate(zip(toks, toks2, strict=True)):
-            if not _tok_eq(a, b):
+            if not tok_eq(a, b):
                 metrics["fp"] = (
                     f"tok@{k} {a.kind}:{a.text[:24]!r}!={b.kind}:{b.text[:24]!r}"
                 )

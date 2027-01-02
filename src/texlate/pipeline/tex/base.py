@@ -172,7 +172,6 @@ def parse_base(
     main_rel: str,
     *,
     front_matter: frozenset[str] | None = None,
-    prior_build_dir: Path | None = None,
     callbacks: PipelineCallbacks | None = None,
 ) -> ParseOutcome:
     """解析不可变 ``base/``，产出稳定的引擎无关待翻译分块及预计算锚点缓存。"""
@@ -190,7 +189,6 @@ def parse_base(
     for rel, exc in tree.fault:
         fault_files.append(rel)
         cb.log(f"parse skip {rel}: {exc}")
-    del prior_build_dir
     scans = {rel: scan for _, rel, scan in tree.parsed}
     file_math_maps: dict[str, dict[tuple[int, str], int]] = {}
     file_math_starts, math_entries = build_math_cache(

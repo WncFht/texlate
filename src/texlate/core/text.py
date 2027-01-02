@@ -68,17 +68,10 @@ def apply_edits(
     *,
     preserve_lines: bool = False,
 ) -> str:
-    """逆序回放 ``(start, end, replacement)`` 编辑列表；``preserve_lines=True`` 时补回被删换行以保行号。"""
+    """顺序回放不重叠 ``(start, end, replacement)`` 编辑列表（越界/重叠抛 ``ValueError``）；``preserve_lines=True`` 时补回被删换行以保行号。"""
     if not edits:
         return text
-    for start, end, repl in sorted(edits, reverse=True):
-        out = repl
-        if preserve_lines:
-            newlines = text[start:end].count("\n") - repl.count("\n")
-            if newlines > 0:
-                out += "\n" * newlines
-        text = text[:start] + out + text[end:]
-    return text
+    return _replay_edits_indexed(text, edits, preserve_lines=preserve_lines)[0]
 
 
 def _replay_edits_indexed(

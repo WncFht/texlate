@@ -117,7 +117,7 @@ def test_replay_uses_revision_v2_and_rejects_v1(tmp_path: Path) -> None:
         row.update(status="fallback_orig", translation=row["src_text"])
     opts = {"base_dir": base, "main_rel": "main.tex", "target_lang": "zh-CN"}
     save_revision(tmp_path, scans, rows, prefix=None, parent_build_dir=None, **opts)
-    replay = parse_base(base, "main.tex", prior_build_dir=tmp_path)
+    replay = parse_base(base, "main.tex")
     restored, _ = load_revision(tmp_path, replay.scans, **opts)
     assert restored == rows
     assert "[[VERB_" in restored[0]["src_text"]

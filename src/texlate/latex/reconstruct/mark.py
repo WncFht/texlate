@@ -255,6 +255,7 @@ def _open_cs(text: str) -> frozenset[str]:
     return frozenset(n.rstrip("*").lower() for n in stack if n is not None)
 
 
+# 注：后续可与 segmenter/util.py:_cmd_site_flag 合并至 latex/tables.py。
 def _cs_flags(names: frozenset[str]) -> SiteFlags:
     out = SiteFlags.NONE
     if names & _MARK_SOUL_CS:

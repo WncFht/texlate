@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from texlate.core.texscan import needs_seam_space
 from texlate.latex.cursor import BridgeCursor, SliceCursor, StreamCursor
+from texlate.latex.dmath import build_dmath_meta
 from texlate.latex.model import (
     Chunk,
     PhMeta,
@@ -22,7 +23,6 @@ from texlate.latex.placeholder import CHUNK_RX, PH_RX
 from texlate.latex.tables import CHUNK_MAX, CHUNK_MIN, CS_RX, NONALPHA_RX
 
 from .surface import (
-    build_dmath_meta,
     fence_broken,
     is_fence_close,
     is_fence_open,
@@ -322,18 +322,21 @@ class _Core:
             body = self._expand_ph_body(body)
         return self._ph(role, body)
 
+    def _seal_fence_chunks(self) -> None:
+        for fc, fraw, forig in self._fence_chunks:
+            ph = self._issue_surface_ph(fraw, PhType.VERB)
+            self.state.ph_map.setdefault(f"[[CHUNK_{fc.id}]]", forig)
+            fc.content = ph
+            fc.placeholders = [ph]
+        self._fence_chunks.clear()
+
     def _check_literal_fence(self, s: str) -> None:
         if not self._fence_chunks or self.in_arg or self.mined:
             return
         if fence_broken(s):
             self._fence_chunks.clear()
         elif is_fence_close(s):
-            for fc, fraw, forig in self._fence_chunks:
-                ph = self._issue_surface_ph(fraw, PhType.VERB)
-                self.state.ph_map.setdefault(f"[[CHUNK_{fc.id}]]", forig)
-                fc.content = ph
-                fc.placeholders = [ph]
-            self._fence_chunks.clear()
+            self._seal_fence_chunks()
 
     def _track_fence_chunk(self, chunk: Chunk, raw: str, orig_content: str) -> None:
         if self._fence_chunks:
@@ -342,12 +345,7 @@ class _Core:
                 return
             self._fence_chunks.append((chunk, raw, orig_content))
             if is_fence_close(raw):
-                for fc, fraw, forig in self._fence_chunks:
-                    ph = self._issue_surface_ph(fraw, PhType.VERB)
-                    self.state.ph_map.setdefault(f"[[CHUNK_{fc.id}]]", forig)
-                    fc.content = ph
-                    fc.placeholders = [ph]
-                self._fence_chunks.clear()
+                self._seal_fence_chunks()
             return
         if is_fence_open(raw) and not fence_broken(raw):
             self._fence_chunks = [(chunk, raw, orig_content)]

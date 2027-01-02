@@ -7,17 +7,19 @@ from typing import TYPE_CHECKING
 
 from texlate.latex.argspec import ParamKind
 from texlate.latex.cursor import (
+    ArgMismatch,
     read_args,
     read_balanced,
     read_grouping,
 )
 from texlate.latex.mouth import Tok
 
-from .entries import ArgMismatch, MacroDef
 from .tokutil import expand_def
 
 if TYPE_CHECKING:
     from texlate.latex.gullet import Gullet
+
+    from .entries import MacroDef
 
 
 class _RawArgStream:
@@ -119,7 +121,7 @@ class _Args:
         slot = 0
         for arg in bound.args:
             p = arg.param
-            if p is None or p.kind in (ParamKind.NAME, ParamKind.LITERAL):
+            if p is None or p.kind is ParamKind.LITERAL:
                 continue
             if p.kind is ParamKind.EMBEL:
                 for val in arg.embel_vals:

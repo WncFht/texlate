@@ -1,7 +1,6 @@
 """mask.py 遮蔽视图与 group_end 的单测（decode_tex 单源在 textutil）。"""
 
 from texlate.compile.contracts import (
-    apply_edits,
     group_end,
     visible_tex,
     without_comments,
@@ -11,6 +10,7 @@ from texlate.core.texscan import (
     mask_comments,
     mask_tex,
 )
+from texlate.core.text import apply_edits
 
 
 def test_visible_tex_masks_line_comment() -> None:
@@ -89,7 +89,7 @@ def test_group_end_escaped_brace() -> None:
 
 def test_apply_edits_keeps_line_count() -> None:
     tex = "l1\nl2XX\nl3\n"
-    out = apply_edits(tex, [(4, 6, "")])
+    out = apply_edits(tex, [(4, 6, "")], preserve_lines=True)
     assert out.count("\n") == tex.count("\n")
 
 

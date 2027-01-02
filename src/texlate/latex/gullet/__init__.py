@@ -40,9 +40,6 @@ from .input import (
     _Input,
 )
 from .tokutil import (
-    _tok_eq as _tok_eq,
-)
-from .tokutil import (
     expand_def,
 )
 

@@ -7,9 +7,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from texlate.core.models import PH_RX
+from texlate.latex.dmath import dmath_inner_mark_pos
 from texlate.latex.model import SiteFlags
 from texlate.latex.placeholder import CHUNK_RX
-from texlate.latex.segmenter.surface import dmath_inner_mark_pos
 
 if TYPE_CHECKING:
     from texlate.latex.model import PhMeta, ScanResult

@@ -36,7 +36,6 @@ __all__ = [
     "HjfyPdflatexEngine",
     "cjk_lang_for",
     "hjfy_zh_localization",
-    "preconvert_eps_ps",
 ]
 
 HJFY_CJK_DEFAULT_SCALE: Final = "0.92"

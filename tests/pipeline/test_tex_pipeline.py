@@ -704,7 +704,7 @@ def test_dual_stack_xe_loss_cleans_xe_dir_only(
         lambda *_a, **_k: type(
             "R",
             (),
-            {"engines": ("hjfy-pdflatex", "xelatex"), "reasons": (), "reject": None},
+            {"engines": ("hjfy-pdflatex", "xelatex"), "reasons": ()},
         )(),
     )
     monkeypatch.setattr(tc, "_should_fallback_to_xelatex", lambda *_a, **_k: True)

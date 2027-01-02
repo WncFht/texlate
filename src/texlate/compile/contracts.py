@@ -10,7 +10,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, Protocol
 
 from texlate.core.texscan import _NL_RX, mask_comments, mask_tex
-from texlate.core.text import apply_edits as _apply_edits
 from texlate.latex.chars import match_brace
 
 if TYPE_CHECKING:
@@ -25,7 +24,6 @@ __all__ = [
     "UNICODE_ENGINE_PKG_RX",
     "CompRes",
     "ParsedLogLike",
-    "apply_edits",
     "driver_fatal_line",
     "driver_fatal_of",
     "group_end",
@@ -153,8 +151,3 @@ def group_end(s: str, pos: int) -> int:
         return pos
     e = match_brace(s, pos, openers="[{", nest="{", eol=_NL_RX)
     return len(s) if e is None else e
-
-
-def apply_edits(text: str, edits: list[tuple[int, int, str]]) -> str:
-    """逆序回放 `(start, end, replacement)` 编辑列表；删除类编辑补回换行保行号。"""
-    return _apply_edits(text, edits, preserve_lines=True)

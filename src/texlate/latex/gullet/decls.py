@@ -104,7 +104,6 @@ class _Decls:
         head: Tok | None = None,
     ) -> Tok:
         kind, target = self._classify(body)
-        h = head or trig
         scope = "global" if global_ else "local"
         entry = MacroDef(
             name=mname,
@@ -113,7 +112,6 @@ class _Decls:
             kind=kind,
             target_env=target,
             scope=scope,
-            src=(h.pos[0], h.pos[1], self._trace_end(trace)),
         )
         if provide:
             self.macros.setdefault(mname, entry)
@@ -161,8 +159,6 @@ class _Decls:
             EnvDef(
                 name=envname,
                 spec=spec,
-                before=before,
-                after=after,
                 kind=kind,
                 body_role=self._env_body_role(before),
             )
@@ -239,7 +235,6 @@ class _Decls:
             EnvDef(
                 name=envname,
                 spec=ArgSpecIR((ArgParam(ParamKind.OPT, open_ch="[", close_ch="]"),)),
-                caption=cap,
                 kind="theorem",
             )
         )
@@ -266,7 +261,6 @@ class _Decls:
                 name=mname,
                 body=body,
                 kind="math",
-                src=(trig.pos[0], trig.pos[1], self._trace_end(trace)),
             ),
         )
         return self._consumed(f"mathop:{mname}", trig, trace)

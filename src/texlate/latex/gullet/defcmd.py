@@ -80,7 +80,7 @@ class _DefCmd:
         if folded:
             # 参数文本含纯 ## 说明嵌套了一层（plasTeX 容忍），同步折半 body 再严格编译
             body, _ = self._fold_double_hashes(body)
-        spec = compile_tex_params(ptext, has_brace=True)
+        spec = compile_tex_params(ptext)
         if spec is None:
             return self._def_fail(trig, trace, "param text illegal", head=head)
         if eager:
@@ -98,10 +98,6 @@ class _DefCmd:
             if t is None or t is sentinel:
                 return out
             out.append(t)
-
-    @staticmethod
-    def _trace_end(trace: list[Tok]) -> int:
-        return trace[-1].pos[2] if trace else -1
 
     def _def_fail(
         self: Gullet, trig: Tok, trace: list[Tok], why: str, *, head: Tok | None = None

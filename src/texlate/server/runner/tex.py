@@ -87,7 +87,7 @@ def _should_prefetch_en(
 ) -> bool:
     """判定当前任务是否应在译期并行预编译 ``en.pdf``。"""
     _ = runner
-    if is_share_import or route.reject or not route.engines:
+    if is_share_import or not route.engines:
         return False
     return route.engines[0] in ("hjfy-pdflatex", "xelatex")
 
@@ -585,6 +585,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                             callbacks=en_cb,
                             probe_fn=_safe_probe,
                             file_math_starts=parsed.file_math_starts,
+                            file_math_maps=parsed.file_math_maps,
                         )
                     )
                     en_task.add_done_callback(
@@ -722,6 +723,7 @@ async def run_tex_or_share(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- TeX 端�
                 resid_cache=resid_cache,
                 en_prefetch_task=en_task,
                 file_math_starts=parsed.file_math_starts,
+                file_math_maps=parsed.file_math_maps,
                 math_entries=parsed.math_entries,
                 ph_frag_map=parsed.ph_frag_map,
             )

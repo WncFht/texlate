@@ -335,7 +335,7 @@ class _Env:
         self._flush_run(v_begin.start)
         self._emit_ph(PhType.ENV, v_begin.start, vend, body)
 
-    def _find_pair_end(  # noqa: C901 -- pair-block endpoint scan
+    def _find_pair_end(
         self: Segmenter, cur: StreamCursor, open_: str, close: str
     ) -> tuple[Tok, Tok, list[Tok]] | None:
         m0 = cur.mark()
@@ -353,19 +353,11 @@ class _Env:
             if self._scan_skip(cur, x, collected):
                 continue
             if x.text == "end":
-                m_tag = cur.mark()
-                hit = read_env_tag_cursor(cur)
+                grp: list[Tok] = []
+                hit = read_env_tag_cursor(cur, grp)
                 if hit is None:
                     continue
                 n2, c2 = hit
-                cur.rewind(m_tag)
-                grp: list[Tok] = []
-                while True:
-                    y = cur.next()
-                    assert y is not None  # noqa: S101
-                    grp.append(y)
-                    if y is c2:
-                        break
                 collected.extend(grp)
                 if n2 == open_:
                     return x, c2, collected[: -(1 + len(grp))]
@@ -828,19 +820,11 @@ class _Env:
             if self._scan_skip(cur, x, collected):
                 continue
             if x.text in ("begin", "end"):
-                m_tag = cur.mark()
-                hit = read_env_tag_cursor(cur)
+                grp: list[Tok] = []
+                hit = read_env_tag_cursor(cur, grp)
                 if hit is None:
                     continue
                 n, c = hit
-                cur.rewind(m_tag)
-                grp: list[Tok] = []
-                while True:
-                    y = cur.next()
-                    assert y is not None  # noqa: S101
-                    grp.append(y)
-                    if y is c:
-                        break
                 collected.extend(grp)
                 if env in DEAD_ENVS:
                     if (
@@ -961,7 +945,7 @@ class _Env:
                 return True
         return False
 
-    def _skip_verbatim_env_toks(  # noqa: C901 -- verbatim/dead env skip
+    def _skip_verbatim_env_toks(
         self: Segmenter, cur: StreamCursor, env: str, collected: list[Tok]
     ) -> None:
         dead = env in DEAD_ENVS
@@ -973,19 +957,11 @@ class _Env:
             collected.append(x)
             if x.kind != "cs" or x.text not in ("begin", "end"):
                 continue
-            m_tag = cur.mark()
-            hit = read_env_tag_cursor(cur)
+            grp: list[Tok] = []
+            hit = read_env_tag_cursor(cur, grp)
             if hit is None:
                 continue
             n, c = hit
-            cur.rewind(m_tag)
-            grp: list[Tok] = []
-            while True:
-                y = cur.next()
-                assert y is not None  # noqa: S101
-                grp.append(y)
-                if y is c:
-                    break
             collected.extend(grp)
             if dead:
                 if x.text == "end" and n == env and self._dead_env_close(x, env, c.pos):

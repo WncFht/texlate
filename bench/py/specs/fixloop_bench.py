@@ -269,7 +269,6 @@ def _route_of(wdir: Path) -> dict:
     """route_project(prefer='xelatex') 记录面（旧 report() 同口径）。"""
     out = {
         "engines": [],
-        "reject": None,
         "reasons": [],
         "requires_xetex": False,
     }
@@ -277,7 +276,6 @@ def _route_of(wdir: Path) -> dict:
         r = route_project(wdir, prefer="xelatex")
         out = {
             "engines": list(r.engines or []),
-            "reject": r.reject,
             "reasons": list(r.reasons or []),
             "requires_xetex": bool(r.requires_xetex),
         }

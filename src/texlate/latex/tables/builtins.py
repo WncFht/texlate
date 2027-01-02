@@ -207,16 +207,16 @@ _CMD_ROWS: tuple[tuple[str, CmdFlags, ArgSpecIR, str, int | None, str], ...] = (
     # def / input / pair / primitives
     ("newcommand renewcommand providecommand def gdef edef xdef NewDocumentCommand RenewDocumentCommand ProvideDocumentCommand DeclareDocumentCommand DeclareMathOperator", _F.DEF | _F.PRIMITIVE, EMPTY_SPEC, "", None, ""),
     ("newenvironment renewenvironment", _F.DEF | _F.PRIMITIVE, _sp("smoomm", (_S, _K, _S, _S, _S, _S), {1: _ST}), "envdecl", None, ""),
-    ("input", _F.INPUT | _F.INPUT_SCAN | _F.PRIMITIVE | _F.NONTEXT_MARK | _F.SLOT_AUDIT, _M_K, "input", None, ""),
-    ("@input subfile", _F.INPUT | _F.INPUT_SCAN | _F.PRIMITIVE, EMPTY_SPEC, "", None, ""),
-    ("include", _F.INPUT | _F.INPUT_SCAN | _F.PRIMITIVE | _F.NONTEXT_MARK | _F.SLOT_AUDIT, _OM_K, "path", None, ""),
-    ("InputIfFileExists", _F.INPUT | _F.INPUT_SCAN | _F.PRIMITIVE, _M_K, "filearg", None, ""),
-    ("includestandalone", _F.INPUT | _F.INPUT_SCAN | _F.PRIMITIVE, _SOM_K, "filearg", None, ""),
-    ("import subimport", _F.INPUT | _F.INPUT_SCAN | _F.PRIMITIVE, _SMM_K, "import", None, ""),
+    ("input", _F.INPUT | _F.PRIMITIVE | _F.NONTEXT_MARK | _F.SLOT_AUDIT, _M_K, "input", None, ""),
+    ("@input subfile", _F.INPUT | _F.PRIMITIVE, EMPTY_SPEC, "", None, ""),
+    ("include", _F.INPUT | _F.PRIMITIVE | _F.NONTEXT_MARK | _F.SLOT_AUDIT, _OM_K, "path", None, ""),
+    ("InputIfFileExists", _F.INPUT | _F.PRIMITIVE, _M_K, "filearg", None, ""),
+    ("includestandalone", _F.INPUT | _F.PRIMITIVE, _SOM_K, "filearg", None, ""),
+    ("import subimport", _F.INPUT | _F.PRIMITIVE, _SMM_K, "import", None, ""),
     ("labellist", _F.PAIR_BLOCK, EMPTY_SPEC, "", None, "endlabellist"),
     ("long outer global protected DeclareRobustCommand let newif catcode begingroup endgroup bgroup egroup endinput else or fi iftrue iffalse ifmmode ifnum ifodd ifdim ifcase ifdefined if ifcat ifx ifcsname ifeof ifvoid ifhbox ifvbox ifinner ifhmode ifvmode iffontchar ifincsname ifprimitive ifpdfprimitive ifabsnum ifabsdim ifpdfabsnum ifpdfabsdim lccode makeatletter makeatother endcsname", _F.PRIMITIVE, EMPTY_SPEC, "", None, ""),
     ("expandafter csname noexpand ifundefined @ifundefined @ifxundefined romannumeral", _F.PRIMITIVE | _F.EAGER_PRIM, EMPTY_SPEC, "", None, ""),
-    ("uppercase lowercase", _F.PRIMITIVE | _F.EAGER_PRIM | _F.SLOT_PRIM_GAP | _F.SLOT_BROADCAST, EMPTY_SPEC, "primgap", None, ""),
+    ("uppercase lowercase", _F.PRIMITIVE | _F.EAGER_PRIM | _F.SLOT_PRIM_GAP, EMPTY_SPEC, "primgap", None, ""),
     ("begin end", _F.NONTEXT_MARK, _M_S, "", None, ""),
     ("( ) [ ]", _F.MATH | _F.LITERAL, EMPTY_SPEC, "", None, ""),
     # math commands
@@ -270,8 +270,8 @@ _CMD_ROWS: tuple[tuple[str, CmdFlags, ArgSpecIR, str, int | None, str], ...] = (
     ("newmintinline newmint", _F.NONE, _sp("omm", (_S, _K, _K), {1: _ST, 2: _ST}), "mint", None, ""),
     ("newfloat", _F.NONE, _sp("mmm", (_K, _K, _K), {0: _ST, 1: _ST, 2: _ST}), "newfloat", None, ""),
     ("multicolumn", _F.NONE, _sp("mmm", (_S, _C, _T), {1: _SP}), "colspec_mc", None, ""),
-    ("vbox vtop vadjust insert noalign leaders cleaders xleaders marks mark message errmessage write special output everypar everymath everydisplay everyhbox everyvbox everyjob everycr everyeof toks", _F.SLOT_PRIM_GAP | _F.SLOT_BROADCAST, EMPTY_SPEC, "primgap", None, ""),
-    ("hbox", _F.TRANSPARENT | _F.BOX_TAIL | _F.SLOT_PRIM_GAP | _F.SLOT_BROADCAST, EMPTY_SPEC, "primgap", None, ""),
+    ("vbox vtop vadjust insert noalign leaders cleaders xleaders marks mark message errmessage write special output everypar everymath everydisplay everyhbox everyvbox everyjob everycr everyeof toks", _F.SLOT_PRIM_GAP, EMPTY_SPEC, "primgap", None, ""),
+    ("hbox", _F.TRANSPARENT | _F.BOX_TAIL | _F.SLOT_PRIM_GAP, EMPTY_SPEC, "primgap", None, ""),
     ("vbox vtop vcenter", _F.BOX_TAIL, EMPTY_SPEC, "", None, ""),
     ("newtcblisting renewtcblisting providetcblisting newtcolorbox renewtcolorbox providetcolorbox newtcbox renewtcbox providetcbox NewTCBListing RenewTCBListing ProvideTCBListing DeclareTCBListing NewTColorBox RenewTColorBox ProvideTColorBox DeclareTColorBox NewTCBox RenewTCBox ProvideTCBox DeclareTCBox", _F.SLOT_TCB_DEF, EMPTY_SPEC, "tcbopt", None, ""),
     ("pgfplotstableread pgfplotstablecreate pgfplotstabletypeset pgfplotstablecopy pgfplotstabletranspose pgfplotstablevertcat pgfplotstablesave pgfplotstableset pgfplotsinvokeforeach", _F.NONE, _sp("om", (_S, _K), {1: _SP}), "pgtable", None, ""),
@@ -316,7 +316,7 @@ def _build_builtin_cmds() -> dict[str, CmdEntry]:
     out: dict[str, CmdEntry] = {}
     for names, flags, spec, slot, cidx, pair in _CMD_ROWS:
         _merge_cmd(out, names, flags, spec, slot=slot, cidx=cidx, pair=pair)
-    _merge_cmd(out, "vskip hskip", _F.BOUNDARY, tail="dimen")
+    _merge_cmd(out, "vskip hskip", _F.BOUNDARY)
     for names, kind in _TAIL_GROUPS:
         _merge_cmd(out, names, _F.NONE, tail=kind)
     return out
@@ -331,7 +331,7 @@ def _build_builtin_envs() -> dict[str, EnvEntry]:  # noqa: PLR0915 -- 集中声�
     _merge_env(out, _CORE_MATH_ENVS, _E.MATH)
     _merge_env(out, disp, _E.MATH | _E.DISPLAY_MATH)
     _merge_env(out, inner, _E.INNER_DMATH_MARK)
-    _merge_env(out, VERBATIM_ENVS | DEAD_ENVS, _E.OPAQUE_BODY | _E.VERB_BODY)
+    _merge_env(out, VERBATIM_ENVS | DEAD_ENVS, _E.OPAQUE_BODY)
     _merge_env(
         out,
         "figure figure* table table* tabular tabular* tabularx tabulary longtable longtblr talltblr sidewaystable wraptable wrapfigure algorithm algorithm2e algorithmic algorithmicx tikzpicture pgfpicture picture pspicture epic eepic labellist forest",
@@ -400,7 +400,7 @@ def _build_builtin_envs() -> dict[str, EnvEntry]:  # noqa: PLR0915 -- 集中声�
                 _merge_env(
                     out,
                     name,
-                    _E.COLSPEC | _E.COLSPEC_HOLDER,
+                    _E.COLSPEC,
                     _sp("mm", (_S, _C), {1: _SP}),
                     slot="colspec",
                 )
@@ -408,18 +408,16 @@ def _build_builtin_envs() -> dict[str, EnvEntry]:  # noqa: PLR0915 -- 集中声�
                 _merge_env(
                     out,
                     name,
-                    _E.COLSPEC | _E.COLSPEC_HOLDER,
+                    _E.COLSPEC,
                     _sp("omm", (_S, _S, _C), {2: _SP}),
                     slot="colspec",
                 )
             else:
-                _merge_env(
-                    out, name, _E.COLSPEC | _E.COLSPEC_HOLDER, sp, slot="colspec"
-                )
+                _merge_env(out, name, _E.COLSPEC, sp, slot="colspec")
     _merge_env(
         out,
         "xtabular",
-        _E.COLSPEC | _E.COLSPEC_HOLDER,
+        _E.COLSPEC,
         _sp("mm", (_S, _C), {1: _SP}),
         slot="colspec",
     )
@@ -427,12 +425,12 @@ def _build_builtin_envs() -> dict[str, EnvEntry]:  # noqa: PLR0915 -- 集中声�
         _merge_env(
             out,
             name,
-            _E.COLSPEC | _E.COLSPEC_HOLDER,
+            _E.COLSPEC,
             _sp("mo", (_C, _S), {0: _SP}),
             slot="colspec",
         )
     for name in _COLSPEC_MOM:
-        _merge_env(out, name, _E.COLSPEC | _E.COLSPEC_HOLDER, mom_cs, slot="colspec")
+        _merge_env(out, name, _E.COLSPEC, mom_cs, slot="colspec")
     # tcolorbox & restatable
     _merge_env(
         out,
@@ -483,7 +481,7 @@ def _build_builtin_envs() -> dict[str, EnvEntry]:  # noqa: PLR0915 -- 集中声�
         _E.TEXT_BODY,
     )
     _merge_env(out, "threeparttable", _E.NONE)
-    _merge_env(out, "CCSXML", _E.OPAQUE_BODY | _E.VERB_BODY)
+    _merge_env(out, "CCSXML", _E.OPAQUE_BODY)
     _merge_env(out, "multlined", _E.MATH, _O_S)
     return out
 

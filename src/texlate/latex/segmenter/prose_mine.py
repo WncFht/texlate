@@ -20,16 +20,16 @@ from texlate.latex.tables import (
     CHUNK_MAX,
     CS_RX,
     MAX_GEN,
-    REGISTRY,
     WORD_RX,
     CmdEntry,
-    CmdFlags,
 )
 
 from .tok import TokenSource, _ListSource
 from .util import (
     _ARG_COMMENT_RX,
-    _HYPERREF_BRACE_MAX,
+    _HYPERREF_BRACE_SPEC,
+    _STAR_SPEC,
+    _cmd_site_flag,
     _hyperref_brace_split,
     _pick_cut,
     _surfs,
@@ -42,22 +42,6 @@ if TYPE_CHECKING:
     from texlate.latex.segmenter.util import _Vtex
 
 _DEFAULT_CHUNK_SPEC = compile_xparse("om")
-_HYPERREF_BRACE_SPEC = ArgSpecIR((ArgParam(ParamKind.MAND),) * _HYPERREF_BRACE_MAX)
-_STAR_SPEC = compile_xparse("s")
-
-
-def _cmd_site_flag(name: str) -> SiteFlags:
-    entry = REGISTRY.lookup_cmd_ci(name.rstrip("*"))
-    if entry is None:
-        return SiteFlags.NONE
-    out = SiteFlags.NONE
-    if CmdFlags.SOUL in entry.flags:
-        out |= SiteFlags.IN_SOUL_CS
-    if CmdFlags.NONTEXT_MARK in entry.flags:
-        out |= SiteFlags.IN_NONTEXT_CS
-    if CmdFlags.MOVING_CTX in entry.flags:
-        out |= SiteFlags.IN_MOVING_CTX
-    return out
 
 
 _KEYVAL_ITEM_RX = re.compile(r"[\w@*.\-/!]+[ \t]*=")
@@ -469,7 +453,7 @@ class _ProseMine:
 
     def _chunk_target_args(
         self, t: Tok, cur: StreamCursor, name: str
-    ) -> tuple[int, tuple[BoundArg, ...], BoundArg | None, int]:
+    ) -> tuple[int, BoundArg | None]:
         fid, _a, b = t.pos
         m_star = cur.mark()
         star = read_args(cur, _STAR_SPEC, strict=False, star_ws=False, fid=fid, pos0=b)
@@ -478,7 +462,6 @@ class _ProseMine:
         else:
             cur.rewind(m_star)
         spec, tidx = CHUNK_ARG_SPEC.get(name, (_DEFAULT_CHUNK_SPEC, 1))
-        m_args = cur.mark()
         res = read_args(
             cur,
             spec,
@@ -495,12 +478,12 @@ class _ProseMine:
             and res.args[tidx].fe > res.args[tidx].fs
         ):
             target = res.args[tidx]
-        return b, res.args, target, m_args
+        return b, target
 
     def _handle_chunk_arg(self, t: Tok, cur: StreamCursor, name: str) -> None:
         fid, _a, _b = t.pos
         m_all = cur.mark()
-        _b, _args, target, _m_args = self._chunk_target_args(t, cur, name)
+        _b, target = self._chunk_target_args(t, cur, name)
         if target is not None and self.gen >= MAX_GEN:
             self.state.warnings.append(
                 ScanWarning("gen_overflow", len(self.vt), f"chunk:{name}")
@@ -544,10 +527,10 @@ class _ProseMine:
         )
         self._emit(vclose.start, vclose.end)
 
-    def _preamble_chunk_arg(self, t: Tok, cur: StreamCursor, name: str) -> bool:
+    def _preamble_chunk_arg(self, t: Tok, cur: StreamCursor, name: str) -> None:
         fid, _a, _b = t.pos
         m_all = cur.mark()
-        b, _args, target, _m_args = self._chunk_target_args(t, cur, name)
+        b, target = self._chunk_target_args(t, cur, name)
         if (
             target is None
             or (target.cs, target.ce) == (target.fs, target.fe)
@@ -556,7 +539,7 @@ class _ProseMine:
         ):
             cur.rewind(m_all)
             self._cover_to(fid, b)
-            return True
+            return
         extra_flags = _cmd_site_flag(name)
         vpre = self._cover_to(fid, target.cs)
         self._emit(self.pieces[-1].span.end if self.pieces else 0, vpre.end)
@@ -568,7 +551,6 @@ class _ProseMine:
             rendered, vpre.end, breaks, ctx, self._site_flags() | extra_flags, None
         )
         self._emit(vce, vclose.end)
-        return True
 
     def _try_hyperref_brace_form(
         self, t: Tok, cur: StreamCursor, e: CmdEntry, fid: int, b: int

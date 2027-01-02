@@ -45,18 +45,6 @@ class TestTexMask:
         assert first is second
         assert first == mask_tex_and_math(raw)
 
-    def test_build_mask_dead_false_preserves_comment_env_and_isolates_math_mask(
-        self,
-    ) -> None:
-        raw = (
-            "\\begin{comment}\nkept $z \\begin{equation} y\n\\end{comment}\nTail prose."
-        )
-        tm = TexMask.build(raw, mask_dead=False)
-        assert "kept" in tm.masked
-        assert tm.masked == mask_tex(raw, mask_dead=False)
-        assert tm.math_masked == mask_tex_and_math(raw)
-        assert tm.math_masked.endswith("Tail prose.")
-
     def test_frozen_and_equality_unaffected_by_lazy_cache(self) -> None:
         raw = "Alpha $x+1$ beta."
         a = TexMask.build(raw)

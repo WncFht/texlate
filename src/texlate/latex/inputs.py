@@ -19,9 +19,8 @@ def strip_doc_shell(tex: str) -> str:
     b = BEGIN_DOC_RX.search(masked)
     if not b:
         return tex
-    body = tex[b.end() :]
-    e = END_DOC_RX.search(mask_tex(body))
-    return body[: e.start()] if e else body
+    e = END_DOC_RX.search(masked, b.end())
+    return tex[b.end() : e.start()] if e else tex[b.end() :]
 
 
 def _resolve_dirs(dirs: Sequence[Path | str]) -> list[Path]:

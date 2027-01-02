@@ -14,7 +14,6 @@ from texlate.compile.align import (
     build_alignment,
 )
 from texlate.compile.fix.fixloop import run_fixloop
-from texlate.compile.log.judge import log_died_mid_doc
 from texlate.compile.log.texlog import log_text_of, parse_comp_log
 from texlate.compile.project.layout import inject_anchor_preamble
 from texlate.compile.project.slot_audit import paired_slot_diff
@@ -67,7 +66,7 @@ log = logging.getLogger(__name__)
 
 def _en_died(res: CompRes) -> bool:
     return bool(res.has_pdf) and (
-        bool(log_died_mid_doc(log_text_of(res)))
+        bool(parse_comp_log(res).died_mid_doc)
         or res.killed_signal is not None
         or bool(res.timed_out)
     )
@@ -438,6 +437,7 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
     ph_frag_map: Mapping[str, Mapping[str, str]] | None = None,
 ) -> tuple[Path, Path | None]:
     """在 ``build_dir`` 内生成 ``dual.json`` 并单遍预计算 ``seqpos.json`` 与 ``sentmap.json``。"""
+    _ = zh_dir
     doc: dict[str, Any] = {"version": 1, "documents": {}, "chunks": []}
     en_sha: str | None = None
     zh_sha: str | None = None
@@ -504,7 +504,6 @@ def build_dual_and_seqpos(  # noqa: PLR0913 -- 显式传入双语对齐构建参
                 dual_path,
                 seqpos_path,
                 dual=doc,
-                source_root=zh_dir,
                 known_shas=(en_sha, zh_sha, None),
                 math_entries=eff_maths or None,
                 sent_groups_by_seq=sg_by_seq or None,

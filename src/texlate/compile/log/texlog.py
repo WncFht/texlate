@@ -19,11 +19,11 @@ from texlate.compile.contracts import (
 )
 from texlate.core.fs import safe_is_file, safe_resolve
 from texlate.core.sandbox import (
-    _RUNAWAY_PAGE_MAX,
-    _RUNAWAY_PAGE_RX,
-    _RUNAWAY_VBOX_DENSITY,
-    _RUNAWAY_VBOX_MIN,
-    _RUNAWAY_VBOX_RX,
+    RUNAWAY_PAGE_MAX,
+    RUNAWAY_PAGE_RX,
+    RUNAWAY_VBOX_DENSITY,
+    RUNAWAY_VBOX_MIN,
+    RUNAWAY_VBOX_RX,
 )
 from texlate.core.text import is_cjk_cp
 
@@ -166,16 +166,15 @@ _MISSCHAR_FONT_DONE_RX: Final = re.compile(r"in font\s+\S+")
 _CARET_HEX_RX: Final = re.compile(r"\^{2,3}([0-9a-fA-F]{2,4})")
 _CARET_NAME_RX: Final = re.compile(r"\^{2}(.)", re.DOTALL)
 
-_ENG_GRAPHIC_RX: Final = re.compile(
+_MISSING_GRAPHIC_RX: Final = re.compile(
     r"File `[^']+\.(?:pdf|png|jpg|jpeg|eps|mps|bb)' not found"
     r"|Cannot determine size of graphic|Unknown graphics extension"
-)
-_RUL_GRAPHIC_RX: Final = re.compile(
-    r"File `[^']+\.(?:eps|png|jpg|pdf)' not found|cannot (?:find|open) image",
+    r"|cannot (?:find|open) image",
     re.IGNORECASE,
 )
-_ENG_DEGRADED_RX: Final = re.compile(r"^!.*(?:File|package)[^\n]*not found")
-_RUL_DEGRADED_RX: Final = re.compile(r"^!+ .*not found", re.IGNORECASE)
+_DEGRADED_FILE_RX: Final = re.compile(
+    r"^!.*(?:File|package)[^\n]*not found|^!+ .*not found", re.IGNORECASE
+)
 _OVERFULL_HBOX_RX: Final = re.compile(r"Overfull \\hbox", re.IGNORECASE)
 _OVERFULL_VBOX_RX: Final = re.compile(r"Overfull \\vbox", re.IGNORECASE)
 _FLOAT_BIG_RX: Final = re.compile(r"Float too large for page", re.IGNORECASE)
@@ -373,18 +372,17 @@ def is_runaway_output(text: str) -> bool:
     page_marks = 0
     env = 0
     last = -1
-    for m in _RUNAWAY_PAGE_RX.finditer(text):
+    for m in RUNAWAY_PAGE_RX.finditer(text):
         page_marks += 1
         n = int(m.group(0)[1:-1])
         if n >= last:
             env += 1
             last = n
-            if env >= _RUNAWAY_PAGE_MAX:
+            if env >= RUNAWAY_PAGE_MAX:
                 return True
-    vbox_hits = sum(1 for _m in _RUNAWAY_VBOX_RX.finditer(text))
+    vbox_hits = sum(1 for _m in RUNAWAY_VBOX_RX.finditer(text))
     return (
-        vbox_hits >= _RUNAWAY_VBOX_MIN
-        and vbox_hits > _RUNAWAY_VBOX_DENSITY * page_marks
+        vbox_hits >= RUNAWAY_VBOX_MIN and vbox_hits > RUNAWAY_VBOX_DENSITY * page_marks
     )
 
 
@@ -491,24 +489,6 @@ class LogErrorRecord:
         """错误行上下文文本（8 行，含错误行）。"""
         return "\n".join(self.ctx_block)
 
-    def to_dict(self) -> dict[str, object]:
-        """序列化为一级字典。"""
-        return {
-            "log_line": self.log_line,
-            "head": self.head,
-            "tex_file": self.tex_file,
-            "tex_line": self.tex_line,
-            "ctx_after": list(self.ctx_after),
-            "ctx_block": list(self.ctx_block),
-            "pre": list(self.pre),
-            "post": list(self.post),
-            "stack_before": list(self.stack_before),
-            "stack_after": list(self.stack_after),
-            "popped_before": list(self.popped_before),
-            "popped_after": list(self.popped_after),
-            "eof_file": self.eof_file,
-        }
-
 
 @dataclass(slots=True)
 class WarningSummary:
@@ -522,29 +502,23 @@ class WarningSummary:
     cjk_missing: int = 0
     sys_hits: list[str] = field(default_factory=list)
     engine_hits: list[str] = field(default_factory=list)
-    rules_hits: list[str] = field(default_factory=list)
     kinds: set[WarningKind] = field(default_factory=set)
     misschar_sweep: int = 0
     misschar_nullfont: int = 0
     misschar_gate: int = 0
 
-    def to_dict(self) -> dict[str, object]:
-        """序列化为一级字典。"""
-        return {
-            "total": self.total,
-            "by_class": dict(self.by_class),
-            "samples": {k: list(v) for k, v in self.samples.items()},
-            "hits": {k: [dict(h) for h in v] for k, v in self.hits.items()},
-            "redlines": list(self.redlines),
-            "cjk_missing": self.cjk_missing,
-            "sys_hits": list(self.sys_hits),
-            "engine_hits": list(self.engine_hits),
-            "rules_hits": list(self.rules_hits),
-            "kinds": sorted(k.value for k in self.kinds),
-            "misschar_sweep": self.misschar_sweep,
-            "misschar_nullfont": self.misschar_nullfont,
-            "misschar_gate": self.misschar_gate,
-        }
+    @property
+    def rules_hits(self) -> list[str]:
+        """由 ``kinds`` 单源投影的规则层告警视图（兼容 ``bench/``）。"""
+        return [
+            name
+            for kind, name in _RULES_HIT_ORDER
+            if kind in self.kinds
+            or (
+                kind is WarningKind.INVALID_UTF8
+                and WarningKind.FFFD_GLYPH in self.kinds
+            )
+        ]
 
 
 @dataclass(slots=True)
@@ -637,21 +611,6 @@ class ParsedLog:
             "cjk_missing": ws.cjk_missing,
         }
 
-    def to_dict(self) -> dict[str, object]:
-        """序列化为一级字典。"""
-        return {
-            "ok": self.ok,
-            "n_errors": self.n_errors,
-            "first_error": self.first_error.to_dict() if self.first_error else None,
-            "errors": [e.to_dict() for e in self.errors],
-            "warnings": self.warnings.to_dict(),
-            "tail": list(self.tail),
-            "engine_banner": self.engine_banner,
-            "log_missing": self.log_missing,
-            "died_mid_doc": self.died_mid_doc,
-            "runaway_output": self.runaway_output,
-        }
-
 
 @dataclass(slots=True)
 class _PassState:
@@ -662,10 +621,6 @@ class _PassState:
     seen_sys: set[str] = field(default_factory=set)
     utf8_proj: bool = False
     utf8_sys: set[str] = field(default_factory=set)
-    eng_graphic: bool = False
-    rul_graphic: bool = False
-    eng_degraded: bool = False
-    rul_degraded: bool = False
     gate_raw: int = 0
     nullfont_hits: int = 0
     sweep_hits: int = 0
@@ -771,16 +726,16 @@ def _process_misschar_line(
 
 def _scan_runaway_line(ln: str, state: _PassState) -> None:
     if "[" in ln:
-        for m in _RUNAWAY_PAGE_RX.finditer(ln):
+        for m in RUNAWAY_PAGE_RX.finditer(ln):
             state.page_marks += 1
             n = int(m.group(0)[1:-1])
             if n >= state.page_last:
                 state.page_env += 1
                 state.page_last = n
-                if state.page_env >= _RUNAWAY_PAGE_MAX:
+                if state.page_env >= RUNAWAY_PAGE_MAX:
                     state.runaway = True
     if "\\vbox" in ln and "\\output" in ln:
-        state.vbox_hits += sum(1 for _m in _RUNAWAY_VBOX_RX.finditer(ln))
+        state.vbox_hits += sum(1 for _m in RUNAWAY_VBOX_RX.finditer(ln))
 
 
 _SIGNAL_CHECKS: Final[tuple[tuple[str, re.Pattern[str], WarningKind], ...]] = (
@@ -796,13 +751,10 @@ def _scan_signal_line(ln: str, ln_low: str, state: _PassState) -> None:
     ws = state.ws
     if state.died_mid_doc is None and (dm := _DIED_MID_DOC_RX.search(ln)) is not None:
         state.died_mid_doc = dm.group(0)
-    if "not found" in ln_low or "graphic" in ln_low or "image" in ln_low:
-        if _ENG_GRAPHIC_RX.search(ln):
-            state.eng_graphic = True
-            ws.kinds.add(WarningKind.MISSING_GRAPHIC)
-        if _RUL_GRAPHIC_RX.search(ln):
-            state.rul_graphic = True
-            ws.kinds.add(WarningKind.MISSING_GRAPHIC)
+    if (
+        "not found" in ln_low or "graphic" in ln_low or "image" in ln_low
+    ) and _MISSING_GRAPHIC_RX.search(ln):
+        ws.kinds.add(WarningKind.MISSING_GRAPHIC)
     for needle, rx, kind in _SIGNAL_CHECKS:
         if needle in ln_low and rx.search(ln):
             ws.kinds.add(kind)
@@ -942,7 +894,18 @@ def _build_error_record(  # noqa: PLR0913 -- 单条错误记录字段组装
     )
 
 
+_ENGINE_HIT_ORDER: Final[tuple[tuple[WarningKind, str], ...]] = (
+    (WarningKind.INVALID_UTF8, "invalid_utf8"),
+    (WarningKind.FFFD_GLYPH, "fffd_glyph"),
+    (WarningKind.MISSING_CHAR, "missing_chars"),
+    (WarningKind.MISSING_GRAPHIC, "missing_graphic"),
+    (WarningKind.DEGRADED_FILE, "degraded_file"),
+)
 _RULES_HIT_ORDER: Final[tuple[tuple[WarningKind, str], ...]] = (
+    (WarningKind.INVALID_UTF8, "invalid_utf8"),
+    (WarningKind.MISSING_CHAR, "missing_char"),
+    (WarningKind.MISSING_GRAPHIC, "missing_graphic"),
+    (WarningKind.DEGRADED_FILE, "degraded_file"),
     (WarningKind.OVERFULL_HBOX, "overfull_hbox"),
     (WarningKind.FLOAT_TOO_LARGE, "float_too_large"),
     (WarningKind.UNDEF_REF, "undef_ref_warn"),
@@ -953,28 +916,7 @@ _RULES_HIT_ORDER: Final[tuple[tuple[WarningKind, str], ...]] = (
 
 def _finalize_hits(state: _PassState) -> None:
     ws = state.ws
-    ws.engine_hits.extend(
-        name
-        for flag, name in (
-            (state.utf8_proj, "invalid_utf8"),
-            (WarningKind.FFFD_GLYPH in ws.kinds, "fffd_glyph"),
-            (ws.misschar_gate > 0, "missing_chars"),
-            (state.eng_graphic, "missing_graphic"),
-            (state.eng_degraded, "degraded_file"),
-        )
-        if flag
-    )
-    ws.rules_hits.extend(
-        name
-        for flag, name in (
-            (state.utf8_proj or WarningKind.FFFD_GLYPH in ws.kinds, "invalid_utf8"),
-            (ws.misschar_gate > 0, "missing_char"),
-            (state.rul_graphic, "missing_graphic"),
-            (state.rul_degraded, "degraded_file"),
-        )
-        if flag
-    )
-    ws.rules_hits.extend(name for kind, name in _RULES_HIT_ORDER if kind in ws.kinds)
+    ws.engine_hits.extend(name for kind, name in _ENGINE_HIT_ORDER if kind in ws.kinds)
 
 
 def _finalize_pass(state: _PassState) -> None:
@@ -991,26 +933,20 @@ def _finalize_pass(state: _PassState) -> None:
     for flag, kind in (
         (state.utf8_proj, WarningKind.INVALID_UTF8),
         (ws.misschar_gate > 0, WarningKind.MISSING_CHAR),
-        (state.eng_graphic or state.rul_graphic, WarningKind.MISSING_GRAPHIC),
-        (state.eng_degraded or state.rul_degraded, WarningKind.DEGRADED_FILE),
     ):
         if flag:
             ws.kinds.add(kind)
     _finalize_hits(state)
     if (
         not state.runaway
-        and state.vbox_hits >= _RUNAWAY_VBOX_MIN
-        and state.vbox_hits > _RUNAWAY_VBOX_DENSITY * state.page_marks
+        and state.vbox_hits >= RUNAWAY_VBOX_MIN
+        and state.vbox_hits > RUNAWAY_VBOX_DENSITY * state.page_marks
     ):
         state.runaway = True
 
 
 def _record_degraded(ln: str, state: _PassState) -> None:
-    if _ENG_DEGRADED_RX.search(ln):
-        state.eng_degraded = True
-        state.ws.kinds.add(WarningKind.DEGRADED_FILE)
-    if _RUL_DEGRADED_RX.search(ln):
-        state.rul_degraded = True
+    if _DEGRADED_FILE_RX.search(ln):
         state.ws.kinds.add(WarningKind.DEGRADED_FILE)
 
 

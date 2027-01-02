@@ -27,16 +27,14 @@ from texlate.latex.tables import (
     DIMEN_TAIL_KIND,
     FILENAME_CHARS,
     IMPORT2_CMDS,
-    INPUT_SCAN_CMDS,
+    INPUT_CMDS,
     MAX_GEN,
     PAIR_BLOCK_ALL,
     PAIR_BLOCK_CMDS,
     PROTECT_BLOCK_NAMES,
     PROTECT_NAMES,
-    REGISTRY,
     TRANSPARENT_HEAD_SPEC,
     TRANSPARENT_NAMES,
-    CmdFlags,
     looks_like_colspec,
 )
 
@@ -62,14 +60,17 @@ from .util import (
     _ENV_CS,
     _GRP_FLOW_TAGS,
     _GRP_SCAN_CAP,
+    _HYPERREF_BRACE_SPEC,
     _MATH_CLOSE_CS,
     _MATH_OPEN_CS,
     _MATH_TEXTARG,
     _PROTECT_TYP,
+    _STAR_SPEC,
     _VERB_LIKE,
     _accent_cs,
     _cat_surf,
     _cite_ref_type,
+    _cmd_site_flag,
     _env_mand_count,
     _env_ph_type,
     _hyperref_brace_split,
@@ -86,24 +87,6 @@ if TYPE_CHECKING:
     from texlate.latex.tables import EnvEntry
 
 _FRONT_ARG_NAMES = frozenset({"title", "author", "abstract", "abst"})
-_STAR_SPEC = compile_xparse("s")
-_HYPERREF_BRACE_SPEC = compile_xparse("mmmm")
-
-
-def _build_cs_site_flags() -> dict[str, SiteFlags]:
-    out: dict[str, SiteFlags] = {}
-    for flag, site in (
-        (CmdFlags.SOUL, SiteFlags.IN_SOUL_CS),
-        (CmdFlags.NONTEXT_MARK, SiteFlags.IN_NONTEXT_CS),
-        (CmdFlags.MOVING_CTX, SiteFlags.IN_MOVING_CTX),
-    ):
-        for name in REGISTRY.cmds_with(flag):
-            key = name.rstrip("*").lower()
-            out[key] = out.get(key, SiteFlags.NONE) | site
-    return out
-
-
-_CS_SITE_FLAG: dict[str, SiteFlags] = _build_cs_site_flags()
 
 
 class _Dispatch(_Scanners):
@@ -214,7 +197,7 @@ class _Dispatch(_Scanners):
                 self._preamble_tok(t, cur)
                 continue
             self._dispatch(t, cur)
-            cur.commit(0)
+            cur.commit()
         self._close_group()
         cur.sync()
         if files and not self.in_arg and not self.mined:
@@ -243,8 +226,8 @@ class _Dispatch(_Scanners):
                 t.text in self.state.front_matter
                 or (t.text == "abst" and "abstract" in self.state.front_matter)
             )
-            and self._preamble_chunk_arg(t, cur, t.text)
         ):
+            self._preamble_chunk_arg(t, cur, t.text)
             return
         if t.gen > 0:
             if t.origin is not None:
@@ -357,8 +340,8 @@ class _Dispatch(_Scanners):
             name = t.text
             if self._in_env_args and self._env_arg_depth == 0:
                 self._in_env_args = False
-            self._pending_cs_flag = SiteFlags.NONE
-            self._pending_opt_depth = 0
+            if self._pending_opt_depth == 0:
+                self._pending_cs_flag = SiteFlags.NONE
             if name in _VERB_LIKE:
                 if not self._scan_verb(self, t, cur):
                     self._rappend_tok(t)
@@ -386,7 +369,7 @@ class _Dispatch(_Scanners):
             if name == "href":
                 self._handle_href_stream(self, t, cur)
                 return
-            if name in INPUT_SCAN_CMDS:
+            if name in INPUT_CMDS:
                 self._handle_input_stream(self, t, cur, name)
                 return
             if name in CHUNK_ARG_NAMES:
@@ -399,9 +382,7 @@ class _Dispatch(_Scanners):
                 hit = self._try_head_spec(t, cur, fid, b, name)
                 if hit is not None:
                     self._cover_ph(fid, hit, PhType.CMD, gap=t)
-                    self._pending_cs_flag = _CS_SITE_FLAG.get(
-                        name.rstrip("*").lower(), SiteFlags.NONE
-                    )
+                    self._pending_cs_flag = _cmd_site_flag(name)
                 else:
                     self._rappend_tok(t)
                 return
@@ -410,17 +391,13 @@ class _Dispatch(_Scanners):
                 if end is not None:
                     self._cover_ph(fid, end, PhType.CMD, gap=t)
                 elif name == "hbox":
-                    self._pending_cs_flag = _CS_SITE_FLAG.get(
-                        name.rstrip("*").lower(), SiteFlags.NONE
-                    )
+                    self._pending_cs_flag = _cmd_site_flag(name)
                     self._rappend_tok(t)
                 else:
                     self._handle_unknown_stream(self, t, cur, name)
                 return
             if name in TRANSPARENT_NAMES:
-                self._pending_cs_flag = _CS_SITE_FLAG.get(
-                    name.rstrip("*").lower(), SiteFlags.NONE
-                )
+                self._pending_cs_flag = _cmd_site_flag(name)
                 self._rappend_tok(t)
                 return
             if name in BOUNDARY_NAMES:
@@ -1001,7 +978,7 @@ class _ExpandRunner(_Scanners):
                     self._ph(PhType.COND, _surfs([t, *advance_slice_from(cur, m0)])),
                 )
                 continue
-            if name in INPUT_SCAN_CMDS:
+            if name in INPUT_CMDS:
                 m0 = cur.mark()
                 x = _skip_spaces_cursor(cur)
                 if (

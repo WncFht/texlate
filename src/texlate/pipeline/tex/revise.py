@@ -72,6 +72,7 @@ async def compile_and_align_revision(  # noqa: PLR0913 -- 编排残英清扫、l
     en_attempted: bool = False,
     en_prefetch_task: asyncio.Task[tuple[Path | None, set[str]]] | None = None,
     file_math_starts: Mapping[str, tuple[int, int]] | None = None,
+    file_math_maps: Mapping[str, Mapping[tuple[int, str], int]] | None = None,
     math_entries: Sequence[tuple[int, int, str, int, str]] | None = None,
     ph_frag_map: Mapping[str, Mapping[str, str]] | None = None,
 ) -> RunResult:
@@ -207,6 +208,7 @@ async def compile_and_align_revision(  # noqa: PLR0913 -- 编排残英清扫、l
         en_attempted=en_attempted,
         en_prefetch_task=en_prefetch_task,
         file_math_starts=file_math_starts,
+        file_math_maps=file_math_maps,
         math_entries=math_entries,
         ph_frag_map=ph_frag_map,
     )

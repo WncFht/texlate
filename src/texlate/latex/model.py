@@ -7,12 +7,10 @@ from enum import Enum, IntFlag, auto
 from typing import TYPE_CHECKING
 
 from texlate.latex.chars import (  # noqa: F401 -- re-export
-    has_par_break,
     match_brace,
     match_bracket,
     read_cmd_name,
     ws_skip,
-    ws_skip_arg,
 )
 from texlate.latex.tables import ARG_TRANSPARENT_ENVS
 
@@ -42,7 +40,7 @@ class PieceKind(Enum):
 
 
 class SiteFlags(IntFlag):
-    """物理源码位点确定的 7 位上下文掩码（由 Segmenter O(1) 写入）。"""
+    """物理源码位点确定的 6 位上下文掩码（由 Segmenter O(1) 写入）。"""
 
     NONE = 0
     IN_PREAMBLE = 1 << 0
@@ -51,7 +49,6 @@ class SiteFlags(IntFlag):
     IN_SOUL_CS = 1 << 3
     IN_NONTEXT_CS = 1 << 4
     IN_MOVING_CTX = 1 << 5
-    IN_MATH = 1 << 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,9 +115,7 @@ class MacroKind(Enum):
 
     ENV_BEGIN = auto()
     ENV_END = auto()
-    OPAQUE = auto()
     TRANSPARENT = auto()
-    LITERAL = auto()
 
 
 @dataclass(slots=True)

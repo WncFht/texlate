@@ -35,7 +35,7 @@ from texlate.latex.tables import (
     DIMEN_TAIL_KIND,
     FONT_SWITCHES,
     INLINE_LITERAL_CMDS,
-    INPUT_SCAN_CMDS,
+    INPUT_CMDS,
     PAIR_BLOCK_ALL,
     PROTECT_BLOCK_NAMES,
     PROTECT_NAMES,
@@ -46,7 +46,7 @@ from texlate.latex.tables import (
 
 _UNIVERSE = frozenset(
     PROTECT_NAMES
-    | INPUT_SCAN_CMDS
+    | INPUT_CMDS
     | CHUNK_ARG_NAMES
     | PROTECT_BLOCK_NAMES
     | set(TRANSPARENT_HEAD_SPEC)

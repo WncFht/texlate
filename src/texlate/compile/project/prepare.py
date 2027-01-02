@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from texlate.compile.contracts import TEX_SOURCE_SUFFIXES, apply_edits, visible_tex
+from texlate.compile.contracts import TEX_SOURCE_SUFFIXES, visible_tex
 from texlate.compile.project.latex209 import upgrade_209
 from texlate.compile.project.transcode import (
     AUX_BIB_SUFFIXES,
@@ -26,7 +26,7 @@ from texlate.compile.project.transcode import (
 from texlate.core.encoding import decode_tex, decode_tex_with
 from texlate.core.fs import is_tar_disguised, safe_is_file, safe_resolve
 from texlate.core.texscan import CMD_BOUNDARY, TexMask, iter_input_args
-from texlate.core.text import apply_edits as _splice_edits
+from texlate.core.text import apply_edits
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -248,7 +248,7 @@ def normalize_comment_terminators(text: str) -> str:
         (m.start(), m.end(), r"\end{comment}")
         for m in re.finditer(r"(?m)^[ \t]*(\\end\s*\{comment\})[ \t]+(?=\r?$)", visible)
     ]
-    return apply_edits(text, edits)
+    return apply_edits(text, edits, preserve_lines=True)
 
 
 def _float_pos_edits(visible: str) -> list[tuple[int, int, str]]:
@@ -268,7 +268,9 @@ def _float_pos_edits(visible: str) -> list[tuple[int, int, str]]:
 
 def normalize_float_positions(text: str) -> str:
     r"""清 float ``[!htbpX]`` 非法定位字符。"""
-    return apply_edits(text, _float_pos_edits(TexMask.build(text).masked))
+    return apply_edits(
+        text, _float_pos_edits(TexMask.build(text).masked), preserve_lines=True
+    )
 
 
 def _manual_hyphen_edits(text: str, visible: str) -> list[tuple[int, int, str]]:
@@ -286,7 +288,11 @@ def _manual_hyphen_edits(text: str, visible: str) -> list[tuple[int, int, str]]:
 
 def normalize_manual_hyphens(text: str) -> str:
     r"""还原散文手工断词 ``sphe\-ri\-cal`` → ``spherical``（豁免 ``tabbing``）。"""
-    return apply_edits(text, _manual_hyphen_edits(text, TexMask.build(text).masked))
+    return apply_edits(
+        text,
+        _manual_hyphen_edits(text, TexMask.build(text).masked),
+        preserve_lines=True,
+    )
 
 
 def _inputenc_edits(visible: str) -> list[tuple[int, int, str]]:
@@ -299,7 +305,9 @@ def _inputenc_edits(visible: str) -> list[tuple[int, int, str]]:
 
 def unify_inputenc_utf8(text: str) -> str:
     r"""将 ``\usepackage[latin1|cp1252|...]{inputenc}`` 统一为 ``[utf8]{inputenc}``。"""
-    return apply_edits(text, _inputenc_edits(TexMask.build(text).masked))
+    return apply_edits(
+        text, _inputenc_edits(TexMask.build(text).masked), preserve_lines=True
+    )
 
 
 def _rewrite_opt_list(
@@ -415,7 +423,7 @@ def rewrite_driver_options(  # noqa: PLR0913 -- 参数化覆盖四处驱动选�
     )
     if not edits:
         return text, 0
-    return apply_edits(text, edits), len(edits)
+    return apply_edits(text, edits, preserve_lines=True), len(edits)
 
 
 def strip_dvi_driver_options(text: str) -> str:
@@ -441,14 +449,16 @@ def sanitize_tex_hygiene(text: str) -> str:
         )
     )
     if edits:
-        text = apply_edits(text, edits)
+        text = apply_edits(text, edits, preserve_lines=True)
         if r"\-" not in text:
             return text
         vis = TexMask.build(text).masked
     elif r"\-" not in text:
         return text
     hyphen_edits = _manual_hyphen_edits(text, vis)
-    return apply_edits(text, hyphen_edits) if hyphen_edits else text
+    return (
+        apply_edits(text, hyphen_edits, preserve_lines=True) if hyphen_edits else text
+    )
 
 
 # ================================================================ bundled .bbl
@@ -527,7 +537,7 @@ def _apply_rebase_edits(
         f"{path.relative_to(root)}:{text.count(chr(10), 0, start) + 1}"
         for start, _end, _rel in sorted(edits, reverse=True)
     ]
-    text = _splice_edits(text, edits)
+    text = apply_edits(text, edits)
     try:
         path.write_text(text, encoding="utf-8", newline="")
     except OSError:

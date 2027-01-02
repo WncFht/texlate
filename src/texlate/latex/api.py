@@ -56,7 +56,6 @@ def parse_file(
 
 RTX_TEX_SUFFIX: Final = ".rtx.tex"
 CODE_TEX_SUFFIX: Final = ".code.tex"
-NAME_GATED_TEX_SUFFIXES: Final = (RTX_TEX_SUFFIX, CODE_TEX_SUFFIX)
 
 
 @dataclass(slots=True)

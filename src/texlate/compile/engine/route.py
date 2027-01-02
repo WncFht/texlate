@@ -95,7 +95,6 @@ class RouteDecision:
     engines: tuple[str, ...]
     reasons: tuple[str, ...] = ()
     requires_xetex: bool = False
-    reject: str | None = None
 
 
 def route_project(

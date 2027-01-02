@@ -10,6 +10,7 @@ from texlate.compile.fix.helpers import (
     _ok,
     _res,
     live_matches,
+    rel_to_wdir,
     rewrite_tree,
     source_contains,
 )
@@ -116,10 +117,7 @@ def option_clash_loadopt_strip(
         if n > 0:
             ctx.write(f, new_t)
             total += n
-            try:
-                touched.append(f.relative_to(ctx.wdir).as_posix())
-            except ValueError:
-                touched.append(f.name)
+            touched.append(rel_to_wdir(ctx, f))
     return _res(total > 0, f"stripped driver opts of {payload} in {', '.join(touched)}")
 
 

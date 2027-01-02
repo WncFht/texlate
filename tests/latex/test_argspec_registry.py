@@ -169,10 +169,7 @@ def test_registry_semantics_and_fallback_whitelist() -> None:
     assert (cref_flags & (CmdFlags.REF | CmdFlags.NONTEXT_MARK)) == (
         CmdFlags.REF | CmdFlags.NONTEXT_MARK
     )
-    assert EnvFlags.VERB_BODY not in REGISTRY.lookup_env("listing").flags  # type: ignore[union-attr]
-    assert REGISTRY.envs_with(EnvFlags.VERB_BODY) <= REGISTRY.envs_with(
-        EnvFlags.OPAQUE_BODY
-    )
+    assert EnvFlags.OPAQUE_BODY not in REGISTRY.lookup_env("listing").flags  # type: ignore[union-attr]
     for dropped in ("promptbox", "samplebox", "notationbox", "takeawaybox"):
         assert REGISTRY.lookup_env(dropped) is None
     assert REGISTRY.lookup_cmd("setkeys").spec[2].ident_kind is SlotIdentKind.STRICT  # type: ignore[union-attr]
@@ -275,17 +272,17 @@ def test_gullet_embel_delims_and_decl_rejections() -> None:
 
 def test_tex_params_validation_and_hash_folding() -> None:
     r"""F3：``\def`` 参数顺序校验、``#{`` 强制 ``{`` 与连续 ``#`` 游程折半。"""
-    tp = compile_tex_params(list(Mouth("#1:#2#{", -1)), has_brace=True)
+    tp = compile_tex_params(list(Mouth("#1:#2#{", -1)))
     assert tp is not None
     assert [(p.kind, p.brace_after) for p in tp] == [
         (ParamKind.UNTIL, False),
         (ParamKind.UNTIL_GROUP, False),
     ]
-    tp0 = compile_tex_params(list(Mouth("#{", -1)), has_brace=True)
+    tp0 = compile_tex_params(list(Mouth("#{", -1)))
     assert tp0 is not None
     assert [(p.kind, p.brace_after) for p in tp0] == [(ParamKind.LITERAL, True)]
     for bad in ("#2#1", "#0", "#1#3", "#1#{#2", "##"):
-        assert compile_tex_params(list(Mouth(bad, -1)), has_brace=True) is None, bad
+        assert compile_tex_params(list(Mouth(bad, -1))) is None, bad
 
     assert "a:{x}" in _expand("\\def\\a#1:{#1:}\\a a:{x}")
     assert "pre p{x}" in _expand("\\def\\b#1#{pre #1}\\b p{x}")

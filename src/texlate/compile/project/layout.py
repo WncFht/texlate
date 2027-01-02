@@ -5,12 +5,13 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from texlate.compile.contracts import apply_edits, group_end, visible_tex
+from texlate.compile.contracts import group_end, visible_tex
 from texlate.compile.project.graph import MAIN_TEX_SUFFIXES, ProjectGraph
 from texlate.compile.project.preamble import Anchor, PreamblePatcher
 from texlate.compile.project.prepare import iter_project_files, read_tex_safe
-from texlate.core.texscan import needs_seam_space
-from texlate.latex.model import ws_skip
+from texlate.core.texscan import ENV_TOKEN_RX, needs_seam_space
+from texlate.core.text import apply_edits
+from texlate.latex.chars import ws_skip
 from texlate.latex.tables import REGISTRY, EnvFlags
 
 if TYPE_CHECKING:
@@ -231,7 +232,6 @@ _WRAP_BEGIN_RX: Final = re.compile(
     )
     + r")\}"
 )
-_ENV_TOKEN_RX: Final = re.compile(r"\\(begin|end)\s*\{([^}\s]+)\}")
 _WRAP_CAPTYPE: Final = {"wrapfigure": "figure", "wraptable": "table"}
 _ZERO_DIM_RX: Final = re.compile(r"0*(?:\.0*)?\s*[a-z]{0,2}", re.IGNORECASE)
 
@@ -374,7 +374,7 @@ def demote_wrapfloats_text(tex: str) -> tuple[str, int]:
     stack: list[str] = []
     pending: dict[int, _WrapRec] = {}
     n_demoted = 0
-    for m in _ENV_TOKEN_RX.finditer(vis):
+    for m in ENV_TOKEN_RX.finditer(vis):
         tag, name = m.group(1), m.group(2)
         if tag == "begin":
             wm = _WRAP_BEGIN_RX.fullmatch(m.group(0))
@@ -406,7 +406,7 @@ def demote_wrapfloats_text(tex: str) -> tuple[str, int]:
             _pop_to(stack, pending, name)
     if not edits:
         return tex, 0
-    return apply_edits(tex, edits), n_demoted
+    return apply_edits(tex, edits, preserve_lines=True), n_demoted
 
 
 _WRAP_STATIC_PLACEMENTS: Final = frozenset({"r", "l", "i", "o"})
@@ -416,7 +416,7 @@ def float_wrapfloats_text(tex: str) -> tuple[str, int]:
     r"""将 ``wrapfigure``/``wraptable``/``wrapfloat`` 小写定位升为大写浮动定位。"""
     vis = visible_tex(tex)
     edits: list[tuple[int, int, str]] = []
-    for m in _ENV_TOKEN_RX.finditer(vis):
+    for m in ENV_TOKEN_RX.finditer(vis):
         if m.group(1) != "begin" or not _WRAP_BEGIN_RX.fullmatch(m.group(0)):
             continue
         name = m.group(2)
@@ -436,7 +436,7 @@ def float_wrapfloats_text(tex: str) -> tuple[str, int]:
             edits.append((i + 1, end - 1, inner.replace(stripped, stripped.upper(), 1)))
     if not edits:
         return tex, 0
-    return apply_edits(tex, edits), len(edits)
+    return apply_edits(tex, edits, preserve_lines=True), len(edits)
 
 
 def float_wrapfloats(root: Path) -> int:

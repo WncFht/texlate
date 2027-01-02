@@ -35,6 +35,11 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
 __all__ = [
+    "RUNAWAY_PAGE_MAX",
+    "RUNAWAY_PAGE_RX",
+    "RUNAWAY_VBOX_DENSITY",
+    "RUNAWAY_VBOX_MIN",
+    "RUNAWAY_VBOX_RX",
     "child_env",
     "find_tool",
     "isolated_bwrap_wrap",
@@ -93,27 +98,27 @@ def _rlimit_preexec(timeout: float) -> Callable[[], None] | None:
 
 
 #: ``Overfull \vbox ... while \output is active`` —— 输出例程死循环标记。
-_RUNAWAY_VBOX_RX: Final = re.compile(r"Overfull \\vbox[^\n]*while \\output is active")
-_RUNAWAY_VBOX_MIN: Final = 30
-_RUNAWAY_PAGE_RX: Final = re.compile(r"\[\d+\]")
-_RUNAWAY_PAGE_MAX: Final = 10_000
-_RUNAWAY_VBOX_DENSITY: Final = 4
+RUNAWAY_VBOX_RX: Final = re.compile(r"Overfull \\vbox[^\n]*while \\output is active")
+RUNAWAY_VBOX_MIN: Final = 30
+RUNAWAY_PAGE_RX: Final = re.compile(r"\[\d+\]")
+RUNAWAY_PAGE_MAX: Final = 10_000
+RUNAWAY_VBOX_DENSITY: Final = 4
 _CANCEL_POLL_S = 0.5
 _READ_CHUNK = 65536
 _SENTRY_TAIL_CAP: Final = 65536
 _SENTRY_KEEP: Final = 4096
-_PAGE_MARK_RX: Final = re.compile(_RUNAWAY_PAGE_RX.pattern.encode())
+_PAGE_MARK_RX: Final = re.compile(RUNAWAY_PAGE_RX.pattern.encode())
 
 
 class _RunawaySentry:
     r"""``\output`` 暴走活哨：drain 流片喂入、行界扫描，双分支越阈即报。"""
 
     def __init__(self) -> None:
-        self._vbox_rx = re.compile(_RUNAWAY_VBOX_RX.pattern.encode())
+        self._vbox_rx = re.compile(RUNAWAY_VBOX_RX.pattern.encode())
         self._page_rx = _PAGE_MARK_RX
-        self._vbox_min = _RUNAWAY_VBOX_MIN
-        self._vbox_density = _RUNAWAY_VBOX_DENSITY
-        self._page_max = _RUNAWAY_PAGE_MAX
+        self._vbox_min = RUNAWAY_VBOX_MIN
+        self._vbox_density = RUNAWAY_VBOX_DENSITY
+        self._page_max = RUNAWAY_PAGE_MAX
         self._vbox_hits = 0
         self._page_marks = 0
         self._page_env = 0

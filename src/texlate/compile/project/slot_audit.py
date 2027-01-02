@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CS_SCAN_RX",
+    "EXTRA_OPT_SLOT_KINDS",
     "SlotHit",
     "balanced_span",
     "iter_slot_hits",
@@ -56,6 +57,7 @@ _NON_CITE_SFX: Final = (
     "skip",
 )
 _SLOT_MAX: Final = 20
+EXTRA_OPT_SLOT_KINDS: Final[frozenset[str]] = frozenset({"refx", "gls", "cite", "path"})
 _KEYLIST_KINDS: Final = frozenset(
     e.slot_kind
     for e in REGISTRY.commands.values()
@@ -287,7 +289,7 @@ def iter_slot_hits(src: str, *, view: str | None = None) -> Iterator[SlotHit]:  
                     entry.spec,
                     _SLOT_SPECS[name][1],
                     entry.slot_kind,
-                    allow_extra_opts=entry.slot_kind in ("path", "cite"),
+                    allow_extra_opts=entry.slot_kind in EXTRA_OPT_SLOT_KINDS,
                 )
         elif _UNKNOWN_CITE_RX.fullmatch(name) and not name.lower().endswith(
             _NON_CITE_SFX

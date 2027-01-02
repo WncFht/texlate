@@ -14,11 +14,7 @@ from texlate.core.encoding import (
     sniff_tex_encoding,
 )
 from texlate.core.texscan import (
-    AUX_CITEKEY_RE,
-    BIBITEM_KEY_RE,
-    CITE_FAMILY_RE,
     END_DOC_RX,
-    LOADER_CMDS,
     cs_events_spans,
     mask_comments,
     mask_tex,
@@ -188,38 +184,3 @@ def test_end_doc_rx_mirror_begin() -> None:
     assert END_DOC_RX.search("\\end {document}")
     assert not END_DOC_RX.search("\\end{documentx}")
     assert not END_DOC_RX.search("end{document}")
-
-
-def test_loader_cmds_membership() -> None:
-    """加载命令名集 = 各站并集钉死；文档声明族（``DOCCLASS_NAMES``）不在列。"""
-    assert (
-        frozenset(
-            {
-                "usepackage",
-                "RequirePackage",
-                "RequirePackageWithOptions",
-                "LoadClass",
-                "LoadClassWithOptions",
-                "PassOptionsToPackage",
-                "PassOptionsToClass",
-            }
-        )
-        == LOADER_CMDS
-    )
-    assert not (LOADER_CMDS & {"documentclass", "documentstyle"})
-
-
-def test_cite_leaf_regexes() -> None:
-    """键表抽取正则行为面——facade 导出直测（旧 ``_builtins_bib`` 私有表同形）。"""
-    m = CITE_FAMILY_RE.search(r"see \citet[§2]{foo&a,b_2} and \cite{c3}")
-    assert m is not None
-    assert m.group(1) == "foo&a,b_2"
-    m = BIBITEM_KEY_RE.search(r"\bibitem[label]{key_1}")
-    assert m is not None
-    assert m.group(1) == "key_1"
-    m = AUX_CITEKEY_RE.search(r"\bibcite{k1}{1}")
-    assert m is not None
-    assert m.group(1) == "k1"
-    m = AUX_CITEKEY_RE.search(r"\citation{a,b}")
-    assert m is not None
-    assert m.group(1) == "a,b"

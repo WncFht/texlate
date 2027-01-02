@@ -372,7 +372,7 @@ def test_fallback_translator_forwards_reasoning_effort() -> None:
 def test_should_prefetch_en_routes_by_engine_and_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``_should_prefetch_en`` 仅依 ``is_share_import``/``route.reject``/``route.engines`` 判定。"""
+    """``_should_prefetch_en`` 仅依 ``is_share_import``/``route.engines`` 判定。"""
     runner, _store, _tid, _row, _tdir = _seed_upload_task(tmp_path)
     route = RouteDecision(engines=("hjfy-pdflatex",))
     assert (
@@ -391,7 +391,7 @@ def test_should_prefetch_en_routes_by_engine_and_mode(
         runner_tex._should_prefetch_en(  # noqa: SLF001
             runner,
             is_share_import=False,
-            route=RouteDecision(engines=("hjfy-pdflatex",), reject="unsupported"),
+            route=RouteDecision(engines=()),
         )
         is False
     )

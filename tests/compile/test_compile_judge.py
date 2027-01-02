@@ -12,7 +12,8 @@ import pytest
 from conftest import make_comp_res as _res
 
 from texlate.compile.engine import CompRes
-from texlate.compile.log.judge import judge, log_died_mid_doc
+from texlate.compile.log.judge import judge
+from texlate.compile.log.texlog import parse_log_text
 
 
 # ---------------------------------------------------------------- judge
@@ -201,19 +202,24 @@ def test_judge_dead_glyphs_below_min(
 
 def test_log_died_mid_doc_lexemes() -> None:
     """taxonomy ``emergency`` 词族逐词命中 + 干净 log（含 ``Output written``）不回。"""
-    assert log_died_mid_doc("x\n! Emergency stop.\n") == "Emergency stop"
+    assert parse_log_text("x\n! Emergency stop.\n").died_mid_doc == "Emergency stop"
     assert (
-        log_died_mid_doc("!  Fatal error occurred, no output PDF produced!\n")
+        parse_log_text(
+            "!  Fatal error occurred, no output PDF produced!\n"
+        ).died_mid_doc
         == "Fatal error"
     )
-    assert log_died_mid_doc("!  cannot \\read from x\n") == "cannot \\read"
-    assert log_died_mid_doc("job aborted, file error\n") == "job aborted"
+    assert parse_log_text("!  cannot \\read from x\n").died_mid_doc == "cannot \\read"
+    assert parse_log_text("job aborted, file error\n").died_mid_doc == "job aborted"
     # errorlimit 硬顶中止（e116:100 错强停 35 页残件、无 Emergency 词素）
     assert (
-        log_died_mid_doc("(That makes 100 errors; please try again.)\n")
+        parse_log_text("(That makes 100 errors; please try again.)\n").died_mid_doc
         == "makes 100 errors"
     )
-    assert log_died_mid_doc("all good\nOutput written on main.pdf (1 page).\n") is None
+    assert (
+        parse_log_text("all good\nOutput written on main.pdf (1 page).\n").died_mid_doc
+        is None
+    )
 
 
 # ---------------------------------------------------------------- 机位审计

@@ -49,17 +49,10 @@ def _parse(ctx) -> dict:
     route = route_project(src)
     metrics["route"] = {
         "engines": route.engines,
-        "reject": route.reject,
         "reasons": route.reasons,
         "requires_xetex": route.requires_xetex,
     }
     doc: dict = {"id": ctx.idc, "route": metrics["route"]}
-    if route.reject:
-        doc["status"] = "reject"
-        if stage.exists():
-            shutil.rmtree(stage)
-        _write_doc(doc)
-        return _gate("reject", "route_reject", "route", route.reject, metrics)
 
     if stage.exists():
         shutil.rmtree(stage)

@@ -21,10 +21,6 @@ def _surface(toks: list[Tok] | tuple[Tok, ...]) -> str:
     return "".join(parts)
 
 
-def _tok_eq(a: Tok, b: Tok) -> bool:
-    return a.kind == b.kind and a.text == b.text
-
-
 def _bare_cs(body: list[Tok]) -> Tok | None:
     i, j = 0, len(body)
     while i < j and body[i].kind in ("space", "eol_par"):

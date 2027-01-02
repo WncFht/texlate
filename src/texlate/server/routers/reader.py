@@ -78,23 +78,21 @@ def _resolve_align_paths(
     return en_pdf, zh_pdf, sentmap_path, known_shas
 
 
-def _run_align_for_build(  # noqa: PLR0913 -- 显式传入 task_dir 与已解析路径避免 .parent 推算
+def _run_align_for_build(
     en_pdf: Path,
     zh_pdf: Path,
     dual_path: Path,
-    task_dir: Path,
     *,
     dual: dict[str, Any] | None = None,
     known_shas: tuple[str | None, str | None, str | None] | None = None,
 ) -> BuildAlignResult | None:
-    """在工作线程内执行单遍 ``align_for_build``，源码根统一由 ``docorder`` 按 base→zh→task_dir 解析。"""
+    """在工作线程内执行单遍 ``align_for_build``。"""
     return align_for_build(
         en_pdf,
         zh_pdf,
         dual_path,
         dual_path.with_name("seqpos.json"),
         dual=dual,
-        source_root=task_dir,
         known_shas=known_shas,
     )
 
@@ -171,7 +169,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
         en_pdf: Path,
         zh_pdf: Path,
         dual_path: Path,
-        task_root: Path,
         *,
         dual: dict[str, Any] | None = None,
         known_shas: tuple[str | None, str | None, str | None] | None = None,
@@ -186,7 +183,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
                         en_pdf,
                         zh_pdf,
                         dual_path,
-                        task_root,
                         dual=dual,
                         known_shas=known_shas,
                     )
@@ -314,7 +310,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             en_pdf,
             zh_pdf,
             dual_path,
-            task_root,
             known_shas=known_shas,
         )
         payload: dict[str, Any] = {
@@ -332,7 +327,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
         zh_pdf: Path | None,
         dual_path: Path,
         sentmap_path: Path,
-        task_root: Path,
         known_shas: tuple[str | None, str | None, str | None],
     ) -> str:
         cur_sha, is_v2 = await asyncio.to_thread(read_sentmap_state, sentmap_path)
@@ -354,7 +348,6 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             en_pdf,
             zh_pdf,
             dual_path,
-            task_root,
             known_shas=known_shas,
         )
         if align_res is None or not align_res.sentmap_sha256:
@@ -379,7 +372,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 挂
             task_root, files, dual_path
         )
         cur_sha = await _ensure_sentmap_v2(
-            task_id, en_pdf, zh_pdf, dual_path, sentmap_path, task_root, known_shas
+            task_id, en_pdf, zh_pdf, dual_path, sentmap_path, known_shas
         )
         if version and version != cur_sha:
             raise ApiError(

@@ -411,7 +411,6 @@ def _cb_compile(ctx) -> dict:
     route = route_project(src)
     route_d = {
         "engines": route.engines,
-        "reject": route.reject,
         "reasons": route.reasons,
         "requires_xetex": route.requires_xetex,
     }

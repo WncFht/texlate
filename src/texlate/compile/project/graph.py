@@ -12,12 +12,10 @@ from texlate.compile.project.transcode import read_tex_safe
 from texlate.core.fs import safe_resolve
 from texlate.core.texscan import (
     BEGIN_DOC_RX,
-    INPUT_BARE_RX,
-    INPUT_BRACED_RX,
     TexMask,
-    clean_decl_name,
     dead_tail_view,
     iter_depth0,
+    iter_input_args,
     mask_tex,
 )
 from texlate.latex.inputs import resolve_tex_input
@@ -58,12 +56,10 @@ def _norm_virtual_key(name: str) -> str | None:
 
 def _extract_filecontents(kept: str, out: dict[str, str]) -> None:
     for m in _FILECONTENTS_BEGIN_RX.finditer(kept):
-        end = re.compile(r"\\end\{" + re.escape(m.group(1)) + r"\}").search(
-            kept, m.end()
-        )
+        end = kept.find(f"\\end{{{m.group(1)}}}", m.end())
         key = _norm_virtual_key(m.group(2))
         if key is not None and key not in out:
-            out[key] = kept[m.end() : end.start() if end else len(kept)]
+            out[key] = kept[m.end() : end if end >= 0 else len(kept)]
         if len(out) >= _VIRTUAL_MEMBER_CAP:
             break
 
@@ -295,15 +291,8 @@ class ProjectGraph:
             if search_dirs is not None
             else (src.parent, self._resolved_root)
         )
-        input_matches = [
-            *INPUT_BRACED_RX.finditer(scan_view),
-            *INPUT_BARE_RX.finditer(scan_view),
-        ]
-        if include_subfiles:
-            input_matches.extend(_SUBFILE_RX.finditer(scan_view))
-        input_matches.sort(key=lambda m: m.start())
-        for m in input_matches:
-            name = clean_decl_name(m["arg"])
+        extra = (_SUBFILE_RX,) if include_subfiles else ()
+        for m, name in iter_input_args(scan_view, extra_rxs=extra):
             if name is None:
                 continue
             cmd = m.groupdict().get("verb") or "input"

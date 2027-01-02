@@ -27,8 +27,6 @@ from texlate.latex.tables.registry import (
     EnvFlags,
     SemanticRegistry,
     build_registry,
-    cmd_policy,
-    env_policy,
 )
 
 REGISTRY: SemanticRegistry = build_registry(
@@ -81,7 +79,6 @@ INLINE_LITERAL_CMDS = REGISTRY.cmds_with(CmdFlags.INLINE_LITERAL)
 FONT_SWITCHES = REGISTRY.cmds_with(CmdFlags.FONT_SWITCH)
 DEF_NAMES = REGISTRY.cmds_with(CmdFlags.DEF)
 INPUT_CMDS = REGISTRY.cmds_with(CmdFlags.INPUT)
-INPUT_SCAN_CMDS = REGISTRY.cmds_with(CmdFlags.INPUT_SCAN)
 BOX_TAIL_NAMES = REGISTRY.cmds_with(CmdFlags.BOX_TAIL)
 
 PAIR_BLOCK_CMDS: dict[str, str] = {
@@ -138,7 +135,6 @@ __all__ = [
     "IMPORT2_CMDS",
     "INLINE_LITERAL_CMDS",
     "INPUT_CMDS",
-    "INPUT_SCAN_CMDS",
     "MATH_ENVS",
     "MAX_GEN",
     "MAX_INPUTS",
@@ -158,10 +154,6 @@ __all__ = [
     "CmdFlags",
     "EnvEntry",
     "EnvFlags",
-    "SemanticRegistry",
-    "build_registry",
-    "cmd_policy",
-    "env_policy",
     "looks_like_colspec",
     "strip_fname_quotes",
 ]

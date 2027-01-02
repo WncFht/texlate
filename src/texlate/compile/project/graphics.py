@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Final
 
-from texlate.compile.contracts import PS_CONVERT_EXTS, apply_edits, visible_tex
+from texlate.compile.contracts import PS_CONVERT_EXTS, visible_tex
 from texlate.compile.project.transcode import (
     PS_GRAPHIC_SUFFIXES,
     iter_project_files,
@@ -19,6 +19,7 @@ from texlate.compile.project.transcode import (
 )
 from texlate.core.fs import safe_is_file, safe_resolve
 from texlate.core.sandbox import child_env, find_tool, run_process
+from texlate.core.text import apply_edits
 
 log = logging.getLogger(__name__)
 
@@ -140,7 +141,7 @@ def _strip_converted_ps_exts(root: Path, converted_pdfs: set[Path]) -> int:
             if _matches_converted_pdf(root_res, bases, ref_path, converted_pdfs)
         ]
         if edits:
-            new_text = apply_edits(text, edits)
+            new_text = apply_edits(text, edits, preserve_lines=True)
             if new_text != text:
                 with contextlib.suppress(OSError):
                     tex_path.write_text(new_text, encoding="utf-8", newline="")

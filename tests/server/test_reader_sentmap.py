@@ -230,36 +230,31 @@ def test_sentmap_toctou_oserror_returns_404(
         assert r.json().get("code") == "not_found"
 
 
-def test_reader_passes_base_source_root_not_build_dir(
+def test_reader_align_called_only_on_align_endpoint(
     tmp_path: Path,
     clean_env: pytest.MonkeyPatch,  # noqa: ARG001
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``_run_align_for_build`` 直接传入 ``task_dir``（统一交由 ``docorder`` 按 base→zh→task_dir 解析），绝不传入 ``builds/<rev>``。"""
+    """``GET /reader`` 仅查缓存不触发 ``align_for_build``；``GET /align`` 才传入已解析的 ``dual_path`` 调用。"""
     app = make_app(tmp_path)
     with TestClient(app) as client:
-        tid, tdir, build_dir, _dual = _setup_published_task(client, tmp_path)
-        base_dir = tdir / "base"
-        base_dir.mkdir(parents=True, exist_ok=True)
-        (base_dir / "main.tex").write_text(
-            r"\documentclass{article}\begin{document}ok\end{document}",
-            encoding="utf-8",
-        )
-        seen_roots: list[Path | None] = []
+        tid, _tdir, build_dir, dual_path = _setup_published_task(client, tmp_path)
+        seen_duals: list[Path] = []
         orig_align = reader_mod.align_for_build
 
         def _spy_align(*args: object, **kwargs: object) -> object:
-            seen_roots.append(kwargs.get("source_root"))  # type: ignore[arg-type]
+            seen_duals.append(args[2])  # type: ignore[arg-type]
+            assert "source_root" not in kwargs
             return orig_align(*args, **kwargs)  # type: ignore[arg-type]
 
         monkeypatch.setattr(reader_mod, "align_for_build", _spy_align)
         r_reader = client.get(f"/api/task/{tid}/reader")
         assert r_reader.status_code == 200  # noqa: PLR2004
-        assert seen_roots == []
+        assert seen_duals == []
         r = client.get(f"/api/task/{tid}/align")
         assert r.status_code == 200  # noqa: PLR2004
-        assert seen_roots == [tdir]
-        assert seen_roots[0] != build_dir
+        assert seen_duals == [dual_path]
+        assert seen_duals[0].parent == build_dir
 
 
 def test_reader_cold_open_skips_align_and_warm_open_skips_sentmap_sha(

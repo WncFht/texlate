@@ -9,11 +9,13 @@ from texlate.compile.contracts import group_end, visible_tex
 from texlate.compile.fix.helpers import (
     _NOT_APPLIED,
     _res,
+    inject_before_doc,
+    rel_to_wdir,
     source_contains,
 )
-from texlate.compile.project.preamble import Anchor
+from texlate.core.texscan import ENV_TOKEN_RX
 from texlate.core.text import apply_edits
-from texlate.latex.model import ws_skip
+from texlate.latex.chars import ws_skip
 from texlate.latex.tables import REGISTRY, EnvFlags
 
 if TYPE_CHECKING:
@@ -58,7 +60,6 @@ FLOAT_SIZING: Final[str] = r"""% texlate: reactive fit for oversized float boxes
 """
 
 _SAFE_GRAPHICX_LOAD: Final = "\\makeatletter\\@ifpackageloaded{graphicx}{}{\\RequirePackage{graphicx}}\\makeatother\n"
-_ENV_TOKEN_RX: Final = re.compile(r"\\(begin|end)\s*\{([^}\s]+)\}")
 _FLOAT_P_ENVS: Final = REGISTRY.envs_with(EnvFlags.FLOAT_P)
 _FLOAT_OVERSIZE_ENVS: Final = frozenset(
     e.rstrip("*")
@@ -79,7 +80,7 @@ def relax_float_specs_text(tex: str) -> tuple[str, int]:
     r"""单文件浮体 spec 缺 ``p`` 时补 ``p``（豁免 ``[H]`` 与非 spec 可选组）。"""
     vis = visible_tex(tex)
     edits: list[tuple[int, int, str]] = []
-    for m in _ENV_TOKEN_RX.finditer(vis):
+    for m in ENV_TOKEN_RX.finditer(vis):
         if m.group(1) != "begin" or m.group(2) not in _FLOAT_P_ENVS:
             continue
         i = ws_skip(vis, m.end())
@@ -98,26 +99,13 @@ def relax_float_specs_text(tex: str) -> tuple[str, int]:
     return apply_edits(tex, edits), len(edits)
 
 
-def _inject_before_doc(
-    ctx: FixContext, block: str, *, sentinel: str
-) -> tuple[bool, str]:
-    pr = ctx.patcher.inject_preamble(
-        block,
-        anchor=Anchor.BEFORE_DOCUMENT,
-        sentinel=sentinel,
-        allow_subfile_fallback=False,
-        tag_sentinel=True,
-    )
-    return pr.applied, (f"injected {sentinel}" if pr.applied else "")
-
-
 # ================================================================ H. 版面溢出与浮体被动兜底
 def para_loosen_overfull(
     ctx: FixContext, eng: Engine, payload: str | None
 ) -> FixActionResult:
     r"""严重 overfull → 非收紧式放宽 ``\emergencystretch`` 至 ``3em``。"""
     _ = (eng, payload)
-    ok, detail = _inject_before_doc(
+    ok, detail = inject_before_doc(
         ctx,
         "% texlate: loosen paragraphs\n"
         "\\AtBeginDocument{\\ifdim\\emergencystretch<3em\\emergencystretch=3em\\fi}\n",
@@ -141,10 +129,7 @@ def float_unprocessed_relax(
         if count > 0 and new_text != text:
             ctx.write(f, new_text)
             total += count
-            try:
-                touched.append(f.relative_to(ctx.wdir).as_posix())
-            except ValueError:
-                touched.append(f.name)
+            touched.append(rel_to_wdir(ctx, f))
     return _res(total > 0, f"relaxed {total} float specs in {', '.join(touched)}")
 
 
@@ -152,7 +137,7 @@ def _demote_float_h_text(tex: str) -> tuple[str, int]:
     """单文件将 ``[H]`` 浮体位置说明符降级为 ``[htbp]``（豁免键值等非 spec 可选组）。"""
     vis = visible_tex(tex)
     edits: list[tuple[int, int, str]] = []
-    for m in _ENV_TOKEN_RX.finditer(vis):
+    for m in ENV_TOKEN_RX.finditer(vis):
         if m.group(1) != "begin" or m.group(2).rstrip("*") not in _FLOAT_P_ENVS:
             continue
         i = ws_skip(vis, m.end())
@@ -185,10 +170,7 @@ def float_big_h_demote(
         if count > 0 and new_text != text:
             ctx.write(f, new_text)
             total += count
-            try:
-                touched.append(f.relative_to(ctx.wdir).as_posix())
-            except ValueError:
-                touched.append(f.name)
+            touched.append(rel_to_wdir(ctx, f))
     return _res(total > 0, f"demoted {total} [H] floats in {', '.join(touched)}")
 
 
@@ -199,7 +181,7 @@ def float_oversize_fit(
     _ = (eng, payload)
     if not source_contains(ctx, _FLOAT_OVERSIZE_RX, exts=(".tex", ".ltx")):
         return _NOT_APPLIED
-    ok, detail = _inject_before_doc(ctx, FLOAT_SIZING, sentinel="TeXlateFloatFit")
+    ok, detail = inject_before_doc(ctx, FLOAT_SIZING, sentinel="TeXlateFloatFit")
     return _res(ok, detail)
 
 
@@ -250,7 +232,7 @@ def _tabular_overfull_edits(t: str, vis: str) -> list[tuple[int, int, str]]:
     stack: list[tuple[str, int]] = []
     pending_tabs: dict[int, list[tuple[int, int]]] = {}
     edits: list[tuple[int, int, str]] = []
-    for m in _ENV_TOKEN_RX.finditer(vis):
+    for m in ENV_TOKEN_RX.finditer(vis):
         tag, name = m.group(1), m.group(2)
         if tag == "begin":
             stack.append((name, m.start()))
@@ -298,7 +280,7 @@ def tabular_overfull_fit(
             ctx.write(f, apply_edits(t, edits))
             total += len(edits)
     if total:
-        _inject_before_doc(ctx, _SAFE_GRAPHICX_LOAD, sentinel="TeXlateTabFitGfx")
+        inject_before_doc(ctx, _SAFE_GRAPHICX_LOAD, sentinel="TeXlateTabFitGfx")
     return _res(total > 0, f"fitted {total} tabulars")
 
 
@@ -314,7 +296,7 @@ def url_literal_break(
         "\\def\\UrlBreaks{\\do\\/\\do-\\do.\\do_\\do=\\do?\\do&\\do\\%}\\fi"
         "\\ifdefined\\Urlmuskip\\Urlmuskip=0mu plus 1mu\\fi}\n"
     )
-    ok, detail = _inject_before_doc(ctx, block, sentinel="TeXlateUrlBreak")
+    ok, detail = inject_before_doc(ctx, block, sentinel="TeXlateUrlBreak")
     return _res(ok, detail)
 
 
@@ -333,5 +315,5 @@ def bib_para_loosen(
         "% texlate: loosen bibliography\n\\AddToHook{env/thebibliography/begin}"
         "{\\sloppy\\emergencystretch=2em\\relax}\n"
     )
-    ok, detail = _inject_before_doc(ctx, block, sentinel="TeXlateBibLoosen")
+    ok, detail = inject_before_doc(ctx, block, sentinel="TeXlateBibLoosen")
     return _res(ok, detail)

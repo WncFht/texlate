@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Final, Literal
 
-from texlate.compile.contracts import TEX_SOURCE_SUFFIXES, apply_edits, group_end
+from texlate.compile.contracts import TEX_SOURCE_SUFFIXES, group_end
 from texlate.compile.engine.base import EngineFamily, _TeXLiveBase
 from texlate.compile.project.graph import ProjectGraph
 from texlate.compile.project.preamble import (
@@ -28,6 +28,7 @@ from texlate.compile.project.prepare import (
 from texlate.core.fs import cache_root
 from texlate.core.sandbox import _texmfdist, find_tool
 from texlate.core.texscan import BEGIN_DOC_RX, SUBDOC_CHILD_RX, TexMask, iter_depth0
+from texlate.core.text import apply_edits
 
 log = logging.getLogger(__name__)
 
@@ -322,7 +323,7 @@ def _adapt_xetex_text(text: str, *, doc_source: bool = True) -> str:
         for match in _LEGACY_CJK_ENV_RX.finditer(visible)
     )
     if edits:
-        text = apply_edits(text, _drop_contained_edits(edits))
+        text = apply_edits(text, _drop_contained_edits(edits), preserve_lines=True)
         visible = TexMask.build(text).masked
     if "pdftex" in visible:
         text, drv_n = rewrite_driver_options(

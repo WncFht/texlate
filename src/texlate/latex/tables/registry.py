@@ -21,7 +21,6 @@ __all__ = [
     "build_ctan_envs",
     "build_registry",
     "cmd_policy",
-    "env_policy",
 ]
 
 
@@ -42,7 +41,6 @@ class CmdFlags(Flag):
     FONT_SWITCH = auto()
     DEF = auto()
     INPUT = auto()
-    INPUT_SCAN = auto()
     BOX_TAIL = auto()
     PAIR_BLOCK = auto()
     PRIMITIVE = auto()
@@ -55,7 +53,6 @@ class CmdFlags(Flag):
     SKIP_MARK_CTX = auto()
     NONTEXT_MARK = auto()
     NO_SPEC_TRANS = auto()
-    SLOT_BROADCAST = auto()
     SLOT_AUDIT = auto()
     SLOT_KEYLIST = auto()
     SLOT_PRIM_GAP = auto()
@@ -78,10 +75,8 @@ class EnvFlags(Flag):
     FLOAT_P = auto()
     WRAP_FLOAT = auto()
     COLSPEC = auto()
-    COLSPEC_HOLDER = auto()
     TCB_OPT = auto()
     TEXT_BODY = auto()
-    VERB_BODY = auto()
     SLOT_AUDIT = auto()
 
 
@@ -117,16 +112,11 @@ class EnvEntry:
         """由 ``flags`` 派生的环境体角色名。"""
         if EnvFlags.MATH in self.flags:
             return "math"
-        if EnvFlags.VERB_BODY in self.flags or EnvFlags.OPAQUE_BODY in self.flags:
+        if EnvFlags.OPAQUE_BODY in self.flags:
             return "verbatim"
         if EnvFlags.TEXT_BODY in self.flags:
             return "text"
         return "protect"
-
-    @property
-    def policy(self) -> str:
-        """由 ``flags`` 派生的兼容策略名。"""
-        return env_policy(self)
 
 
 def cmd_policy(entry: CmdEntry) -> str:  # noqa: PLR0911 -- 7 态策略派生表
@@ -149,11 +139,6 @@ def cmd_policy(entry: CmdEntry) -> str:  # noqa: PLR0911 -- 7 态策略派生表
     ):
         return "key"
     return "protect"
-
-
-def env_policy(entry: EnvEntry) -> str:
-    """由 ``EnvFlags`` 确定性派生环境策略标签。"""
-    return "text" if EnvFlags.TEXT_BODY in entry.flags else "protect"
 
 
 _FALLBACK_FLAGS = (
@@ -250,7 +235,7 @@ def _body_role_flags(body_role: str) -> EnvFlags:
     if body_role == "math":
         return EnvFlags.MATH
     if body_role == "verbatim":
-        return EnvFlags.OPAQUE_BODY | EnvFlags.VERB_BODY
+        return EnvFlags.OPAQUE_BODY
     if body_role == "text":
         return EnvFlags.TEXT_BODY
     return EnvFlags.NONE
@@ -313,7 +298,7 @@ def build_ctan_envs(
     empty_envs: Mapping[str, frozenset[str]],
     envs: Mapping[str, str | tuple[str, str] | tuple[str, tuple[str, ...], str]],
 ) -> dict[str, EnvEntry]:
-    """零阴影装载 CTAN 补充环境（``VERB_BODY`` 自动蕴含 ``OPAQUE_BODY``）。"""
+    """零阴影装载 CTAN 补充环境（verbatim 角色自动映射 ``OPAQUE_BODY``）。"""
     out: dict[str, EnvEntry] = {}
     for body_role, names in empty_envs.items():
         flags = _body_role_flags(body_role)

@@ -10,15 +10,20 @@ from conftest import text_of
 from texlate.latex import parse_tex
 from texlate.latex.argspec import compile_xparse
 from texlate.latex.cursor import (
+    BridgeCursor,
     SliceCursor,
+    StreamCursor,
+    _read_delimited,
     read_args,
-    read_delimited,
+    read_group,
+    read_grouping,
 )
 from texlate.latex.gullet import ArgMismatch, Gullet
 from texlate.latex.gullet.defcmd import _DefCmd
 from texlate.latex.inputs import resolve_input, resolve_tex_input
 from texlate.latex.mouth import Mouth
 from texlate.latex.prose import is_translatable_cell
+from texlate.latex.segmenter.tok import _ListSource
 from texlate.latex.tables import REGISTRY, CmdFlags, EnvFlags
 
 if TYPE_CHECKING:
@@ -171,7 +176,7 @@ def test_cursor_strict_unclosed_and_real_rbrace_and_embel_rollback() -> None:
 
     toks_d = list(Mouth("{ab}:rest", 0))
     cur_d = SliceCursor(toks_d, ["{ab}:rest"])
-    res_d = read_delimited(cur_d, list(Mouth(":", 0)), strict=True)
+    res_d = _read_delimited(cur_d, list(Mouth(":", 0)), strict=True)
     assert res_d is not None
     _inner, raw = res_d
     assert raw[3] is toks_d[3]
@@ -220,3 +225,27 @@ def test_is_translatable_cell_blocks_digit_heavy_short_cells() -> None:
     r"""短数字密集格按 ``core.split()`` 拦截，正常散文格放行。"""
     assert is_translatable_cell("method1 baseline2 variant3 ablation4") is False
     assert is_translatable_cell("The proposed method achieves higher accuracy") is True
+
+
+def test_batch2b_cursor_recording_and_strict_unsupported() -> None:
+    r"""``skip_ws=False`` 失配不启录制、``BridgeCursor.finalize(abort=True)`` 释录制态、``strict`` 拒 ``n/v/b``。"""
+    tail_fast = StreamCursor(_ListSource(list(Mouth("abc", 0))), ["abc"])
+    assert read_group(tail_fast, brace=True) is None
+    assert tail_fast._recording is False  # noqa: SLF001
+    assert read_grouping(tail_fast, "[", "]", skip_ws=False) is None
+    assert tail_fast._recording is False  # noqa: SLF001
+
+    head = SliceCursor(list(Mouth("[a", 0)), ["[a", "] rest"])
+    tail = StreamCursor(_ListSource(list(Mouth("] rest", 0))), ["[a", "] rest"])
+    bridge = BridgeCursor(head, tail, origin_fid=0)
+    assert bridge.next() is not None
+    assert bridge.next() is not None
+    assert bridge.next() is not None
+    bridge.finalize(abort=True)
+    assert tail._recording is False  # noqa: SLF001
+    assert tail._undo == []  # noqa: SLF001
+
+    for sig in ("n", "v", "b"):
+        cur = SliceCursor(list(Mouth("{x}", 0)), ["{x}"])
+        with pytest.raises(ArgMismatch):
+            read_args(cur, compile_xparse(sig), strict=True)

@@ -47,6 +47,8 @@ from texlate.latex.reconstruct.sent_mark import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from texlate.latex.model import Chunk
+
 log = logging.getLogger(__name__)
 
 _DMATH_SKIP_TAIL_RX = re.compile(
@@ -72,10 +74,7 @@ _DMATH_BLOCK_AFTER_RX = re.compile(
     r")"
 )
 _BLOCK_SITE_MASK = (
-    SiteFlags.IN_SOUL_CS
-    | SiteFlags.IN_NONTEXT_CS
-    | SiteFlags.IN_ENV_ARGS
-    | SiteFlags.IN_MATH
+    SiteFlags.IN_SOUL_CS | SiteFlags.IN_NONTEXT_CS | SiteFlags.IN_ENV_ARGS
 )
 
 
@@ -165,7 +164,7 @@ def _apply_pending_dmath(  # noqa: PLR0913 -- 邻接标点状态直传
                 _shift_spans_after_strip(out_nxt_spans, cut_lo, cut_hi, len(new_nxt)),
                 True,
             )
-        mapped = DMATH_PUNCT_MAP.get(post_run[0]) if tail_off >= 0 else None
+        mapped = DMATH_PUNCT_MAP.get(post_run[0])
         ins = len(prev_seg) - tail_off
         if mapped is not None and 0 <= ins <= len(prev_seg):
             new_prev = prev_seg[:ins] + mapped + prev_seg[ins:]
@@ -243,7 +242,6 @@ class _Expander:
         mark_moving: bool = False,
         record_spans: bool = False,
         raw_zh_map: Mapping[int, str] | None = None,
-        tlxs_is_zh: bool = False,
         sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
         en_atomic_tlxs: bool = False,
     ) -> None:
@@ -261,11 +259,11 @@ class _Expander:
         self.mark_moving = mark_moving
         self.record_spans = record_spans
         self._tlxs_zh = raw_zh_map if mark_seq0 is not None else None
-        self._tlxs_is_zh = tlxs_is_zh
+        self._tlxs_is_zh = bool(trans_map)
         self._tlxs_en_atomic = (
             en_atomic_tlxs
             and mark_seq0 is not None
-            and not tlxs_is_zh
+            and not self._tlxs_is_zh
             and raw_zh_map is None
         )
         self._tlxs_sg: Mapping[int, Sequence[Sequence[int]] | None] = sent_groups or {}
@@ -274,6 +272,7 @@ class _Expander:
         )
         self._in_document = res.doc_begin < 0
         self._cur_chunk_seq = -1
+        self._cur_chunk: Chunk | None = None
         self._in_math_depth = 0
         self._emitted_mids: set[int] = set()
         self._plain_en: _Expander | None = None
@@ -431,13 +430,8 @@ class _Expander:
         self._in_document = in_doc
 
     def _math_chunk_unsafe(self, flags: SiteFlags) -> bool:
-        if self._cur_chunk_seq < 0 or self.mark is None:
-            return False
-        chunk = next(
-            (c for c in self.res.chunks if self.mark.get(c.id) == self._cur_chunk_seq),
-            None,
-        )
-        if chunk is None:
+        chunk = self._cur_chunk
+        if chunk is None or self._cur_chunk_seq < 0 or self.mark is None:
             return False
         ctx = (chunk.context or "").lower()
         if ctx in _MARK_SKIP_CTX or (not self.mark_moving and ctx in _MARK_MOVING_CTX):
@@ -489,8 +483,15 @@ class _Expander:
         ctx_entry: tuple[SiteFlags, str, str],
     ) -> tuple[str, dict[int, tuple[int, int]]]:
         prev_chunk_seq = self._cur_chunk_seq
-        if chunk_idx is not None and self.mark is not None and chunk_idx in self.mark:
+        prev_chunk = self._cur_chunk
+        if (
+            chunk_idx is not None
+            and 0 <= chunk_idx < len(self.res.chunks)
+            and self.mark is not None
+            and chunk_idx in self.mark
+        ):
             self._cur_chunk_seq = self.mark[chunk_idx]
+            self._cur_chunk = self.res.chunks[chunk_idx]
         if is_math_tok:
             self._in_math_depth += 1
         self._ctx_chain.append(ctx_entry)
@@ -501,6 +502,7 @@ class _Expander:
             if is_math_tok:
                 self._in_math_depth -= 1
             self._cur_chunk_seq = prev_chunk_seq
+            self._cur_chunk = prev_chunk
 
     def _mark_seq(  # noqa: PLR0911 -- anchor safety guard ladder
         self, tok: str, site_flags: SiteFlags, tail: str, head: str
@@ -570,7 +572,7 @@ class _Expander:
                 dmath_meta,
                 len(exp) - (wrap_prefix_len + dmath_meta.punct_insert_pos + shift),
             )
-        return exp, ((dmath_meta, -1) if dmath_meta.tail_punct else None)
+        return exp, None
 
     def expand_body(self, body: str, *, fold_par: bool = False) -> str:
         r"""展开字面与占位符交错的正文体。"""
@@ -688,7 +690,7 @@ def _trailing_dmath_offset(
     *,
     glue_latin: bool,
 ) -> tuple[PhMeta, int] | None:
-    if pending_dmath is None or pending_dmath[1] < 0 or pending_idx < 0:
+    if pending_dmath is None or pending_idx < 0:
         return pending_dmath
     trailing = 0
     prev_s = segs[pending_idx]
@@ -745,7 +747,6 @@ def reconstruct_doc(  # noqa: PLR0913 -- 重建参数面集中声明
     mark_moving: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
     raw_zh_map: Mapping[int, str] | None = None,
-    tlxs_is_zh: bool | None = None,
     en_atomic_tlxs: bool = False,
     post_fix: bool = True,
     record_spans: bool = True,
@@ -753,10 +754,7 @@ def reconstruct_doc(  # noqa: PLR0913 -- 重建参数面集中声明
     """单遍重建文档：透传 ``math_map``、原地处理 ``DMATH`` 标点并经 ``SpanLedger`` 投影区间。"""
     glue_latin = translations is not None
     marking = mark_seq0 is not None
-    eff_tlxs_is_zh = bool(translations) if tlxs_is_zh is None else tlxs_is_zh
-    eff_raw_zh: Mapping[int, str] | None = (
-        translations if eff_tlxs_is_zh else raw_zh_map
-    )
+    eff_raw_zh: Mapping[int, str] | None = translations or raw_zh_map
     eff_post_fix = bool(translations) and post_fix
     ex = _Expander(
         res,
@@ -768,7 +766,6 @@ def reconstruct_doc(  # noqa: PLR0913 -- 重建参数面集中声明
         mark_moving=mark_moving,
         record_spans=record_spans,
         raw_zh_map=eff_raw_zh,
-        tlxs_is_zh=eff_tlxs_is_zh,
         sent_groups=sent_groups,
         en_atomic_tlxs=en_atomic_tlxs,
     )
@@ -843,7 +840,6 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors reconstruct_doc options
     math_map: Mapping[tuple[int, str], int] | None = None,
     mark_moving: bool = False,
     sent_groups: Mapping[int, Sequence[Sequence[int]] | None] | None = None,
-    tlxs_translations: Mapping[int, str] | None = None,
     en_atomic_tlxs: bool = False,
     math_id_start: int | None = None,
 ) -> tuple[str, dict[int, tuple[int, int]]]:
@@ -855,7 +851,6 @@ def reconstruct_with_spans(  # noqa: PLR0913 -- mirrors reconstruct_doc options
         math_map=_resolve_math_map(res, mark_seq0, math_map, math_id_start),
         mark_moving=mark_moving,
         sent_groups=sent_groups,
-        raw_zh_map=tlxs_translations,
         en_atomic_tlxs=en_atomic_tlxs,
         record_spans=True,
     )

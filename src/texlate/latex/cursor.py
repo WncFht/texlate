@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NoReturn, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from texlate.latex.argspec import ArgParam, ArgSpecIR, ParamKind
 
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from texlate.latex.segmenter.tok import TokenSource
 
 __all__ = [
+    "ArgMismatch",
     "ArgStream",
     "BoundArg",
     "BoundArgs",
@@ -30,37 +31,21 @@ __all__ = [
     "SliceCursor",
     "StreamCursor",
     "TokCursor",
-    "delim_step",
     "read_args",
     "read_balanced",
-    "read_delimited",
     "read_group",
     "read_grouping",
-    "read_until_group",
     "tok_eq",
 ]
+
+
+class ArgMismatch(Exception):  # noqa: N818 -- control-flow signal, not an error type
+    """调用点参数不匹配控制流信号。"""
 
 
 def tok_eq(a: Tok, b: Tok) -> bool:
     """比较两枚 token 的 ``(kind, text)`` 是否一致。"""
     return a.kind == b.kind and a.text == b.text
-
-
-def delim_step(x: Tok, *, brace: bool, g_depth: int) -> tuple[int, int]:
-    """单 token 定界深度步进 → ``(depth_delta, new_g_depth)``。"""
-    if brace:
-        delta = 1 if x.kind == "lbrace" else (-1 if x.kind == "rbrace" else 0)
-        return delta, g_depth
-    if x.kind == "lbrace":
-        return 0, g_depth + 1
-    if x.kind == "rbrace" and g_depth > 0:
-        return 0, g_depth - 1
-    delta = (
-        (1 if x.text == "[" else (-1 if x.text == "]" else 0))
-        if g_depth == 0 and x.kind == "other"
-        else 0
-    )
-    return delta, g_depth
 
 
 class ArgStream(Protocol):
@@ -96,8 +81,8 @@ class TokCursor(ArgStream, Protocol):
         """是否为主源流（``True``）而非展开切片/桥接。"""
         ...
 
-    def commit(self, m: object) -> None:
-        """确认锚点 ``m`` 之前的读取并释放回滚缓存。"""
+    def commit(self) -> None:
+        """确认读取并释放回滚缓存。"""
         ...
 
     def skip_to_byte(self, fid: int, byte_end: int) -> None:
@@ -124,7 +109,7 @@ class StreamCursor:
         self._file_texts = file_texts
         self._ahead: deque[Tok] = deque()
         self._undo: list[Tok] = []
-        self._mark_depth = 0
+        self._recording = False
 
     @property
     def file_texts(self) -> Sequence[str]:
@@ -153,7 +138,7 @@ class StreamCursor:
             t = self.src.read()
             if t is None:
                 return None
-        if self._mark_depth > 0:
+        if self._recording:
             self._undo.append(t)
         return t
 
@@ -168,7 +153,7 @@ class StreamCursor:
             self._ahead.extendleft(reversed(toks))
 
     def flush_ahead(self) -> None:
-        """仅回压未消费前瞻 token 至底层源，保留外层 ``_undo``/``_mark_depth``。"""
+        """仅回压未消费前瞻 token 至底层源，保留外层 ``_undo``/``_recording``。"""
         if self._ahead:
             self.src.unread(list(self._ahead))
             self._ahead.clear()
@@ -177,11 +162,11 @@ class StreamCursor:
         """将未消费前瞻 token 回压底层源并清空回滚记录。"""
         self.flush_ahead()
         self._undo.clear()
-        self._mark_depth = 0
+        self._recording = False
 
     def mark(self) -> int:
         """记录回滚点。"""
-        self._mark_depth += 1
+        self._recording = True
         return len(self._undo)
 
     def rewind(self, m: int) -> None:
@@ -190,15 +175,10 @@ class StreamCursor:
             self._ahead.extendleft(reversed(self._undo[m:]))
             del self._undo[m:]
 
-    def commit(self, m: int) -> None:
-        """确认锚点 ``m``（``m <= 0`` 时全量清栈）。"""
-        if m <= 0:
-            self._undo.clear()
-            self._mark_depth = 0
-        elif self._mark_depth > 0:
-            self._mark_depth -= 1
-            if self._mark_depth == 0:
-                self._undo.clear()
+    def commit(self) -> None:
+        """确认读取并释放回滚缓存。"""
+        self._undo.clear()
+        self._recording = False
 
     def skip_to_byte(self, fid: int, byte_end: int) -> None:
         """对齐底层源与前瞻缓冲到 ``byte_end``。"""
@@ -273,9 +253,8 @@ class SliceCursor:
         """回滚到下标 ``m``。"""
         self._pos = m
 
-    def commit(self, m: int) -> None:
+    def commit(self) -> None:
         """切片无回滚缓冲。"""
-        del m
 
     def slice_from(self, m: int) -> list[Tok]:
         """返回自锚点 ``m`` 到当前位置已消费的 token。"""
@@ -373,9 +352,8 @@ class BridgeCursor:
         self.tail.rewind(tm)
         del self._absorbed[na:]
 
-    def commit(self, m: tuple[int, int, int]) -> None:
+    def commit(self) -> None:
         """确认锚点（尾源锚点仍受 ``_tail_mark0`` 保护至整组结束）。"""
-        del m
 
     def slice_from(self, m: tuple[int, int, int]) -> list[Tok]:
         """返回自锚点 ``m`` 到当前位置跨越 ``head`` 与 ``tail`` 的完整 token 列。"""
@@ -390,14 +368,16 @@ class BridgeCursor:
         return out
 
     def finalize(self, *, abort: bool = False) -> None:
-        """收尾桥接游标；``abort=True`` 时全量回滚尾吸 token。"""
+        """收尾桥接游标；``abort=True`` 时全量回滚尾吸 token 并释放录制态。"""
         if abort:
             self.tail.rewind(self._tail_mark0)
             self._absorbed.clear()
             self.head.rewind(self._head_base)
+            if self._tail_mark0 == 0:
+                self.tail.commit()
             return
         self.head.rewind(self._head_base + min(self._pos, self._head_len))
-        self.tail.commit(0)
+        self.tail.commit()
 
     def skip_to_byte(self, fid: int, byte_end: int) -> None:
         """仅在 ``head`` 内推进到 ``byte_end``。"""
@@ -439,10 +419,95 @@ class BoundArgs:
     matched: bool = True
 
 
-def _raise_mismatch() -> NoReturn:
-    from texlate.latex.gullet.entries import ArgMismatch  # noqa: PLC0415
+def _match_group_open(
+    first: Tok | None,
+    delim: tuple[str, str],
+    *,
+    fid: int | None,
+    unmatched_open: set[tuple[tuple[int, int, int], int]] | None,
+    other_delim: bool = False,
+) -> bool:
+    open_c, close_c = delim
+    if first is None or not _fid_ok(first, fid):
+        return False
+    if open_c == "{" and close_c == "}":
+        if first.kind != "lbrace":
+            return False
+    elif (first.kind != "other" if other_delim else first.kind == "cs") or (
+        first.text != open_c
+    ):
+        return False
+    return unmatched_open is None or (first.pos, first.gen) not in unmatched_open
 
-    raise ArgMismatch
+
+def _step_group_depth(
+    t: Tok,
+    open_c: str,
+    close_c: str,
+    g_depth: int,
+    *,
+    other_delim: bool,
+) -> tuple[int, int]:
+    """更新嵌套深度并返 ``(level_delta, g_depth)``；同字符定界优先闭合。"""
+    delta = 0
+    if t.kind != "cs":
+        close_brace = close_c == "}"
+        if not close_brace and t.kind == "lbrace":
+            g_depth += 1
+        elif not close_brace and t.kind == "rbrace" and g_depth > 0:
+            g_depth -= 1
+        elif g_depth == 0:
+            if close_brace:
+                delta = 1 if t.kind == "lbrace" else (-1 if t.kind == "rbrace" else 0)
+            elif not other_delim or t.kind == "other":
+                delta = -1 if t.text == close_c else (1 if t.text == open_c else 0)
+    return delta, g_depth
+
+
+def _scan_group_body(  # noqa: PLR0913 -- 共享组体平衡扫描
+    stream: ArgStream,
+    m: object,
+    ws: list[Tok],
+    open_c: str,
+    close_c: str,
+    *,
+    strict: bool,
+    stop_on_par: bool,
+    fid: int | None,
+    unmatched_open: set[tuple[tuple[int, int, int], int]] | None,
+    other_delim: bool = False,
+) -> tuple[Tok, list[Tok], Tok, list[Tok]] | None:
+    open_t = stream.next()
+    assert open_t is not None  # noqa: S101
+    inner: list[Tok] = []
+    level, g_depth = 1, 0
+    opens: list[tuple[tuple[int, int, int], int]] = [(open_t.pos, open_t.gen)]
+    while True:
+        t2 = stream.next()
+        if t2 is None:
+            if strict:
+                raise ArgMismatch
+            if unmatched_open is not None:
+                unmatched_open.update(opens)
+            stream.rewind(m)
+            return None
+        if not strict and (
+            (stop_on_par and t2.kind == "eol_par") or not _fid_ok(t2, fid)
+        ):
+            stream.rewind(m)
+            return None
+        delta, g_depth = _step_group_depth(
+            t2, open_c, close_c, g_depth, other_delim=other_delim
+        )
+        if delta > 0:
+            level += 1
+            opens.append((t2.pos, t2.gen))
+        elif delta < 0:
+            level -= 1
+            if level == 0:
+                return open_t, inner, t2, ws
+            opens.pop()
+        inner.append(t2)
 
 
 def _skip_ws(stream: ArgStream, raw: list[Tok], *, stop_on_par: bool) -> Tok | None:
@@ -480,7 +545,7 @@ def read_balanced(stream: ArgStream) -> list[Tok]:
         out.append(t)
 
 
-def read_group(  # noqa: C901 -- brace/bracket balance with memoization
+def read_group(
     stream: ArgStream,
     *,
     brace: bool,
@@ -489,43 +554,32 @@ def read_group(  # noqa: C901 -- brace/bracket balance with memoization
     unmatched_open: set[tuple[tuple[int, int, int], int]] | None = None,
 ) -> tuple[Tok, list[Tok], Tok] | None:
     """读取 ``{...}`` 或 ``[...]`` 平衡组，返回 ``(open, inner, close)`` 或回滚返 ``None``。"""
-    first = stream.peek(0)
-    if first is None or not _fid_ok(first, fid):
+    op, cl = ("{", "}") if brace else ("[", "]")
+    other_delim = not brace
+    if not _match_group_open(
+        stream.peek(0),
+        (op, cl),
+        fid=fid,
+        unmatched_open=unmatched_open,
+        other_delim=other_delim,
+    ):
         return None
-    if brace:
-        if first.kind != "lbrace":
-            return None
-    elif first.kind != "other" or first.text != "[":
-        return None
-    if unmatched_open is not None and (first.pos, first.gen) in unmatched_open:
-        return None
-    m = stream.mark()
-    open_t = stream.next()
-    assert open_t is not None  # noqa: S101
-    inner: list[Tok] = []
-    opens: list[tuple[tuple[int, int, int], int]] = [(open_t.pos, open_t.gen)]
-    depth = 1
-    g_depth = 0
-    while True:
-        x = stream.next()
-        if x is None or (stop_on_par and x.kind == "eol_par") or not _fid_ok(x, fid):
-            if unmatched_open is not None and x is None:
-                unmatched_open.update(opens)
-            stream.rewind(m)
-            return None
-        delta, g_depth = delim_step(x, brace=brace, g_depth=g_depth)
-        if delta > 0:
-            depth += 1
-            opens.append((x.pos, x.gen))
-        elif delta < 0:
-            depth -= 1
-            if depth == 0:
-                return open_t, inner, x
-            opens.pop()
-        inner.append(x)
+    hit = _scan_group_body(
+        stream,
+        stream.mark(),
+        [],
+        op,
+        cl,
+        strict=False,
+        stop_on_par=stop_on_par,
+        fid=fid,
+        unmatched_open=unmatched_open,
+        other_delim=other_delim,
+    )
+    return None if hit is None else (hit[0], hit[1], hit[2])
 
 
-def read_grouping(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- unified brace/bracket/self-delimited reader
+def read_grouping(  # noqa: PLR0913 -- unified brace/bracket/self-delimited reader
     stream: ArgStream,
     open_c: str,
     close_c: str,
@@ -537,74 +591,38 @@ def read_grouping(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -- unified 
     unmatched_open: set[tuple[tuple[int, int, int], int]] | None = None,
 ) -> tuple[Tok, list[Tok], Tok, list[Tok]] | None:
     """读取任意定界组，返回 ``(open, inner, close, ws_prefix)``。"""
-    m = stream.mark()
     ws: list[Tok] = []
-    first = _skip_ws(stream, ws, stop_on_par=stop_on_par) if skip_ws else stream.peek(0)
-    if first is None or not _fid_ok(first, fid):
-        stream.rewind(m)
-        return None
-    brace_form = open_c == "{" and close_c == "}"
-    if brace_form:
-        if first.kind != "lbrace":
-            stream.rewind(m)
+    if not skip_ws:
+        if not _match_group_open(
+            stream.peek(0),
+            (open_c, close_c),
+            fid=fid,
+            unmatched_open=unmatched_open,
+        ):
             return None
-    elif first.kind == "cs" or first.text != open_c:
-        stream.rewind(m)
-        return None
-    if unmatched_open is not None and (first.pos, first.gen) in unmatched_open:
-        stream.rewind(m)
-        return None
-    open_t = stream.next()
-    assert open_t is not None  # noqa: S101
-    inner: list[Tok] = []
-    level = 1
-    g_depth = 0
-    same_delim = open_c == close_c and not brace_form
-    close_brace = close_c == "}"
-    opens = [(open_t.pos, open_t.gen)]
-    while True:
-        t2 = stream.next()
-        if t2 is None:
-            if strict:
-                _raise_mismatch()
-            if unmatched_open is not None:
-                unmatched_open.update(opens)
-            stream.rewind(m)
-            return None
-        if not strict and (
-            (stop_on_par and t2.kind == "eol_par") or not _fid_ok(t2, fid)
+        m = stream.mark()
+    else:
+        m = stream.mark()
+        first = _skip_ws(stream, ws, stop_on_par=stop_on_par)
+        if not _match_group_open(
+            first, (open_c, close_c), fid=fid, unmatched_open=unmatched_open
         ):
             stream.rewind(m)
             return None
-        if t2.kind != "cs":
-            if not close_brace and t2.kind == "lbrace":
-                g_depth += 1
-            elif not close_brace and t2.kind == "rbrace" and g_depth > 0:
-                g_depth -= 1
-            elif g_depth == 0:
-                if close_brace:
-                    if t2.kind == "lbrace":
-                        level += 1
-                        opens.append((t2.pos, t2.gen))
-                    elif t2.kind == "rbrace":
-                        level -= 1
-                        if level == 0:
-                            return open_t, inner, t2, ws
-                        opens.pop()
-                elif same_delim and t2.text == close_c:
-                    return open_t, inner, t2, ws
-                elif t2.text == open_c:
-                    level += 1
-                    opens.append((t2.pos, t2.gen))
-                elif t2.text == close_c:
-                    level -= 1
-                    if level == 0:
-                        return open_t, inner, t2, ws
-                    opens.pop()
-        inner.append(t2)
+    return _scan_group_body(
+        stream,
+        m,
+        ws,
+        open_c,
+        close_c,
+        strict=strict,
+        stop_on_par=stop_on_par,
+        fid=fid,
+        unmatched_open=unmatched_open,
+    )
 
 
-def read_delimited(  # noqa: C901 -- clean brace-shielded delimited scan
+def _read_delimited(  # noqa: C901 -- clean brace-shielded delimited scan
     stream: ArgStream,
     delim: Sequence[Tok],
     *,
@@ -615,7 +633,7 @@ def read_delimited(  # noqa: C901 -- clean brace-shielded delimited scan
     """读取定界符 ``delim`` 之前的 token（花括号组整体屏蔽），返 ``(inner, all_toks)``。"""
     if not delim:
         if strict:
-            _raise_mismatch()
+            raise ArgMismatch
         return None
     m = stream.mark()
     k = len(delim)
@@ -624,7 +642,7 @@ def read_delimited(  # noqa: C901 -- clean brace-shielded delimited scan
         t = stream.peek(0)
         if t is None:
             if strict:
-                _raise_mismatch()
+                raise ArgMismatch
             stream.rewind(m)
             return None
         if not strict and (
@@ -656,7 +674,7 @@ def read_delimited(  # noqa: C901 -- clean brace-shielded delimited scan
             return out[:-k], out
 
 
-def read_until_group(
+def _read_until_group(
     stream: ArgStream,
     *,
     strict: bool = False,
@@ -670,7 +688,7 @@ def read_until_group(
         t = stream.peek(0)
         if t is None:
             if strict:
-                _raise_mismatch()
+                raise ArgMismatch
             stream.rewind(m)
             return None
         if t.kind == "lbrace":
@@ -688,10 +706,9 @@ def _read_undelimited_strict(stream: ArgStream) -> list[Tok]:
     ws: list[Tok] = []
     t = _skip_ws(stream, ws, stop_on_par=False)
     if t is None:
-        _raise_mismatch()
-    assert t is not None  # noqa: S101
+        raise ArgMismatch
     if t.kind == "eol_par":
-        _raise_mismatch()
+        raise ArgMismatch
     if t.kind == "lbrace":
         hit = read_grouping(stream, "{", "}", strict=True, skip_ws=False)
         assert hit is not None  # noqa: S101
@@ -702,7 +719,7 @@ def _read_undelimited_strict(stream: ArgStream) -> list[Tok]:
         while True:
             t2 = stream.next()
             if t2 is None:
-                _raise_mismatch()
+                raise ArgMismatch
             out.append(t2)
             if t2.kind == "mathshift":
                 return out
@@ -848,7 +865,7 @@ def _check_brace_after(stream: ArgStream, *, strict: bool) -> bool:
     t = stream.peek(0)
     ok = t is not None and t.kind == "lbrace"
     if not ok and strict:
-        _raise_mismatch()
+        raise ArgMismatch
     return ok
 
 
@@ -878,9 +895,9 @@ def read_args(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 全系统唯一 ArgSp
     matched = True
     for p in spec:
         k = p.kind
+        if strict and k in (ParamKind.NAME, ParamKind.VERB, ParamKind.BODY):
+            raise ArgMismatch
         if k is ParamKind.NAME:
-            if strict:
-                continue
             m = stream.mark()
             ws: list[Tok] = []
             x = _skip_ws(stream, ws, stop_on_par=stop_on_par)
@@ -916,7 +933,7 @@ def read_args(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 全系统唯一 ArgSp
                 t = stream.peek(0)
                 if t is None or not tok_eq(t, p.delim_toks[0]):
                     if strict:
-                        _raise_mismatch()
+                        raise ArgMismatch
                     matched = False
                     break
                 stream.next()
@@ -941,8 +958,6 @@ def read_args(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 全系统唯一 ArgSp
             continue
         if k is ParamKind.MAND or k is ParamKind.VERB:
             if strict:
-                if k is ParamKind.VERB:
-                    _raise_mismatch()
                 toks = _read_undelimited_strict(stream)
                 out.append(
                     BoundArg(param=p, toks=tuple(toks), present=True, fid=fallback_fid)
@@ -982,12 +997,26 @@ def read_args(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 全系统唯一 ArgSp
                 out.append(_make_single_arg(p, x, ws, fallback_fid))
                 end = x.pos[2]
             continue
-        if k in (ParamKind.OPT, ParamKind.DELIM_OPT, ParamKind.OPT_GROUP):
-            op = "{" if k is ParamKind.OPT_GROUP else (p.open_ch or "[")
-            cl = "}" if k is ParamKind.OPT_GROUP else (p.close_ch or "]")
+        if k in (
+            ParamKind.OPT,
+            ParamKind.DELIM_OPT,
+            ParamKind.OPT_GROUP,
+            ParamKind.DELIM_REQ,
+        ):
+            req = k is ParamKind.DELIM_REQ
+            op = (
+                p.open_ch
+                if req
+                else ("{" if k is ParamKind.OPT_GROUP else (p.open_ch or "["))
+            )
+            cl = (
+                p.close_ch
+                if req
+                else ("}" if k is ParamKind.OPT_GROUP else (p.close_ch or "]"))
+            )
             par_stop = (
                 False
-                if (strict or (op, cl) in (("[", "]"), ("{", "}")))
+                if strict or (not req and (op, cl) in (("[", "]"), ("{", "}")))
                 else stop_on_par
             )
             hit_g = read_grouping(
@@ -999,55 +1028,29 @@ def read_args(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 全系统唯一 ArgSp
                 fid=fid,
                 unmatched_open=unmatched_open,
             )
-            if hit_g is None:
-                if strict and p.default_toks is not None:
-                    out.append(
-                        BoundArg(
-                            param=p,
-                            toks=p.default_toks,
-                            present=False,
-                            fid=fallback_fid,
-                        )
-                    )
-                else:
-                    out.append(_empty_arg(p, end, fallback_fid))
-            else:
+            if hit_g is not None:
                 out.append(
                     _make_group_arg(
                         p, hit_g[0], hit_g[1], hit_g[2], hit_g[3], fallback_fid
                     )
                 )
                 end = hit_g[2].pos[2]
-            continue
-        if k is ParamKind.DELIM_REQ:
-            hit_r = read_grouping(
-                stream,
-                p.open_ch,
-                p.close_ch,
-                strict=strict,
-                stop_on_par=stop_on_par and not strict,
-                fid=fid,
-                unmatched_open=unmatched_open,
-            )
-            if hit_r is None:
-                if strict and p.default_toks is not None:
-                    out.append(
-                        BoundArg(
-                            param=p,
-                            toks=p.default_toks,
-                            present=False,
-                            fid=fallback_fid,
-                        )
+            elif strict and p.default_toks is not None:
+                out.append(
+                    BoundArg(
+                        param=p,
+                        toks=p.default_toks,
+                        present=False,
+                        fid=fallback_fid,
                     )
-                    continue
+                )
+            elif req:
                 if strict:
-                    _raise_mismatch()
+                    raise ArgMismatch
                 matched = False
                 break
-            out.append(
-                _make_group_arg(p, hit_r[0], hit_r[1], hit_r[2], hit_r[3], fallback_fid)
-            )
-            end = hit_r[2].pos[2]
+            else:
+                out.append(_empty_arg(p, end, fallback_fid))
             continue
         if k in (ParamKind.STAR, ParamKind.TEST):
             ch = p.test_ch or "*"
@@ -1067,7 +1070,7 @@ def read_args(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 全系统唯一 ArgSp
                 out.append(_empty_arg(p, end, fallback_fid))
             continue
         if k is ParamKind.UNTIL:
-            hit_u = read_delimited(
+            hit_u = _read_delimited(
                 stream,
                 p.delim_toks,
                 strict=strict,
@@ -1098,7 +1101,7 @@ def read_args(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 全系统唯一 ArgSp
             end = cl_u.pos[2]
             continue
         if k is ParamKind.UNTIL_GROUP:
-            gtoks = read_until_group(
+            gtoks = _read_until_group(
                 stream,
                 strict=strict,
                 stop_on_par=stop_on_par and not strict,
@@ -1124,7 +1127,7 @@ def read_args(  # noqa: C901, PLR0912, PLR0913, PLR0915 -- 全系统唯一 ArgSp
                 end = gtoks[-1].pos[2]
             continue
         if strict:
-            _raise_mismatch()
+            raise ArgMismatch
         matched = False
         break
     return BoundArgs(args=tuple(out), end=end, matched=matched)

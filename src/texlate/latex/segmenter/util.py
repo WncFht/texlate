@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 
 from texlate.core.texscan import BEGIN_DOC_RX, DOCCLASS_RX, mask_tex
-from texlate.latex.model import PhType, Span
+from texlate.latex.argspec import ArgParam, ArgSpecIR, ParamKind, compile_xparse
+from texlate.latex.model import PhType, SiteFlags, Span
 from texlate.latex.placeholder import PH_RX
 from texlate.latex.tables import (
     ACCENT_CHARS,
@@ -22,7 +23,9 @@ from texlate.latex.tables import (
     OPAQUE_BODY_ENVS,
     PROTECTED_ENVS,
     REF_NAMES,
+    REGISTRY,
     TRANSPARENT_NAMES,
+    CmdFlags,
 )
 
 if TYPE_CHECKING:
@@ -80,8 +83,31 @@ _ENV_CS = ("begin", "end")
 _MATH_OPEN_CS = ("[", "(")
 _MATH_CLOSE_CS = ("]", ")")
 _HYPERREF_BRACE_MAX = 4
+_STAR_SPEC = compile_xparse("s")
+_HYPERREF_BRACE_SPEC = ArgSpecIR((ArgParam(ParamKind.MAND),) * _HYPERREF_BRACE_MAX)
 _KEYARG_TAIL_RX = re.compile(r"\\([a-zA-Z@]+)\s*$")
 _KEYARG_TAIL_DEPTH = 4
+
+
+def _build_cs_site_flags() -> dict[str, SiteFlags]:
+    out: dict[str, SiteFlags] = {}
+    for flag, site in (
+        (CmdFlags.SOUL, SiteFlags.IN_SOUL_CS),
+        (CmdFlags.NONTEXT_MARK, SiteFlags.IN_NONTEXT_CS),
+        (CmdFlags.MOVING_CTX, SiteFlags.IN_MOVING_CTX),
+    ):
+        for name in REGISTRY.cmds_with(flag):
+            key = name.rstrip("*").lower()
+            out[key] = out.get(key, SiteFlags.NONE) | site
+    return out
+
+
+_CS_SITE_FLAG: dict[str, SiteFlags] = _build_cs_site_flags()
+
+
+def _cmd_site_flag(name: str) -> SiteFlags:
+    return _CS_SITE_FLAG.get(name.rstrip("*").lower(), SiteFlags.NONE)
+
 
 _COND_GROUP_ARGS = {
     "iftoggle": 1,
@@ -237,17 +263,25 @@ def _env_mand_count(env: str, reg: object | None) -> int:
 
 
 def _scan_envtag(
-    pull: Callable[[], Tok | None], surf: Callable[[Tok], str] = _tok_surface
+    pull: Callable[[], Tok | None],
+    surf: Callable[[Tok], str] = _tok_surface,
+    out: list[Tok] | None = None,
 ) -> tuple[str, Tok] | None:
-    open_t = pull()
+    def _pull() -> Tok | None:
+        tok = pull()
+        if tok is not None and out is not None:
+            out.append(tok)
+        return tok
+
+    open_t = _pull()
     while open_t is not None and open_t.kind in ("space", "eol_par"):
-        open_t = pull()
+        open_t = _pull()
     if open_t is None or open_t.kind != "lbrace":
         return None
     depth = 1
     parts: list[str] = []
     while True:
-        x = pull()
+        x = _pull()
         if x is None or x.kind == "eol_par":
             return None
         if x.kind == "lbrace":

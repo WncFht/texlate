@@ -114,6 +114,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
         )
 
     parsed_math_starts: Mapping[str, tuple[int, int]] | None = None
+    parsed_math_maps: Mapping[str, Mapping[tuple[int, str], int]] | None = None
     parsed_math_entries: Sequence[tuple[int, int, str, int, str]] | None = None
     parsed_ph_frags: Mapping[str, Mapping[str, str]] | None = None
     if scans is None:
@@ -121,12 +122,12 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
             parse_base,
             base_dir,
             main_rel,
-            prior_build_dir=prior_build_dir,
             front_matter=config.front_matter,
             callbacks=cb,
         )
         scans = parsed.scans
         parsed_math_starts = parsed.file_math_starts
+        parsed_math_maps = parsed.file_math_maps
         parsed_math_entries = parsed.math_entries
         parsed_ph_frags = parsed.ph_frag_map
 
@@ -248,6 +249,7 @@ async def retranslate_chunk(  # noqa: C901, PLR0911, PLR0912, PLR0913, PLR0915 -
                 callbacks=cb,
                 policy=RepairPolicy(fixloop=False, logfix=False),
                 file_math_starts=parsed_math_starts,
+                file_math_maps=parsed_math_maps,
                 existing_en_pdf=(
                     prior_build_dir / "en.pdf" if prior_build_dir is not None else None
                 ),

@@ -257,22 +257,36 @@ _LSTINLINE_OPT_RX: Final = re.compile(r"[ \t]*(?:\[[^\]\n]*\][ \t]*)?")
 _NL_RX: Final = re.compile(r"[\r\n]")
 
 
+_FILECONTENTS_END_RX: Final = {
+    e: re.compile(rf"(?m)^[ \t]*\\end\{{{re.escape(e)}\}}")
+    for e in VERBATIM_ENVS
+    if e.startswith("filecontents")
+}
+_DEAD_END_RX: Final = {
+    e: re.compile(r"(?<=[\r\n])\\end\{" + re.escape(e) + r"\} *(?=[\r\n]|\Z)")
+    for e in DEAD_ENVS
+}
+
+
 def _env_stop(text: str, env: str, pos: int, *, dead: bool) -> int:
     r"""从 ``pos`` 查找 ``\end{env}`` 结束偏移；未找到返回 ``len(text)``。"""
     if dead:
         ending = _dead_end_rx(env).search(text, pos)
-    elif env.startswith("filecontents"):
+        return ending.end() if ending else len(text)
+    if (fc_rx := _FILECONTENTS_END_RX.get(env)) is not None:
         # filecontents 须行首独占，防体内诱饵截短。
-        ending = re.compile(rf"(?m)^[ \t]*\\end\{{{re.escape(env)}\}}").search(
-            text, pos
-        )
-    else:
-        ending = re.compile(r"\\end\{" + re.escape(env) + r"\}").search(text, pos)
-    return ending.end() if ending else len(text)
+        ending = fc_rx.search(text, pos)
+        return ending.end() if ending else len(text)
+    needle = f"\\end{{{env}}}"
+    idx = text.find(needle, pos)
+    return len(text) if idx < 0 else idx + len(needle)
 
 
+@lru_cache(maxsize=16)
 def _dead_end_rx(env: str) -> re.Pattern[str]:
     r"""comment.sty 行锚 ``\end{env}`` 正则。"""
+    if (cached := _DEAD_END_RX.get(env)) is not None:
+        return cached
     return re.compile(r"(?<=[\r\n])\\end\{" + re.escape(env) + r"\} *(?=[\r\n]|\Z)")
 
 
@@ -490,26 +504,20 @@ class TexMask:
 
     raw: str
     masked: str
-    mask_dead: bool = True
     _math_masked: str | None = field(
         default=None, init=False, repr=False, compare=False
     )
 
     @classmethod
-    def build(cls, raw: str, *, mask_dead: bool = True) -> TexMask:
-        """基于 ``raw`` 构建基础注释/逐字/可选失活环境遮盖视图。"""
-        return cls(
-            raw=raw,
-            masked=mask_tex(raw, mask_dead=mask_dead),
-            mask_dead=mask_dead,
-        )
+    def build(cls, raw: str) -> TexMask:
+        """基于 ``raw`` 构建基础注释/逐字/失活环境遮盖视图。"""
+        return cls(raw=raw, masked=mask_tex(raw))
 
     @property
     def math_masked(self) -> str:
         """惰性单次构建并缓存数学等长遮盖视图。"""
         if self._math_masked is None:
-            base = self.masked if self.mask_dead else mask_tex(self.raw)
-            val = _mask_math_from_masked(base)
+            val = _mask_math_from_masked(self.masked)
             object.__setattr__(self, "_math_masked", val)
             return val
         return self._math_masked
@@ -562,6 +570,7 @@ def iter_depth0(rx: re.Pattern[str], vis: str) -> Iterator[re.Match[str]]:
 
 # ================================================================ decls
 
+ENV_TOKEN_RX: Final = re.compile(r"\\(begin|end)\s*\{([^}\s]+)\}")
 BEGIN_DOC_RX: Final = re.compile(r"\\begin\s*\{document\}")
 END_DOC_RX: Final = re.compile(r"\\end\s*\{document\}")
 
@@ -577,27 +586,12 @@ DOCCLASS_DECL_RX: Final = re.compile(
     r"\\(documentclass|documentstyle)" + CMD_BOUNDARY + DECL_TAIL
 )
 DOCSTYLE_DECL_RX: Final = re.compile(r"\\documentstyle" + CMD_BOUNDARY + DECL_TAIL)
-DOCCLASS_OPTS_RX: Final = re.compile(
-    r"\\documentclass" + CMD_BOUNDARY + r"\s*(?:\[([^\]]*)\])?\s*\{"
-)
 
 #: 子文档类声明（母档拉入时子件前导会被吞）。
 SUBDOC_CHILD_RX: Final = re.compile(
     r"\\documentclass"
     + CMD_BOUNDARY
     + r"\s*(?:\[[^\]]*\])?\s*\{\s*(?:subfiles|standalone)\s*\}"
-)
-
-LOADER_CMDS: Final = frozenset(
-    {
-        "usepackage",
-        "RequirePackage",
-        "RequirePackageWithOptions",
-        "LoadClass",
-        "LoadClassWithOptions",
-        "PassOptionsToPackage",
-        "PassOptionsToClass",
-    }
 )
 
 
@@ -607,12 +601,15 @@ INPUT_BRACED_RX: Final = re.compile(
 INPUT_BARE_RX: Final = re.compile(r"\\input\s+(?P<arg>[^\s{}%\\]+)")
 
 
-def iter_input_args(vis: str) -> Iterator[tuple[re.Match[str], str | None]]:
-    r"""产出 ``\input`` 族 braced/bare 命中 ``(match, clean_decl_name(arg))``。"""
-    for match in (
-        *INPUT_BRACED_RX.finditer(vis),
-        *INPUT_BARE_RX.finditer(vis),
-    ):
+def iter_input_args(
+    vis: str, *, extra_rxs: tuple[re.Pattern[str], ...] = ()
+) -> Iterator[tuple[re.Match[str], str | None]]:
+    r"""按源码偏移产出 ``\input`` 族（及可选扩展）命中 ``(match, clean_decl_name(arg))``。"""
+    matches = [*INPUT_BRACED_RX.finditer(vis), *INPUT_BARE_RX.finditer(vis)]
+    for rx in extra_rxs:
+        matches.extend(rx.finditer(vis))
+    matches.sort(key=lambda m: m.start())
+    for match in matches:
         yield match, clean_decl_name(match["arg"])
 
 
@@ -625,12 +622,3 @@ def clean_decl_name(raw: str) -> str | None:
     if not name or not DECL_NAME_RX.match(name):
         return None
     return name
-
-
-# ================================================================ cite
-
-CITE_FAMILY_RE = re.compile(
-    r"\\[a-zA-Z@]*cite[a-zA-Z@]*\*?\s*(?:\[[^\]\n]*\]\s*)*\{([^}]*)\}"
-)
-BIBITEM_KEY_RE = re.compile(r"\\bibitem\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}")
-AUX_CITEKEY_RE = re.compile(r"\\(?:bibcite|citation)\s*\{([^}]*)\}")

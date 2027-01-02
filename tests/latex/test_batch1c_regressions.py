@@ -3,10 +3,10 @@ r"""批次 1C 回归测试：prose_mine、tabular 四连修、dispatch/scanners 
 from __future__ import annotations
 
 from texlate.latex import parse_tex, reconstruct
+from texlate.latex.dmath import build_dmath_meta
 from texlate.latex.model import Chunk, Piece, PieceKind, ScanResult, SiteFlags, Span
 from texlate.latex.reconstruct import reconstruct_with_spans, validate_result
 from texlate.latex.reconstruct.core import _push_with_dmath
-from texlate.latex.segmenter.surface import build_dmath_meta
 from texlate.latex.tables import CHUNK_MAX
 from texlate.pipeline.config import chunk_db_id
 
