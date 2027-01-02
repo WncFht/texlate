@@ -43,4 +43,4 @@ PR 描述简洁写清：触发条件、最终行为、验证结果、未覆盖�
 
 提交使用英文 Conventional Commits，一个提交聚焦一个逻辑变更，格式产出不混入无关改动。CI 覆盖格式、密钥、Python、类型、Shell、跨平台 pytest、fuzz、Web、Zotero 与引擎冒烟；Windows 改动须在原生 shell 和运行时验证，避开系统保留名并按边界层处理进程、信号和文件锁差异。
 
-发行版本由维护者在发版时同步 `pyproject.toml`、`zotero/package.json` 和 tag，发布工作流检查一致性。Bug 与需求使用 issue 模板；安全问题按 [SECURITY.md](SECURITY.md) 报告。
+发行版本由维护者在发版时同步 `pyproject.toml`、`zotero/package.json`、`CHANGELOG.md`（对应 `## [X.Y.Z]` 段落，无需平时手维护 `[Unreleased]`）和 tag `vX.Y.Z`；`release.yml` 会检查三方一致并通过 `scripts/extract_release_notes.py` 截取该段生成 GitHub Release Notes（缺失或为空时失败退出，本地可用 `--version X.Y.Z --repo WncFht/texlate` 预览）。Bug 与需求使用 issue 模板；安全问题按 [SECURITY.md](SECURITY.md) 报告。

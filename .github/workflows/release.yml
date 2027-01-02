@@ -23,10 +23,11 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0 # 保留历史 v* tag 以生成 Full Changelog compare 链接
 
-      # tag 必须与 pyproject + zotero/package.json 同版号——一处漂移三面
-      # 分叉（wheel 版本 ≠ xpi 版本 ≠ 用户预期），发布前先炸在此处。
-      - name: tag ↔ version 一致性断言
+      # tag 必须与 pyproject + zotero/package.json 同版号，且 CHANGELOG.md 须有对应段落。
+      - name: tag ↔ version 一致性断言与 Release Notes 提取
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           PKG=$(python3 -c "import tomllib; \
@@ -37,7 +38,12 @@ jobs:
             echo "::error::tag v$TAG != pyproject $PKG / zotero $ZOT"
             exit 1
           fi
-          echo "version $TAG 三方一致"
+          python3 scripts/extract_release_notes.py \
+            --version "$GITHUB_REF_NAME" \
+            --changelog CHANGELOG.md \
+            --repo "$GITHUB_REPOSITORY" \
+            --out "$RUNNER_TEMP/release-notes.md"
+          echo "version $TAG 三方一致，Release Notes 已就绪"
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
@@ -78,7 +84,9 @@ jobs:
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
             gh release create "$GITHUB_REF_NAME" \
-              --title "texlate $GITHUB_REF_NAME" --generate-notes
+              --title "texlate $GITHUB_REF_NAME" \
+              --notes-file "$RUNNER_TEMP/release-notes.md" \
+              --verify-tag
           gh release upload "$GITHUB_REF_NAME" dist/* --clobber
 
       # OIDC trusted publishing：PyPI 项目页配 pending publisher
