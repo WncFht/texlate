@@ -9,6 +9,7 @@ from texlate.compile.contracts import apply_edits, group_end, visible_tex
 from texlate.compile.project.graph import MAIN_TEX_SUFFIXES, ProjectGraph
 from texlate.compile.project.preamble import Anchor, PreamblePatcher
 from texlate.compile.project.prepare import iter_project_files, read_tex_safe
+from texlate.core.texscan import needs_seam_space
 from texlate.latex.model import ws_skip
 from texlate.latex.tables import REGISTRY, EnvFlags
 
@@ -282,8 +283,8 @@ def _pop_to(stack: list[str], pending: dict[int, _WrapRec], name: str) -> None:
         pending.pop(len(stack), None)
 
 
-def _neg_space_edits(vis: str, lo: int, hi: int) -> list[tuple[int, int, str]]:
-    out: list[tuple[int, int, str]] = []
+def _neg_space_spans(vis: str, lo: int, hi: int) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
     for m in re.finditer(r"\\(?:vspace|hspace)\*?", vis[lo:hi]):
         i = ws_skip(vis, lo + m.end())
         if i >= hi or vis[i] != "{":
@@ -292,14 +293,63 @@ def _neg_space_edits(vis: str, lo: int, hi: int) -> list[tuple[int, int, str]]:
         if end > hi:
             continue
         if vis[i + 1 : end - 1].lstrip().startswith("-"):
-            out.append((lo + m.start(), end, ""))
-    out.extend(
-        (lo + m.start(), lo + m.end(), "")
+            spans.append((lo + m.start(), end))
+    spans.extend(
+        (lo + m.start(), lo + m.end())
         for m in re.finditer(
             r"\\vskip\s*-(?:\s*[0-9.]+\s*[a-z]{2}|\s*\\[a-zA-Z@]+)", vis[lo:hi]
         )
     )
-    return out
+    spans.sort()
+    return spans
+
+
+def _neg_space_edits(
+    tex: str, vis: str, lo: int, hi: int
+) -> list[tuple[int, int, str]]:
+    r"""清理降级浮体内的负间距命令；删除后退化为空白的行改写为 ``%`` 防触发 ``\par``。"""
+    spans = _neg_space_spans(vis, lo, hi)
+    if not spans:
+        return []
+    edits: list[tuple[int, int, str]] = []
+    i, n = 0, len(spans)
+    while i < n:
+        g_lo = tex.rfind("\n", 0, spans[i][0]) + 1
+        nl = tex.find("\n", max(spans[i][0], spans[i][1] - 1))
+        g_hi = len(tex) if nl == -1 else nl + 1
+        j = i + 1
+        while j < n and spans[j][0] < g_hi:
+            nl = tex.find("\n", max(spans[j][0], spans[j][1] - 1))
+            g_hi = len(tex) if nl == -1 else nl + 1
+            j += 1
+
+        parts: list[str] = []
+        cur = g_lo
+        for s, e in spans[i:j]:
+            parts.append(tex[cur:s])
+            kept_nl = "".join(ch for ch in tex[s:e] if ch in "\r\n")
+            if not kept_nl and needs_seam_space("".join(parts), tex[e:g_hi]):
+                parts.append(" ")
+            else:
+                parts.append(kept_nl)
+            cur = e
+        parts.append(tex[cur:g_hi])
+
+        orig_lines = tex[g_lo:g_hi].split("\n")
+        erased_lines = "".join(parts).split("\n")
+        out_lines = [
+            f"%{'\r' if erased.endswith('\r') else ''}"
+            if erased != orig and not erased.strip(" \t\r")
+            else erased
+            for orig, erased in zip(orig_lines, erased_lines, strict=True)
+        ]
+        out = "\n".join(out_lines)
+
+        e_lo, e_hi = max(g_lo, lo), min(g_hi, hi)
+        lead, trail = e_lo - g_lo, g_hi - e_hi
+        edits.append((e_lo, e_hi, out[lead : len(out) - trail if trail else len(out)]))
+        i = j
+    return edits
 
 
 def _demote_pair(rec: _WrapRec) -> tuple[str, str]:
@@ -350,7 +400,7 @@ def demote_wrapfloats_text(tex: str) -> tuple[str, int]:
             b_end = rec["begin_end"]
             edits.append((b_start, b_end, begin_repl))
             edits.append((m.start(), m.end(), end_repl))
-            edits.extend(_neg_space_edits(vis, b_end, m.start()))
+            edits.extend(_neg_space_edits(tex, vis, b_end, m.start()))
             n_demoted += 1
         elif name in stack:
             _pop_to(stack, pending, name)

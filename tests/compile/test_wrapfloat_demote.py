@@ -151,7 +151,7 @@ def test_line_count_stable() -> None:
 
 
 def test_neg_vspace_scrubbed() -> None:
-    """负 \\vspace/\\hspace/\\vskip 是 wrapfig 收区 hack——进浮体盒即溢出。"""
+    """负 \\vspace/\\hspace/\\vskip 清除后，退化为空白的行改写为 ``%``，不在 ``\\caption`` 内产生 ``\\par``。"""
     tex = _PRE + (
         "\\begin{wrapfigure}{r}{0.5\\textwidth}\n"
         "  \\centering\n"
@@ -166,10 +166,53 @@ def test_neg_vspace_scrubbed() -> None:
     )
     out, n = _demote_wrapfloats_text(tex)
     assert n == 1
+    assert out.count("\n") == tex.count("\n")
     assert "\\vspace" not in out
     assert "\\hspace" not in out
     assert "\\vskip" not in out
-    assert "\\caption{cap tail" in out
+    assert "\\caption{cap tail\n%\n%\n  }" in out
+
+
+def test_neg_vspace_edge_cases() -> None:
+    """覆盖同行多命令、跨行命令、同行尾注/verb、wraptable \\hline、同行 begin/end 与控制字防粘连。"""
+    tex = _PRE + (
+        "\\begin{wrapfigure}{r}{0.5\\textwidth}\\vspace{-10pt}\n"
+        "  \\vspace{-10pt} \\hspace*{-6mm}\n"
+        "  \\vspace{-5pt} % keep comment\n"
+        "  \\verb|\\vspace{-1pt}| \\vspace{-5pt}\n"
+        "  \\caption{a \\vspace{\n"
+        "    -20pt\n"
+        "  } b}\n"
+        "  \\centering\\vspace{-4pt}Caption\n"
+        "\\vspace{-8pt}\\end{wrapfigure}\n"
+        "\\begin{wraptable}{r}{0.5\\textwidth}\n"
+        "  \\begin{tabular}{cc}\n"
+        "  a & b \\\\\n"
+        "  \\vspace{-4pt}\n"
+        "  \\hline\n"
+        "  \\end{tabular}\n"
+        "\\end{wraptable}\n\\end{document}\n"
+    )
+    out, n = _demote_wrapfloats_text(tex)
+    assert n == 2  # noqa: PLR2004 -- 用例含 1 个 wrapfigure + 1 个 wraptable
+    assert out.count("\n") == tex.count("\n")
+    # 同行多命令只输出单个 %
+    assert "\n%\n" in out
+    # 同行尾注原样保留，不插入多余 % 或 {}
+    assert "   % keep comment\n" in out
+    assert "{}" not in out
+    # 同行 \verb 不误触
+    assert "\\verb|\\vspace{-1pt}| \n" in out
+    # 跨行命令两侧带文：中行变 %，末行不注释掉 b}
+    assert "\\caption{a \n%\n b}\n" in out
+    # 控制字防粘连
+    assert "\\centering Caption\n" in out
+    # wraptable 中 \\ 与 \hline 之间是零 token 的 %，无 {}
+    assert "a & b \\\\\n%\n  \\hline\n" in out
+    # 幂等性
+    out2, n2 = _demote_wrapfloats_text(out)
+    assert n2 == 0
+    assert out2 == out
 
 
 def test_pos_vspace_kept() -> None:
