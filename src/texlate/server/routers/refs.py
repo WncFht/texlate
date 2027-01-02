@@ -57,9 +57,7 @@ _MAX_DOI = 256
 _MAX_ARXIV = 64
 
 
-def _resolve_dual_path(
-    deps: AppDeps, task_id: str
-) -> Path | None:
+def _resolve_dual_path(deps: AppDeps, task_id: str) -> Path | None:
     rec = deps.store.files.file_record(task_id, "dual_json")
     if rec is None:
         return None
@@ -347,7 +345,9 @@ async def _resolve_meta_for_entries(
         )
         doi_open = doi_sid is not None and deps.refs_neg_cache.get(doi_sid) is None
         if arxiv_sid is not None and arxiv_open:
-            s2_waiters.setdefault(arxiv_sid, []).append((key, doi if doi_open else None))
+            s2_waiters.setdefault(arxiv_sid, []).append(
+                (key, doi if doi_open else None)
+            )
         elif doi_sid is not None and doi_open:
             s2_waiters.setdefault(doi_sid, []).append((key, doi))
         elif doi is not None and doi_open:
@@ -388,9 +388,7 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 单
     inflight_bib: dict[str, asyncio.Task[tuple[Path, str]]] = {}
     inflight_meta: dict[str, asyncio.Task[dict[str, Any]]] = {}
 
-    async def _ensure_bib(
-        task_id: str, row: Mapping[str, Any]
-    ) -> tuple[Path, str]:
+    async def _ensure_bib(task_id: str, row: Mapping[str, Any]) -> tuple[Path, str]:
         bib_path = _bib_path(deps, task_id)
         doc, sha = await asyncio.to_thread(_read_bib_file, bib_path)
         if doc is not None and sha is not None:
@@ -416,7 +414,16 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 单
         bib_path, sha = await _ensure_bib(task_id, row)
         doc, cur_sha = await asyncio.to_thread(_read_bib_file, bib_path)
         if doc is None or cur_sha is None:
-            return bib_path, sha, {"v": BIB_SCHEMA_VERSION, "source": "none", "has_bib_src": False, "entries": []}
+            return (
+                bib_path,
+                sha,
+                {
+                    "v": BIB_SCHEMA_VERSION,
+                    "source": "none",
+                    "has_bib_src": False,
+                    "entries": [],
+                },
+            )
         return bib_path, cur_sha, doc
 
     @app.get(
@@ -472,7 +479,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 单
         """返回任务收藏引用键列表（旧前缀键如 ``bib.bib20`` 按 ``bib.json`` 自动映射）。"""
         deps.get_task(request, task_id)
         raw_kept = deps.store.kept.kept_list(task_id)
-        bib_doc, _sha = await asyncio.to_thread(_read_bib_file, _bib_path(deps, task_id))
+        bib_doc, _sha = await asyncio.to_thread(
+            _read_bib_file, _bib_path(deps, task_id)
+        )
         return {"keys": _canonical_kept_keys(raw_kept, bib_doc)}
 
     @app.put(
@@ -489,14 +498,18 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901, PLR0915 -- 单
             return {"kept": True}
         deps.store.kept.kept_delete(task_id, payload.key)
         # 同步清理旧格式别名（如 bib.bib20）以防取消收藏后回现
-        bib_doc, _sha = await asyncio.to_thread(_read_bib_file, _bib_path(deps, task_id))
+        bib_doc, _sha = await asyncio.to_thread(
+            _read_bib_file, _bib_path(deps, task_id)
+        )
         entries = (bib_doc or {}).get("entries") or []
         if entries:
             target = canonical_bib_lookup(entries, payload.key) or canon_cite_key(
                 payload.key
             )
             for old_key in list(deps.store.kept.kept_list(task_id)):
-                if (canonical_bib_lookup(entries, old_key) or canon_cite_key(old_key)) == target:
+                if (
+                    canonical_bib_lookup(entries, old_key) or canon_cite_key(old_key)
+                ) == target:
                     deps.store.kept.kept_delete(task_id, old_key)
         return {"kept": False}
 

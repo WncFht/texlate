@@ -483,7 +483,6 @@ describe("Track 2A: pdfCards 使用 annotationlayerrendered 替代全局 Mutatio
                         viewer: { container },
                     }) as unknown as ReturnType<typeof createPdfSession>,
                 paneEl: () => container,
-                pdfDoc: () => null,
                 destIndex: {
                     destNames,
                     destSites: new Map(),

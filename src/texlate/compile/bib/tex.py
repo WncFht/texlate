@@ -18,15 +18,45 @@ _PROVIDECMD_RX: Final = re.compile(
 )
 
 _ACCENT_COMBINING: Final[dict[str, str]] = {
-    "`": "\u0300", "'": "\u0301", "^": "\u0302", "~": "\u0303", "=": "\u0304",
-    "u": "\u0306", ".": "\u0307", '"': "\u0308", "r": "\u030a", "H": "\u030b",
-    "v": "\u030c", "d": "\u0323", "c": "\u0327", "k": "\u0328", "b": "\u0331",
+    "`": "\u0300",
+    "'": "\u0301",
+    "^": "\u0302",
+    "~": "\u0303",
+    "=": "\u0304",
+    "u": "\u0306",
+    ".": "\u0307",
+    '"': "\u0308",
+    "r": "\u030a",
+    "H": "\u030b",
+    "v": "\u030c",
+    "d": "\u0323",
+    "c": "\u0327",
+    "k": "\u0328",
+    "b": "\u0331",
 }
 _SPECIAL_TEX_CHARS: Final[dict[str, str]] = {
-    "ss": "ß", "SS": "ẞ", "o": "ø", "O": "Ø", "l": "ł", "L": "Ł",
-    "aa": "å", "AA": "Å", "ae": "æ", "AE": "Æ", "oe": "œ", "OE": "Œ",
-    "i": "ı", "j": "ȷ", "dj": "đ", "DJ": "Đ", "dh": "ð", "DH": "Ð",
-    "th": "þ", "TH": "Þ", "ng": "ŋ", "NG": "Ŋ",
+    "ss": "ß",
+    "SS": "ẞ",
+    "o": "ø",
+    "O": "Ø",
+    "l": "ł",
+    "L": "Ł",
+    "aa": "å",
+    "AA": "Å",
+    "ae": "æ",
+    "AE": "Æ",
+    "oe": "œ",
+    "OE": "Œ",
+    "i": "ı",
+    "j": "ȷ",
+    "dj": "đ",
+    "DJ": "Đ",
+    "dh": "ð",
+    "DH": "Ð",
+    "th": "þ",
+    "TH": "Þ",
+    "ng": "ŋ",
+    "NG": "Ŋ",
 }
 _SIMPLE_CMD_TEXT: Final[dict[str, str]] = {
     "bibnamedelima": " ",
@@ -43,20 +73,67 @@ _SIMPLE_CMD_TEXT: Final[dict[str, str]] = {
 }
 _DOTLESS_MAP: Final[dict[str, str]] = {"\\i": "i", "\\j": "j", "ı": "i", "ȷ": "j"}
 _ESCAPED_PUNCT: Final[dict[str, str]] = {
-    "\\": " ", "&": "&", "%": "%", "_": "_", "$": "$", "#": "#",
-    "{": "\x00LBRACE\x00", "}": "\x00RBRACE\x00",
-    ",": " ", ";": " ", "!": "", " ": " ", "/": "", "-": "",
+    "\\": " ",
+    "&": "&",
+    "%": "%",
+    "_": "_",
+    "$": "$",
+    "#": "#",
+    "{": "\x00LBRACE\x00",
+    "}": "\x00RBRACE\x00",
+    ",": " ",
+    ";": " ",
+    "!": "",
+    " ": " ",
+    "/": "",
+    "-": "",
 }
-_UNWRAP_1ARG: Final[frozenset[str]] = frozenset({
-    "showarticletitle", "emph", "textit", "textbf", "textrm", "texttt",
-    "textsc", "textsf", "textnormal", "textup", "textsl", "textmd", "underline",
-    "enquote", "mkbibquote", "mkbibemph", "mkbibbold", "mkbibitalic",
-    "mkbibparens", "mkbibbrackets", "mkbibacro", "natexlab", "mbox", "hbox",
-    "operatorname", "mathrm", "mathbf", "mathit", "mathcal", "mathsf", "mathtt",
-    "mathbb", "text", "firstchoice", "noopsort", "bibstring",
-    "capitalisewords", "capitalisefmtwords", "sortname",
-})
-_DROP_1ARG: Final[frozenset[str]] = frozenset({"hspace", "vspace", "phantom", "hphantom"})
+_UNWRAP_1ARG: Final[frozenset[str]] = frozenset(
+    {
+        "showarticletitle",
+        "emph",
+        "textit",
+        "textbf",
+        "textrm",
+        "texttt",
+        "textsc",
+        "textsf",
+        "textnormal",
+        "textup",
+        "textsl",
+        "textmd",
+        "underline",
+        "enquote",
+        "mkbibquote",
+        "mkbibemph",
+        "mkbibbold",
+        "mkbibitalic",
+        "mkbibparens",
+        "mkbibbrackets",
+        "mkbibacro",
+        "natexlab",
+        "mbox",
+        "hbox",
+        "operatorname",
+        "mathrm",
+        "mathbf",
+        "mathit",
+        "mathcal",
+        "mathsf",
+        "mathtt",
+        "mathbb",
+        "text",
+        "firstchoice",
+        "noopsort",
+        "bibstring",
+        "capitalisewords",
+        "capitalisefmtwords",
+        "sortname",
+    }
+)
+_DROP_1ARG: Final[frozenset[str]] = frozenset(
+    {"hspace", "vspace", "phantom", "hphantom"}
+)
 _DROP_SWITCH_RX: Final = re.compile(
     r"\\(?:penalty\s*-?\d+|newblock|relax|protect|allowbreak|sloppy|newline|"
     r"linebreak(?:\[\d+\])?|nopagebreak(?:\[\d+\])?|goodbreak|break|"
@@ -291,7 +368,9 @@ def _tex_to_plain_once(s: str) -> str:
             out.append(rep)
             i += 1
             continue
-        lig = next((pair for pair in _PLAIN_LIGATURES if s.startswith(pair[0], i)), None)
+        lig = next(
+            (pair for pair in _PLAIN_LIGATURES if s.startswith(pair[0], i)), None
+        )
         if lig is not None:
             out.append(lig[1])
             i += len(lig[0])

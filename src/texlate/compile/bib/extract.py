@@ -16,14 +16,48 @@ if TYPE_CHECKING:
 _KEY_STRIP_RX: Final = re.compile(r"^(?:cite\.(?:\d+@)?|bib\.)", re.IGNORECASE)
 _TEX_HEX_RUN_RX: Final = re.compile(r"(?:\^\^[0-9a-f]{2})+", re.IGNORECASE)
 
-_OLD_ARXIV_ARCHIVES: Final[frozenset[str]] = frozenset({
-    "acc-phys", "adap-org", "alg-geom", "ao-sci", "astro-ph", "atom-ph",
-    "bayes-an", "chao-dyn", "chem-ph", "cmp-lg", "comp-gas", "cond-mat",
-    "cs", "dg-ga", "econ", "eess", "funct-an", "gr-qc", "hep-ex", "hep-lat",
-    "hep-ph", "hep-th", "math", "math-ph", "mtrl-th", "nlin", "nucl-ex",
-    "nucl-th", "patt-sol", "physics", "plasm-ph", "q-alg", "q-bio", "q-fin",
-    "quant-ph", "solv-int", "stat", "supr-con",
-})
+_OLD_ARXIV_ARCHIVES: Final[frozenset[str]] = frozenset(
+    {
+        "acc-phys",
+        "adap-org",
+        "alg-geom",
+        "ao-sci",
+        "astro-ph",
+        "atom-ph",
+        "bayes-an",
+        "chao-dyn",
+        "chem-ph",
+        "cmp-lg",
+        "comp-gas",
+        "cond-mat",
+        "cs",
+        "dg-ga",
+        "econ",
+        "eess",
+        "funct-an",
+        "gr-qc",
+        "hep-ex",
+        "hep-lat",
+        "hep-ph",
+        "hep-th",
+        "math",
+        "math-ph",
+        "mtrl-th",
+        "nlin",
+        "nucl-ex",
+        "nucl-th",
+        "patt-sol",
+        "physics",
+        "plasm-ph",
+        "q-alg",
+        "q-bio",
+        "q-fin",
+        "quant-ph",
+        "solv-int",
+        "stat",
+        "supr-con",
+    }
+)
 
 _URL_MACRO_RX: Final = re.compile(r"\\(?:url|href|path|doi|eprint)\s*\{")
 _ARXIV_URL_RX: Final = re.compile(
@@ -84,9 +118,7 @@ def canon_cite_key(raw: str) -> str:
     return _decode_tex_hex(_KEY_STRIP_RX.sub("", raw.strip()))
 
 
-def canonical_bib_lookup(
-    entries: Sequence[Mapping[str, Any]], key: str
-) -> str | None:
+def canonical_bib_lookup(entries: Sequence[Mapping[str, Any]], key: str) -> str | None:
     """按精确 → ``canon_cite_key`` 精确 → ``casefold()`` 将任意引用键映回 ``bib.json`` 规范键。"""
     by_exact = {str(e["key"]): str(e["key"]) for e in entries if e.get("key")}
     if key in by_exact:
@@ -159,7 +191,9 @@ def _raw_macro_payloads(raw_tex: str) -> tuple[list[str], list[str], list[str]]:
     pos = 0
     while (m := _URL_MACRO_RX.search(raw_tex, pos)) is not None:
         macro = m.group(0).split("{", 1)[0].lstrip("\\").rstrip()
-        end = match_brace(raw_tex, m.end() - 1, verbatim=macro in ("url", "href", "path"))
+        end = match_brace(
+            raw_tex, m.end() - 1, verbatim=macro in ("url", "href", "path")
+        )
         if end is None:
             pos = m.end()
             continue
@@ -199,7 +233,11 @@ def extract_ref_ids(  # noqa: C901 -- 多源两阶段 ID 抽取阶梯
 
     if fields:
         ep = (fields.get("eprint") or "").strip()
-        ap = (fields.get("archiveprefix") or fields.get("eprinttype") or "").strip().lower()
+        ap = (
+            (fields.get("archiveprefix") or fields.get("eprinttype") or "")
+            .strip()
+            .lower()
+        )
         if ep and (not ap or "arxiv" in ap):
             arxiv_id = _valid_arxiv(ep)
         if fields.get("doi"):
@@ -212,7 +250,9 @@ def extract_ref_ids(  # noqa: C901 -- 多源两阶段 ID 抽取阶梯
         arxiv_id = arxiv_id or _valid_arxiv(ep)
     for md in macro_dois:
         doi = doi or norm_doi(md) or _extract_doi(md)
-    cand_urls.extend(nu for u in (*macro_urls, *html_hrefs) if (nu := _norm_external_url(u)))
+    cand_urls.extend(
+        nu for u in (*macro_urls, *html_hrefs) if (nu := _norm_external_url(u))
+    )
 
     blobs = (*cand_urls, raw_tex, plain_text)
     if arxiv_id is None:
@@ -222,7 +262,9 @@ def extract_ref_ids(  # noqa: C901 -- 多源两阶段 ID 抽取阶梯
     if arxiv_id is None and doi and doi.startswith("10.48550/arxiv."):
         arxiv_id = _valid_arxiv(doi)
 
-    url = next((cu for cu in cand_urls if not _is_redundant_url(cu, arxiv_id, doi)), None)
+    url = next(
+        (cu for cu in cand_urls if not _is_redundant_url(cu, arxiv_id, doi)), None
+    )
     if url is None and plain_text:
         for m in _HTTP_URL_RX.finditer(plain_text):
             cu = _norm_external_url(m.group(0))

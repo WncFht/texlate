@@ -191,14 +191,24 @@ def _left_join_bib(entries: list[dict[str, Any]], bib_data: ParsedBib) -> None:
     struct_cache: dict[str, dict[str, Any]] = {}
     for rec in entries:
         key = str(rec["key"])
-        hit_key = key if key in bib_data.entries else bib_data.entries_ci.get(key.casefold())
+        hit_key = (
+            key if key in bib_data.entries else bib_data.entries_ci.get(key.casefold())
+        )
         if not hit_key:
             continue
         meta = struct_cache.get(hit_key)
         if meta is None:
             meta = bib_struct_fields(bib_data.entries[hit_key], bib_data.string_vals)
             struct_cache[hit_key] = meta
-        for field_name in ("title", "authors", "year", "venue", "arxivId", "doi", "url"):
+        for field_name in (
+            "title",
+            "authors",
+            "year",
+            "venue",
+            "arxivId",
+            "doi",
+            "url",
+        ):
             if not rec.get(field_name) and meta.get(field_name):
                 rec[field_name] = meta[field_name]
 
@@ -228,23 +238,35 @@ def _build_from_bbl_map(
     for idx_file, rel in enumerate((primary, *secondaries)):
         is_primary = idx_file == 0
         raw = bbl_files[rel]
-        if "\\entry{" in raw and "\\endentry" in raw and (parsed_blx := parse_biblatex_bbl(raw)):
+        if (
+            "\\entry{" in raw
+            and "\\endentry" in raw
+            and (parsed_blx := parse_biblatex_bbl(raw))
+        ):
             used_biblatex = True
             for item in parsed_blx:
                 key = str(item["key"])
-                if key in seen or (not is_primary and ctx.cited_keys and key not in ctx.cited_keys):
+                if key in seen or (
+                    not is_primary and ctx.cited_keys and key not in ctx.cited_keys
+                ):
                     continue
                 seen.add(key)
                 item["label"] = (
-                    ctx.aux_labels.get(key) or item.get("label") or f"[{len(entries) + 1}]"
+                    ctx.aux_labels.get(key)
+                    or item.get("label")
+                    or f"[{len(entries) + 1}]"
                 )
                 entries.append(item)
             continue
         for key, opt_raw, body_raw in parse_classic_bbl(raw, require_env=False):
-            if key in seen or (not is_primary and ctx.cited_keys and key not in ctx.cited_keys):
+            if key in seen or (
+                not is_primary and ctx.cited_keys and key not in ctx.cited_keys
+            ):
                 continue
             seen.add(key)
-            entries.append(_classic_entry_rec(key, opt_raw, body_raw, len(entries) + 1, ctx))
+            entries.append(
+                _classic_entry_rec(key, opt_raw, body_raw, len(entries) + 1, ctx)
+            )
     if not entries:
         return "none", []
     _left_join_bib(entries, bib_data)
@@ -270,7 +292,9 @@ def _build_from_inline_tex(
                 if key in seen:
                     continue
                 seen.add(key)
-                entries.append(_classic_entry_rec(key, opt_raw, body_raw, len(entries) + 1, ctx))
+                entries.append(
+                    _classic_entry_rec(key, opt_raw, body_raw, len(entries) + 1, ctx)
+                )
         if entries:
             return entries
     return []
@@ -353,7 +377,9 @@ def extract_bib(  # noqa: PLR0913 -- 按权威序收敛五级源
     has_bib_src = bool(bib_data.entries)
 
     orig_tex = _filter_ext(base_files, ".tex") or _filter_ext(tar_files, ".tex")
-    tex_cite_order, cite_all, numbers_mode, detected_stem = _extract_tex_cite_info(orig_tex)
+    tex_cite_order, cite_all, numbers_mode, detected_stem = _extract_tex_cite_info(
+        orig_tex
+    )
     main_stem = PurePosixPath(main_rel).stem if main_rel else detected_stem
 
     aux_data = _read_aux_labels(
@@ -363,7 +389,11 @@ def extract_bib(  # noqa: PLR0913 -- 按权威序收敛五级源
     )
     cite_order = list(
         dict.fromkeys(
-            (*aux_data.citations, *tex_cite_order, *_read_refs_json_cite_keys(refs_json_paths))
+            (
+                *aux_data.citations,
+                *tex_cite_order,
+                *_read_refs_json_cite_keys(refs_json_paths),
+            )
         )
     )
     cited_keys = set(cite_order)
@@ -375,7 +405,11 @@ def extract_bib(  # noqa: PLR0913 -- 按权威序收敛五级源
 
     # Tier 1: 编译产物 .bbl（build-time zh_dir，legacy base/ → zh-src.zip → src.tar）
     bbl_map = next(
-        (m for b in (zh_files, base_files, zip_files, tar_files) if (m := _filter_ext(b, ".bbl"))),
+        (
+            m
+            for b in (zh_files, base_files, zip_files, tar_files)
+            if (m := _filter_ext(b, ".bbl"))
+        ),
         {},
     )
     if bbl_map:
@@ -390,12 +424,12 @@ def extract_bib(  # noqa: PLR0913 -- 按权威序收敛五级源
 
     # Tier 2: 原语言 .tex 内联 \bibitem（绝不从 zh-src.zip 读取）
     if orig_tex and (
-        inline_entries := _build_from_inline_tex(
-            orig_tex, main_stem=main_stem, ctx=ctx
-        )
+        inline_entries := _build_from_inline_tex(orig_tex, main_stem=main_stem, ctx=ctx)
     ):
         _left_join_bib(inline_entries, bib_data)
-        return BibDoc(source="tex_bibitem", has_bib_src=has_bib_src, entries=inline_entries)
+        return BibDoc(
+            source="tex_bibitem", has_bib_src=has_bib_src, entries=inline_entries
+        )
 
     # Tier 3: 原始 .bib（按引用序过滤排序，避免私有全量 .bib 污染）
     if bib_data.entries:
@@ -404,7 +438,11 @@ def extract_bib(  # noqa: PLR0913 -- 按权威序收敛五级源
                 dict.fromkeys(
                     hk
                     for ck in cite_order
-                    if (hk := ck if ck in bib_data.entries else bib_data.entries_ci.get(ck.casefold()))
+                    if (
+                        hk := ck
+                        if ck in bib_data.entries
+                        else bib_data.entries_ci.get(ck.casefold())
+                    )
                 )
             ) or list(bib_data.entries)
         else:

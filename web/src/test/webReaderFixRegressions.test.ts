@@ -392,6 +392,7 @@ describe("W2 P1: overlayHost stats/share 互斥与隐藏栏 EscStack 过滤", ()
             // original 侧卡片打开时 EscStack card 层活跃；切到 translated 时自动关闭隐藏侧卡片
             overlay.setCard({
                 kind: "cite",
+                refKey: "k1",
                 side: "original",
                 rect: { left: 0, right: 10, top: 0, bottom: 10 },
                 onJump: vi.fn(),

@@ -298,7 +298,7 @@ describe("3. prevFocus 继承、防重开与 RefsPanel 契约", () => {
         expect(onJumpRef).toHaveBeenCalledWith("k1");
 
         // 触发 authBox，密码框按 Esc 只关 authBox，再按 Esc 才关面板
-        let triggerAuth!: (retry: (k: string) => Promise<unknown>) => void;
+        let triggerAuth!: (retry: (k: string) => Promise<void>) => void;
         ct.setAuthHost = (fn) => {
             if (fn) triggerAuth = fn;
         };
@@ -540,12 +540,12 @@ describe("4. LAYER_SPEC、焦点域、抑制通道与 PopoverCard 方向锁", ()
             value: 1000,
         });
 
-        let roCb: (() => void) | null = null;
+        const ro: { cb?: () => void } = {};
         vi.stubGlobal(
             "ResizeObserver",
             class {
                 constructor(cb: () => void) {
-                    roCb = cb;
+                    ro.cb = cb;
                 }
                 observe() {}
                 disconnect() {}
@@ -584,7 +584,7 @@ describe("4. LAYER_SPEC、焦点域、抑制通道与 PopoverCard 方向锁", ()
 
         // 异步撑高到 400（下方放不下），但保持 lockedFlip = bottom，不突然上翻
         h = 400;
-        roCb?.();
+        ro.cb?.();
         expect(pop.dataset.placement).toBe("bottom");
 
         // token 切换重置方向锁，改用上方空间更大的位置翻到 top

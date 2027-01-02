@@ -87,9 +87,7 @@ def test_extract_ref_ids_forbids_bare_yymm_and_accepts_explicit_forms() -> None:
     assert (
         extract_ref_ids(plain_text="doi:10.1145/1234.5678").doi == "10.1145/1234.5678"
     )
-    assert (
-        extract_ref_ids(plain_text="Bare 10.5555/abc-def.").doi == "10.5555/abc-def"
-    )
+    assert extract_ref_ids(plain_text="Bare 10.5555/abc-def.").doi == "10.5555/abc-def"
 
 
 def test_tex_to_plain_decodes_accents_and_punctuation() -> None:
@@ -185,9 +183,12 @@ def test_latexml_html_parser_and_canon_cite_key() -> None:
     assert canon_cite_key("cite.0@foo") == "foo"
     assert canon_cite_key("bib.bib20") == "bib20"
     assert canon_cite_key("cite.jastrz^^c4^^99bski2018on") == "jastrzębski2018on"
-    assert canonical_bib_lookup(
-        [{"key": "jastrzębski2018on"}], "cite.jastrz^^c4^^99bski2018on"
-    ) == "jastrzębski2018on"
+    assert (
+        canonical_bib_lookup(
+            [{"key": "jastrzębski2018on"}], "cite.jastrz^^c4^^99bski2018on"
+        )
+        == "jastrzębski2018on"
+    )
 
 
 def test_extract_bib_precedence_and_bib_left_join(tmp_path: Path) -> None:

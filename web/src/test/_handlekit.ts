@@ -14,6 +14,8 @@ export function stubDestIndex(): PdfDestIndex {
         destPos: new Map(),
         destPoint: new Map(),
         seqPageMap: new Map(),
+        version: () => 0,
+        allAnnotScanned: () => false,
         scanWindow: () => {},
         scanPage: async () => {},
         resolveDest: async () => null,

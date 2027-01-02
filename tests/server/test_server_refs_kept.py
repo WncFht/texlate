@@ -102,9 +102,9 @@ class TestBibEndpoint:
         tid = _mk_task(client)
         bdir = client.app.state.data_dir / "tasks" / tid / "builds" / "rev-1"
         bdir.mkdir(parents=True, exist_ok=True)
-        dual_bytes = json.dumps(
-            {"version": 1, "documents": {}, "chunks": []}
-        ).encode("utf-8")
+        dual_bytes = json.dumps({"version": 1, "documents": {}, "chunks": []}).encode(
+            "utf-8"
+        )
         reg_artifact(client, tid, "dual_json", "builds/rev-1/dual.json", dual_bytes)
         zip_bytes = _mk_zip_bytes({"main.bbl": _BBL, "refs.bib": _BIB})
         reg_artifact(client, tid, "zh_src_zip", "builds/rev-1/zh-src.zip", zip_bytes)
@@ -137,9 +137,9 @@ class TestBibEndpoint:
 
     def test_empty_bib_omits_bib_url_in_reader(self, client: TestClient) -> None:
         tid = _mk_task(client)
-        dual_bytes = json.dumps(
-            {"version": 1, "documents": {}, "chunks": []}
-        ).encode("utf-8")
+        dual_bytes = json.dumps({"version": 1, "documents": {}, "chunks": []}).encode(
+            "utf-8"
+        )
         reg_artifact(client, tid, "dual_json", "builds/rev-1/dual.json", dual_bytes)
         r1 = client.get(f"/api/task/{tid}/bib")
         assert r1.status_code == HTTPStatus.OK
@@ -153,9 +153,7 @@ class TestBibEndpoint:
     def test_corrupt_zip_falls_through_cleanly(self, client: TestClient) -> None:
         tid = _mk_task(client)
         reg_artifact(client, tid, "zh_src_zip", "zh-src.zip", b"not-a-valid-zip")
-        reg_artifact(
-            client, tid, "src_tar", "src.tar", make_targz({"main.bbl": _BBL})
-        )
+        reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": _BBL}))
         r = client.get(f"/api/task/{tid}/bib")
         assert r.status_code == HTTPStatus.OK
         assert r.json()["source"] == "bbl"
@@ -232,14 +230,22 @@ class TestRefsMetaCaching:
                     return httpx.Response(429, text="rate limited")
                 return httpx.Response(
                     200,
-                    json={"message": {"title": ["Recovered Title"], "DOI": "10.1000/transient-doi"}},
+                    json={
+                        "message": {
+                            "title": ["Recovered Title"],
+                            "DOI": "10.1000/transient-doi",
+                        }
+                    },
                 )
             return httpx.Response(404)
 
         _install_refs_client(client, monkeypatch, handler)
         r1 = client.get(f"/api/task/{tid}/refs/meta")
         assert r1.json()["degraded"] is True
-        assert client.app.state.deps.refs_neg_cache.get("DOI:10.1000/transient-doi") is None
+        assert (
+            client.app.state.deps.refs_neg_cache.get("DOI:10.1000/transient-doi")
+            is None
+        )
 
         mode["cr"] = 200
         r2 = client.get(f"/api/task/{tid}/refs/meta")
@@ -282,7 +288,11 @@ class TestRefsMetaCaching:
             rf"\bibitem{{k{i}}} Author {i}. Paper. doi:10.1000/cap-{i}."
             for i in range(30)
         ]
-        bbl = "\\begin{thebibliography}{30}\n" + "\n".join(items) + "\n\\end{thebibliography}"
+        bbl = (
+            "\\begin{thebibliography}{30}\n"
+            + "\n".join(items)
+            + "\n\\end{thebibliography}"
+        )
         reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": bbl}))
 
         def handler(req: httpx.Request) -> httpx.Response:
@@ -309,10 +319,13 @@ class TestRefsMetaCaching:
         tid = _mk_task(client)
         n_items = 460
         items = [
-            rf"\bibitem{{b{i}}} A. P. arXiv:2401.{10000 + i}."
-            for i in range(n_items)
+            rf"\bibitem{{b{i}}} A. P. arXiv:2401.{10000 + i}." for i in range(n_items)
         ]
-        bbl = "\\begin{thebibliography}{460}\n" + "\n".join(items) + "\n\\end{thebibliography}"
+        bbl = (
+            "\\begin{thebibliography}{460}\n"
+            + "\n".join(items)
+            + "\n\\end{thebibliography}"
+        )
         reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": bbl}))
         batch_sizes: list[int] = []
 
@@ -341,7 +354,9 @@ class TestKeptCrud:
         self, client: TestClient
     ) -> None:
         tid = _mk_task(client)
-        bbl = r"\begin{thebibliography}{1}\bibitem{bib20} Entry 20.\end{thebibliography}"
+        bbl = (
+            r"\begin{thebibliography}{1}\bibitem{bib20} Entry 20.\end{thebibliography}"
+        )
         reg_artifact(client, tid, "src_tar", "src.tar", make_targz({"main.bbl": bbl}))
         client.get(f"/api/task/{tid}/bib")
 
@@ -351,7 +366,9 @@ class TestKeptCrud:
         )
         assert r.status_code == HTTPStatus.OK
         assert r.json() == {"kept": True}
-        assert client.get(f"/api/task/{tid}/refs/kept").json() == {"keys": ["Alpha2024"]}
+        assert client.get(f"/api/task/{tid}/refs/kept").json() == {
+            "keys": ["Alpha2024"]
+        }
 
         # Legacy prefixed row in SQLite maps cleanly to canonical key
         store = client.app.state.store
@@ -482,7 +499,9 @@ class TestRefsBib:
         rewritten = bibexport.rewrite_key("@misc{old, title={T}}", r"foo\1bar")
         assert rewritten.startswith("@misc{foo_1bar,")
         assert (
-            bibexport.bibtex_title("@article{k, title = {A {Nested} Title}, year={2024}}")
+            bibexport.bibtex_title(
+                "@article{k, title = {A {Nested} Title}, year={2024}}"
+            )
             == "A Nested Title"
         )
 

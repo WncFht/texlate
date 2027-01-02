@@ -14,9 +14,18 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
 _MONTH_MACROS: Final[dict[str, str]] = {
-    "jan": "January", "feb": "February", "mar": "March", "apr": "April",
-    "may": "May", "jun": "June", "jul": "July", "aug": "August",
-    "sep": "September", "oct": "October", "nov": "November", "dec": "December",
+    "jan": "January",
+    "feb": "February",
+    "mar": "March",
+    "apr": "April",
+    "may": "May",
+    "jun": "June",
+    "jul": "July",
+    "aug": "August",
+    "sep": "September",
+    "oct": "October",
+    "nov": "November",
+    "dec": "December",
 }
 _BIB_OPEN_RX: Final = re.compile(r"@([A-Za-z]+)\s*[({]")
 _YEAR_4_RX: Final = re.compile(r"\b((?:1[5-9]|20)\d{2})\b")
@@ -152,7 +161,9 @@ def expand_bib_value(
             continue
         low = tok.lower()
         if low in string_vals and low not in _seen:
-            out.append(expand_bib_value(string_vals[low], string_vals, _seen=_seen | {low}))
+            out.append(
+                expand_bib_value(string_vals[low], string_vals, _seen=_seen | {low})
+            )
         elif low in _MONTH_MACROS:
             out.append(_MONTH_MACROS[low])
         else:
@@ -308,13 +319,18 @@ def extract_struct_meta(
     meta: dict[str, Any] = {}
     if title := tex_to_plain(fields.get("title", "")):
         meta["title"] = title
-    resolved_authors = authors if authors is not None else _split_authors(fields.get("author", ""))
+    resolved_authors = (
+        authors if authors is not None else _split_authors(fields.get("author", ""))
+    )
     if resolved_authors:
         meta["authors"] = resolved_authors
     if ym := _YEAR_4_RX.search(fields.get("year") or fields.get("date") or ""):
         meta["year"] = int(ym.group(1))
     venue = tex_to_plain(
-        fields.get("journaltitle") or fields.get("journal") or fields.get("booktitle") or ""
+        fields.get("journaltitle")
+        or fields.get("journal")
+        or fields.get("booktitle")
+        or ""
     )
     if venue:
         meta["venue"] = venue

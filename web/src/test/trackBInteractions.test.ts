@@ -900,7 +900,6 @@ describe("Track B: LatexCard 自动聚焦、CiteCardBody 复制、inspect openMa
                 LatexCard({
                     rect: { left: 10, right: 50, top: 10, bottom: 30 },
                     tex: { tex: "\\alpha", approx: false },
-                    onClose: vi.fn(),
                 }),
             document.body,
         );

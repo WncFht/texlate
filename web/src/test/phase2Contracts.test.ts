@@ -153,6 +153,7 @@ describe("Phase 2: overlayHost 三槽正交分离与完整 8 层 Esc 塌陷序",
             });
             ov.setCard({
                 kind: "cite",
+                refKey: "k1",
                 rect: dummyRect,
                 onJump: vi.fn(),
             });
@@ -244,6 +245,7 @@ describe("Phase 2: overlayHost 三槽正交分离与完整 8 层 Esc 塌陷序",
             const ov = createOverlayHost();
             ov.setCard({
                 kind: "cite",
+                refKey: "k1",
                 side: "original",
                 rect: dummyRect,
                 onJump: vi.fn(),

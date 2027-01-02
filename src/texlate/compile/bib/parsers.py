@@ -114,7 +114,12 @@ def _parse_blx_author_item(item: str) -> str:
             parts["given"] = tex_to_plain(groups[3])
     return " ".join(
         x
-        for x in (parts.get("given"), parts.get("prefix"), parts.get("family"), parts.get("suffix"))
+        for x in (
+            parts.get("given"),
+            parts.get("prefix"),
+            parts.get("family"),
+            parts.get("suffix"),
+        )
         if x
     ).strip()
 
@@ -194,9 +199,7 @@ class AuxData:
     citations: list[str] = field(default_factory=list)
 
 
-def _scan_aux_bibcites(
-    text: str, out: AuxData, *, numbers_mode: bool
-) -> None:
+def _scan_aux_bibcites(text: str, out: AuxData, *, numbers_mode: bool) -> None:
     for bm in _AUX_BIBCITE_TOK_RX.finditer(text):
         if is_escaped_bs(text, bm.start()):
             continue
