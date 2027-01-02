@@ -246,6 +246,7 @@ export function createReaderStore(deps: ReaderStoreDeps) {
     let secondaryDualKey: string | null = null;
     let secondarySentmapKey: string | null = null;
     let keptLoadedFor: string | null = null;
+    let pendingTouchReadAt: string | null = null;
     let manifestReqId = 0;
     let manifestInFlightKey: string | null = null;
     let manifestTriedKey: string | null = null;
@@ -382,10 +383,8 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                         taskStore.patchCore(id, {
                             last_read_at: Date.now() / 1000,
                         });
-                        // 仅触达 reading.json 与 DB last_read_at，不覆盖已有阅读位置/模式
-                        void api
-                            .putPosition(id, {}, { keepalive: true })
-                            .catch(() => {});
+                        // 延后到 shouldLoadSecondary 门控后落盘，避免首屏 PDF 装载前抢占连接池
+                        pendingTouchReadAt = id;
                     }
                     const rd = effectiveReading;
                     if (rd) {
@@ -733,6 +732,11 @@ export function createReaderStore(deps: ReaderStoreDeps) {
         if (keptLoadedFor !== id) {
             keptLoadedFor = id;
             void keptRefs.load(id);
+        }
+
+        if (pendingTouchReadAt === id) {
+            pendingTouchReadAt = null;
+            void api.putPosition(id, {}, { keepalive: true }).catch(() => {});
         }
 
         let snapInFlight = false;

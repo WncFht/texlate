@@ -9,7 +9,7 @@
     margin-top: 16px;
     background: var(--bg-surface);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     font-variant-numeric: tabular-nums;
 }
 
@@ -271,7 +271,7 @@
     padding: 20px 22px;
     background: var(--bg-surface);
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -290,8 +290,10 @@
 }
 
 .result-panel h2 {
-    font-family: var(--font-serif);
+    font-family: var(--font-heading);
+    letter-spacing: var(--tracking-heading);
     font-size: 17px;
+    font-weight: 600;
     margin: 0;
 }
 
@@ -365,7 +367,7 @@
 
 .stage-usage-details {
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: var(--r-lg);
     padding: 6px 10px;
     background: var(--bg-surface);
     font-size: 12px;

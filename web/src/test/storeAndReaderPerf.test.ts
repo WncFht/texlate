@@ -71,6 +71,9 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
             snap("t_par", { status: "done", published_rev: 1 }),
         );
         vi.spyOn(api, "refsKept").mockResolvedValue({ kept: {} });
+        const putPosSpy = vi
+            .spyOn(api, "putPosition")
+            .mockResolvedValue(undefined);
         const settingsSpy = vi
             .spyOn(settingsStore, "refresh")
             .mockResolvedValue(undefined);
@@ -108,9 +111,15 @@ describe("1. readerStore 并发装载与懒拉 manifest", () => {
         // PDF 视图在首屏落地（pdfSettled）前不拉 dual.json，避免抢占连接池
         expect(store.dual()).toBeUndefined();
         expect(globalThis.fetch).not.toHaveBeenCalled();
+        expect(putPosSpy).not.toHaveBeenCalled();
         store.setPdfSettled(true);
         await vi.waitFor(() =>
             expect(globalThis.fetch).toHaveBeenCalledTimes(1),
+        );
+        expect(putPosSpy).toHaveBeenCalledWith(
+            "t_par",
+            {},
+            { keepalive: true },
         );
         expect(String(vi.mocked(globalThis.fetch).mock.calls[0][0])).toContain(
             "abc123",

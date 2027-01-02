@@ -12,8 +12,8 @@
     grid-template-columns: minmax(120px, 1fr) auto minmax(max-content, 1fr);
     align-items: center;
     gap: 8px;
-    min-height: 44px;
-    height: 44px;
+    min-height: 46px;
+    height: 46px;
     padding: 0 12px;
     background: var(--bg-surface);
     border-bottom: 1px solid var(--border);
@@ -54,7 +54,7 @@
 /* 分享弹层：不是 .tb-menu（内容是块不是清单）——贴右缘、限宽 */
 .share-pop {
     position: absolute;
-    top: 100%;
+    top: calc(100% + 6px);
     right: 12px;
     z-index: var(--z-modal);
     width: min(340px, calc(100vw - 24px));
@@ -62,8 +62,8 @@
     font-size: 13px;
     color: var(--fg-muted);
     background: var(--bg-surface);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
     box-shadow: var(--shadow-pop);
 }
 
@@ -110,7 +110,7 @@
 
 .pop-close:hover {
     color: var(--fg);
-    background: var(--bg-subtle);
+    background: var(--bg-hover);
 }
 
 .pop-close:focus-visible {
@@ -121,7 +121,7 @@
 /* 统计与诊断弹层（顶栏触发，宽于分享弹层以容纳 stat-strip + by_stage 表格） */
 .stats-pop {
     position: absolute;
-    top: 100%;
+    top: calc(100% + 6px);
     right: 12px;
     z-index: var(--z-modal);
     width: min(560px, calc(100vw - 24px));
@@ -131,8 +131,8 @@
     font-size: 13px;
     color: var(--fg);
     background: var(--bg-surface);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
     box-shadow: var(--shadow-pop);
     display: flex;
     flex-direction: column;
@@ -210,9 +210,9 @@
     color: var(--fg);
 }
 
-/* 工具栏内统一 28px 高与 ghost 按钮观感，不影响弹窗/面板内的 .tb-btn */
+/* 工具栏内统一 --ctrl-sm 高与 ghost 按钮观感，不影响弹窗/面板内的 .tb-btn */
 .reader-toolbar .tb-btn {
-    height: 28px;
+    height: var(--ctrl-sm);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -221,10 +221,11 @@
     font-size: 12.5px;
     line-height: 1;
     border-color: transparent;
+    border-radius: var(--r-sm);
 }
 
 .reader-toolbar .tb-btn:hover:not(:disabled) {
-    background: var(--bg-subtle);
+    background: var(--bg-hover);
     color: var(--fg);
 }
 
@@ -234,7 +235,7 @@
 }
 
 .reader-toolbar .tb-icon-btn {
-    width: 28px;
+    width: var(--ctrl-sm);
     padding: 0;
     font-size: 14px;
 }
@@ -243,11 +244,12 @@
     position: relative;
 }
 
-/* 放在 .reader-toolbar .tb-btn 之后并以同等权重声明，确保 11px 字号与宽度上限不被覆盖 */
+/* 放在 .reader-toolbar .tb-btn 之后并以同等权重声明，确保字号、弱色与宽度上限不被覆盖 */
 .reader-toolbar .tb-stats {
-    font-family: var(--font-mono);
-    font-size: 11px;
+    font-family: var(--font-ui);
+    font-size: 11.5px;
     font-variant-numeric: tabular-nums;
+    color: var(--fg-subtle);
     max-width: 170px;
     min-width: 0;
 }
@@ -273,7 +275,7 @@
 .reader-toolbar .segmented {
     display: inline-flex;
     align-items: center;
-    height: 28px;
+    height: var(--ctrl-sm);
     padding: 2px;
     box-sizing: border-box;
 }
@@ -282,19 +284,19 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    height: 22px;
+    height: calc(var(--ctrl-sm) - 6px);
     padding: 0 10px;
     font-size: 12.5px;
     line-height: 1;
     white-space: nowrap;
 }
 
-/* toggle-on 态用松绿——朱砂是警示/品牌色，押在开关态上读作「出错」 */
+/* toggle-on 态用松绿——强调色留给主焦点与选中线 */
 .tb-btn.on,
 .reader-toolbar .tb-btn.on {
     color: var(--success);
     border-color: color-mix(in srgb, var(--success) 35%, transparent);
-    background: color-mix(in srgb, var(--success) 10%, transparent);
+    background: var(--success-soft);
 }
 
 .tb-select {
@@ -302,18 +304,18 @@
     font-size: 13px;
     background: var(--bg-surface);
     border: 1px solid var(--border-strong);
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     color: var(--fg);
 }
 
 .reader-toolbar .tb-select {
-    height: 28px;
-    line-height: 26px;
+    height: var(--ctrl-sm);
+    line-height: calc(var(--ctrl-sm) - 2px);
     gap: 4px;
     padding: 0 8px;
     font-size: 12px;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     background: transparent;
     color: var(--fg-muted);
     cursor: pointer;
@@ -323,14 +325,15 @@
 }
 
 .reader-toolbar .tb-select:hover {
-    background: var(--bg-subtle);
-    border-color: var(--border-strong);
+    background: var(--bg-hover);
+    border-color: var(--border);
     color: var(--fg);
 }
 
 .tb-select:focus,
 .tb-page input:focus {
     border-color: var(--accent);
+    background: var(--bg-surface);
     box-shadow: 0 0 0 3px var(--ring);
     outline: none;
 }
@@ -339,7 +342,7 @@
     display: inline-flex;
     align-items: center;
     gap: 2px;
-    height: 28px;
+    height: var(--ctrl-sm);
     font-size: 12px;
     color: var(--fg-muted);
     font-variant-numeric: tabular-nums;
@@ -347,28 +350,28 @@
 }
 
 .reader-toolbar .tb-page-btn {
-    width: 22px;
-    height: 26px;
+    width: 24px;
+    height: calc(var(--ctrl-sm) - 2px);
     padding: 0;
 }
 
 .tb-page-total {
-    line-height: 26px;
+    line-height: calc(var(--ctrl-sm) - 2px);
     padding: 0 2px;
 }
 
 .tb-page input {
     width: 44px;
-    height: 26px;
-    line-height: 24px;
+    height: calc(var(--ctrl-sm) - 4px);
+    line-height: calc(var(--ctrl-sm) - 6px);
     padding: 0 4px;
     box-sizing: border-box;
     text-align: center;
     font-size: 12px;
     font-family: var(--font-mono);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    background: var(--bg-surface);
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: var(--bg-subtle);
     color: var(--fg);
     /* 自带 spin 钮在窄框里白占地方 */
     appearance: textfield;
@@ -397,8 +400,8 @@
     width: max-content;
     max-width: min(300px, calc(100vw - 24px));
     background: var(--bg-surface);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
     box-shadow: var(--shadow-pop);
     padding: 5px;
     z-index: var(--z-card);
@@ -456,7 +459,7 @@
 
 .tb-menu a:hover,
 .tb-menu button:hover {
-    background: var(--bg-subtle);
+    background: var(--bg-hover);
 }
 
 /* ⋯ 菜单内嵌控件行（select 带 role="menuitem"，方向键与 Home/End 由 stopMenuSelectNav 拦截不触发菜单 roving） */
@@ -480,13 +483,13 @@
 .reader-toolbar .tb-menu-row .tb-select {
     flex: 0 0 auto;
     min-width: 132px;
-    height: 28px;
-    line-height: 26px;
+    height: var(--ctrl-sm);
+    line-height: calc(var(--ctrl-sm) - 2px);
     padding: 0 8px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--border);
     background: var(--bg-canvas);
     color: var(--fg);
-    border-radius: 6px;
+    border-radius: var(--r-sm);
     white-space: nowrap;
     align-items: center;
     box-sizing: border-box;
@@ -495,7 +498,7 @@
 
 .tb-menu-row .tb-select:hover,
 .reader-toolbar .tb-menu-row .tb-select:hover {
-    background: var(--bg-subtle);
+    background: var(--bg-hover);
     border-color: var(--border-strong);
     color: var(--fg);
 }
@@ -519,7 +522,7 @@
 .reader-toolbar .tb-outline-btn.on {
     color: var(--fg);
     border-color: var(--border);
-    background: var(--bg-subtle);
+    background: var(--bg-active);
 }
 
 /* ---------- 双栏 ---------- */
@@ -603,7 +606,7 @@
     min-height: 0;
 }
 
-.pane.active::before {
+.panes:not(.single) .pane.active::before {
     content: "";
     position: absolute;
     top: 0;
@@ -690,7 +693,7 @@
     }
 
     .tb-left {
-        flex: 1 1 auto;
+        flex: 1 1 0;
         min-width: 0;
     }
 
@@ -702,6 +705,26 @@
     .tb-center {
         order: 3;
         flex: 1 1 100%;
+    }
+
+    .reader-toolbar .tb-btn,
+    .reader-toolbar .tb-select,
+    .reader-toolbar .segmented,
+    .tb-page {
+        height: 34px;
+    }
+
+    .reader-toolbar .tb-icon-btn {
+        width: 34px;
+    }
+
+    .reader-toolbar .segmented-item {
+        height: 28px;
+    }
+
+    .reader-toolbar .tb-page-btn,
+    .tb-page input {
+        height: 30px;
     }
 
     .tb-title {
@@ -744,7 +767,6 @@
     width: 156px;
     flex-shrink: 1;
     text-overflow: ellipsis;
-    color: var(--success);
 }
 @media (max-width: 900px) {
     .tb-left:has(.tb-editions) .tb-title {
