@@ -6,6 +6,7 @@ import {
     onCleanup,
     onMount,
     Show,
+    untrack,
 } from "solid-js";
 import { api, type DiscoverHit, type DiscoverPaper } from "../api/client";
 import { createDebouncedAxSearch } from "../arxivSearch";
@@ -45,7 +46,7 @@ const INTERVALS = [
 
 // ---- 会话级模块态：路由往返保留选择与已加载页（TTL 内不回流重拉） ----
 const [sort, setSort] = createSignal<string>("Hot");
-const [interval, setInterval] = createSignal<string>("7 Days");
+const [period, setPeriod] = createSignal<string>("7 Days");
 const [papers, setPapers] = createSignal<DiscoverPaper[]>([]);
 const [page, setPage] = createSignal(0);
 const [endFeed, setEndFeed] = createSignal(false);
@@ -64,16 +65,19 @@ let feedSeq = 0;
 // ---- 第一页 sessionStorage SWR：reload/超 TTL 先即渲缓存再后台纠偏 ----
 // 缓存读写/去重纯函数在 discover/feed.ts（TTL/容量常量同出一处，vitest 直测）
 
-const feedCacheKey = () => `${sort()}|${interval()}`;
+const feedCacheKey = () => `${sort()}|${period()}`;
 
 const cardDesc = (p: DiscoverPaper): string => p.feed_description || "";
 
-/** meta 行：浏览数 · 发表日期 · GitHub stars（有啥出啥，拼一行） */
+/** meta 行：浏览数 · 发表日期 · GitHub stars（按时间窗口选择浏览口径） */
 const cardMeta = (p: DiscoverPaper): string => {
     const parts: string[] = [];
     const v = p.metrics?.visits_count as
         { last_7_days?: number; all?: number } | undefined;
-    const visits = v?.last_7_days ?? v?.all;
+    const visits =
+        period() === "3 Days" || period() === "7 Days"
+            ? (v?.last_7_days ?? v?.all)
+            : (v?.all ?? v?.last_7_days);
     if (visits != null) {
         parts.push(fmt(t.discover.views, { n: visits }));
     }
@@ -85,35 +89,17 @@ const cardMeta = (p: DiscoverPaper): string => {
 
 // ---- 密度控制：每行 2..6 张卡（默认 3——预览可读），sessionStorage 持久 ----
 const DENSITY_KEY = "texlate.discover.cols";
-const COL_MIN: Record<number, number> = {
-    2: 430,
-    3: 316,
-    4: 232,
-    5: 182,
-    6: 148,
-};
 
 const readDensity = () => {
     try {
         const n = Number(sessionStorage.getItem(DENSITY_KEY));
-        return n >= 2 && n <= 6 ? n : 3;
+        return Number.isInteger(n) && n >= 2 && n <= 6 ? n : 3;
     } catch {
         return 3;
     }
 };
 
 const [density, setDensity] = createSignal(readDensity());
-// 缩略图加载失败 URL 集：退回 16:9 arXiv ID 占位框，避免行高塌陷
-const [brokenImgs, setBrokenImgs] = createSignal<Set<string>>(new Set());
-
-const markBrokenImg = (url: string) => {
-    setBrokenImgs((prev) => {
-        if (prev.has(url)) return prev;
-        const next = new Set(prev);
-        next.add(url);
-        return next;
-    });
-};
 
 /** 密度持久化——+/- 两钮共用（sessionStorage 失败仅丢持久，不挡交互） */
 const persistDensity = () => {
@@ -131,7 +117,7 @@ const hitHref = (
 ): string | undefined => {
     if (arxivId) return `https://arxiv.org/abs/${arxivId}`;
     if (h.link && /^https?:\/\//i.test(h.link)) return h.link;
-    if (h.paperId)
+    if (typeof h.paperId === "string" && h.paperId)
         return `https://www.alphaxiv.org/abs/${encodeURIComponent(h.paperId)}`;
     return undefined;
 };
@@ -150,25 +136,28 @@ const SkelCards = (props: { n: number }) => (
 );
 
 export default function Discover() {
-    // 浏览器默认 lazy 在长列表上仍会一次请求数屏大图，只预取视口附近的卡片。
-    const thumbs =
-        typeof IntersectionObserver === "undefined"
-            ? null
-            : new IntersectionObserver(
-                  (entries, observer) => {
-                      for (const { target, isIntersecting } of entries) {
-                          if (
-                              !isIntersecting ||
-                              !(target instanceof HTMLImageElement)
-                          )
-                              continue;
-                          observer.unobserve(target);
-                          if (target.dataset.src)
-                              target.src = target.dataset.src;
-                      }
-                  },
-                  { rootMargin: "180px 0px" },
-              );
+    let scroller: HTMLElement | undefined;
+    // 浏览器默认 lazy 在长列表上仍会一次请求数屏大图，仅对非首行卡按滚动容器预取
+    let thumbs: IntersectionObserver | null = null;
+    const ensureThumbs = () => {
+        if (thumbs || typeof IntersectionObserver === "undefined")
+            return thumbs;
+        thumbs = new IntersectionObserver(
+            (entries, observer) => {
+                for (const { target, isIntersecting } of entries) {
+                    if (
+                        !isIntersecting ||
+                        !(target instanceof HTMLImageElement)
+                    )
+                        continue;
+                    observer.unobserve(target);
+                    if (target.dataset.src) target.src = target.dataset.src;
+                }
+            },
+            { root: scroller ?? null, rootMargin: "180px 0px" },
+        );
+        return thumbs;
+    };
     onCleanup(() => thumbs?.disconnect());
     const axSearch = createDebouncedAxSearch({
         onClear: () => setHits(null),
@@ -178,7 +167,6 @@ export default function Discover() {
             setHits([]);
         },
     });
-    let scroller: HTMLElement | undefined;
     onCleanup(axSearch.cancel);
     const localPapers = createMemo(() => {
         const words = searchWords(query());
@@ -197,7 +185,7 @@ export default function Discover() {
         try {
             const res = await api.discoverFeed({
                 sort: sort(),
-                interval: interval(),
+                interval: period(),
                 page: p,
                 pageSize: PAGE_SIZE,
             });
@@ -239,6 +227,7 @@ export default function Discover() {
 
     /** 切榜/切窗口/失败重试同一出口：缓存命中即渲（后台纠偏），否则骨架 */
     const resetFeed = () => {
+        lastFeedAt = 0;
         scrollY = 0;
         if (scroller) scroller.scrollTop = 0;
         setPage(0);
@@ -255,8 +244,8 @@ export default function Discover() {
         resetFeed();
     };
     const pickInterval = (v: string) => {
-        if (v === interval()) return;
-        setInterval(v);
+        if (v === period()) return;
+        setPeriod(v);
         resetFeed();
     };
 
@@ -269,8 +258,12 @@ export default function Discover() {
             scroller.addEventListener("scroll", remember, { passive: true });
             onCleanup(() => scroller?.removeEventListener("scroll", remember));
         }
-        // 若卸载前检索在途且尚无结果，返回时恢复搜索
-        if (query().trim() && hits() === null) axSearch.feed(query());
+        // 卸载前检索在途无结果或上次快搜失败，返回时清错重拉
+        if (query().trim() && (hits() === null || searchError())) {
+            setSearchError(false);
+            setHits(null);
+            axSearch.feed(query());
+        }
         // 会话态残留：TTL 内原样呈现（含滚动深度）且不打断在途首屏请求；超时回第一页
         if (
             !loading() &&
@@ -327,8 +320,8 @@ export default function Discover() {
                             <button
                                 type="button"
                                 class="task-chip"
-                                classList={{ on: interval() === i.value }}
-                                aria-pressed={interval() === i.value}
+                                classList={{ on: period() === i.value }}
+                                aria-pressed={period() === i.value}
                                 onClick={() => pickInterval(i.value)}
                             >
                                 {t.discover.intervals[i.key]}
@@ -336,8 +329,7 @@ export default function Discover() {
                         )}
                     </For>
                 </div>
-                {/* 密度步进：每行 2..6 张——调大读字、调小扫榜；auto-fill
-                    在窄屏自动降列 */}
+                {/* 密度步进：每行 2..6 张——调大读字、调小扫榜；窄屏由 CSS 断点逐级封顶 */}
                 <div
                     class="ax-density"
                     role="group"
@@ -424,9 +416,10 @@ export default function Discover() {
                         </Show>
                         <For each={hits() ?? []}>
                             {(h) => {
-                                const arxivId = h.paperId
-                                    ? parseArxivId(h.paperId)
-                                    : null;
+                                const arxivId =
+                                    typeof h.paperId === "string"
+                                        ? parseArxivId(h.paperId)
+                                        : null;
                                 const href = hitHref(h, arxivId);
                                 return (
                                     <div class="disc-hit">
@@ -495,19 +488,19 @@ export default function Discover() {
                 <div
                     class="ax-grid"
                     classList={{ dense: density() >= 5 }}
-                    data-dense={density() >= 5 ? "true" : undefined}
+                    data-cols={density()}
                     aria-busy={loading()}
-                    style={{ "--ax-min": `${COL_MIN[density()]}px` }}
                 >
                     <For each={papers()}>
                         {(p, i) => {
                             const id = arxivCardId(p) ?? "";
-                            const meta = cardMeta(p);
+                            const meta = () => cardMeta(p);
+                            const [imgFailed, setImgFailed] =
+                                createSignal(false);
                             const showThumb = () =>
-                                Boolean(
-                                    p.image_url &&
-                                    !brokenImgs().has(p.image_url),
-                                );
+                                Boolean(p.image_url && !imgFailed());
+                            const eager = untrack(() => i() < density());
+                            const obs = eager ? null : ensureThumbs();
                             return (
                                 <article class="ax-card">
                                     {/* 卡体 → arXiv 摘要页（新标签看英文原文）；
@@ -535,36 +528,44 @@ export default function Discover() {
                                         >
                                             <img
                                                 class="ax-thumb"
-                                                data-src={p.image_url}
+                                                data-src={
+                                                    obs
+                                                        ? p.image_url
+                                                        : undefined
+                                                }
                                                 src={
-                                                    thumbs
+                                                    obs
                                                         ? undefined
                                                         : p.image_url
                                                 }
                                                 ref={(el) => {
-                                                    thumbs?.observe(el);
-                                                    onCleanup(() =>
-                                                        thumbs?.unobserve(el),
-                                                    );
+                                                    if (
+                                                        el.complete &&
+                                                        el.naturalWidth > 0
+                                                    ) {
+                                                        el.style.opacity = "1";
+                                                    }
+                                                    if (obs) {
+                                                        obs.observe(el);
+                                                        onCleanup(() =>
+                                                            obs.unobserve(el),
+                                                        );
+                                                    }
                                                 }}
                                                 alt=""
-                                                loading="lazy"
+                                                loading={
+                                                    eager ? "eager" : undefined
+                                                }
                                                 decoding="async"
                                                 fetchpriority={
-                                                    i() < density()
-                                                        ? "high"
-                                                        : "low"
+                                                    eager ? "high" : "low"
                                                 }
                                                 onLoad={(e) => {
                                                     e.currentTarget.style.opacity =
                                                         "1";
                                                 }}
                                                 onError={() => {
-                                                    if (p.image_url) {
-                                                        markBrokenImg(
-                                                            p.image_url,
-                                                        );
-                                                    }
+                                                    setImgFailed(true);
                                                 }}
                                             />
                                         </Show>
@@ -587,7 +588,7 @@ export default function Discover() {
                                     </a>
                                     <div class="ax-card-foot">
                                         <span class="muted ax-meta">
-                                            {meta}
+                                            {meta()}
                                         </span>
                                         <Show when={id}>
                                             <span class="ax-foot-actions">
@@ -619,10 +620,10 @@ export default function Discover() {
                     </For>
                     {/* 首屏满格骨架 / 翻页尾部骨架——空态文案让位骨架防双闪 */}
                     <Show when={loading() && !papers().length}>
-                        <SkelCards n={9} />
+                        <SkelCards n={density() * 2} />
                     </Show>
-                    <Show when={loading() && papers().length > 0}>
-                        <SkelCards n={6} />
+                    <Show when={loading() && page() > 0 && papers().length > 0}>
+                        <SkelCards n={density()} />
                     </Show>
                 </div>
                 <Show when={!papers().length && !loading() && !failed()}>
@@ -630,13 +631,16 @@ export default function Discover() {
                 </Show>
                 <div class="disc-more">
                     <Show when={papers().length > 0 && failed() && !loading()}>
-                        <button
-                            type="button"
-                            class="btn-ghost"
-                            onClick={() => void fetchPage(page() + 1)}
-                        >
-                            {t.discover.retry}
-                        </button>
+                        <div class="disc-fail">
+                            <p class="form-error">{t.discover.failed}</p>
+                            <button
+                                type="button"
+                                class="btn-ghost"
+                                onClick={() => void fetchPage(page() + 1)}
+                            >
+                                {t.discover.retry}
+                            </button>
+                        </div>
                     </Show>
                     <Show
                         when={

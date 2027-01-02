@@ -163,15 +163,14 @@ describe("Discover 实时任务态与布局", () => {
             "2501.00001",
         );
 
-        // 密度调到 5 → 网格加 .dense 类
+        // 密度调到 5 → 网格写 data-cols="5"、保留 .dense 类且无死属性 data-dense
         denBtns[1]?.click(); // 3 -> 4
         denBtns[1]?.click(); // 4 -> 5
         await flush();
-        expect(
-            document.body
-                .querySelector(".ax-grid")
-                ?.classList.contains("dense"),
-        ).toBe(true);
+        const grid = document.body.querySelector(".ax-grid");
+        expect(grid?.getAttribute("data-cols")).toBe("5");
+        expect(grid?.hasAttribute("data-dense")).toBe(false);
+        expect(grid?.classList.contains("dense")).toBe(true);
     });
 
     it("搜索结果标题为可点击 arXiv 外链并带 RefTaskChip", async () => {

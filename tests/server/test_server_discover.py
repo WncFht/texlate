@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 
 class _Resp:
-    """``_ax_get`` 回包桩——``status_code``/``json()``/``content`` 三面。"""
+    """``_ax_get`` 回包桩——``status_code``/``json()``/``content``/``headers`` 四面。"""
 
     def __init__(
         self,
@@ -29,11 +29,13 @@ class _Resp:
         json_data: object = None,
         content: bytes = b"",
         json_exc: Exception | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         self.status_code = status
         self._json = json_data
         self.content = content
         self._json_exc = json_exc
+        self.headers = {"content-type": "image/png"} if headers is None else headers
 
     def json(self) -> object:
         if self._json_exc is not None:
@@ -148,6 +150,17 @@ class TestFeed:
         }
         assert client.get(url).json() == body
         assert len(calls) == 1
+
+    def test_compact_non_list_papers_returns_empty_list(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _stub_ax(
+            monkeypatch,
+            {"/papers/v3/feed": _Resp(200, {"papers": "not-a-list", "extra": 1})},
+        )
+        r = client.get("/api/discover/feed", params={"compact": "true"})
+        assert r.status_code == HTTPStatus.OK
+        assert r.json() == {"page": 1, "papers": []}
 
     def test_sort_whitelist(self, client: TestClient) -> None:
         r = client.get("/api/discover/feed", params={"sort": "Bogus"})
@@ -356,6 +369,62 @@ class TestOverview:
         assert r.status_code == HTTPStatus.BAD_GATEWAY
         assert r.json()["code"] == "discover_upstream"
 
+    @pytest.mark.parametrize("zh_val", ["done", True, ["done"], 123])
+    def test_non_dict_translation_entry_no_500(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, zh_val: object
+    ) -> None:
+        _stub_ax(
+            monkeypatch,
+            {
+                f"/papers/v3/legacy/{self._AID}": _Resp(
+                    200, {"paper": {"paper_version": {"id": "pv_nd"}}}
+                ),
+                "/papers/v3/pv_nd/overview/status": _Resp(
+                    200, {"translations": {"zh": zh_val, "en": "bad"}}
+                ),
+            },
+        )
+        r = client.get(self._URL)
+        assert r.status_code == HTTPStatus.OK
+        assert r.json() == {"available": False}
+
+    @pytest.mark.parametrize("bad_pvid", ["a/b", "../x", "pv..1", 123, "", "pv?x=1"])
+    def test_bad_pvid_returns_502(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch, bad_pvid: object
+    ) -> None:
+        calls = _stub_ax(
+            monkeypatch,
+            {
+                f"/papers/v3/legacy/{self._AID}": _Resp(
+                    200, {"paper": {"paper_version": {"id": bad_pvid}}}
+                ),
+            },
+        )
+        r = client.get(self._URL)
+        assert r.status_code == HTTPStatus.BAD_GATEWAY
+        assert r.json()["code"] == "discover_upstream"
+        assert len(calls) == 1
+
+    def test_old_style_id_overview(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _stub_ax(
+            monkeypatch,
+            {
+                "/papers/v3/legacy/hep-th/9901001": _Resp(
+                    200, {"paper": {"paper_version": {"id": "pv_old.1-2"}}}
+                ),
+                "/papers/v3/pv_old.1-2/overview/status": _Resp(
+                    200, {"translations": {"zh": {"state": "done"}}}
+                ),
+                "/papers/v3/pv_old.1-2/overview/zh": _Resp(200, {"title": "Old Style"}),
+            },
+        )
+        r = client.get("/api/discover/overview/hep-th/9901001")
+        assert r.status_code == HTTPStatus.OK
+        assert r.json()["arxiv_id"] == "hep-th/9901001"
+        assert r.json()["lang"] == "zh"
+
     def test_bad_legacy_shape(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -383,6 +452,64 @@ class TestOg:
         assert r.headers["cache-control"] == "private, max-age=86400"
         client.get("/api/discover/og/2401.00001")
         assert len(calls) == 1
+
+    def test_webp_media_type_preserved_across_cache(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        calls = _stub_ax(
+            monkeypatch,
+            {
+                "/open-graph/v1/paper/2401.00003": _Resp(
+                    200,
+                    content=b"RIFF",
+                    headers={"content-type": "image/webp; charset=binary"},
+                )
+            },
+        )
+        r1 = client.get("/api/discover/og/2401.00003")
+        r2 = client.get("/api/discover/og/2401.00003")
+        assert r1.status_code == HTTPStatus.OK
+        assert r1.headers["content-type"] == "image/webp"
+        assert r2.headers["content-type"] == "image/webp"
+        assert len(calls) == 1
+
+    @pytest.mark.parametrize(
+        "headers",
+        [{"content-type": "text/html"}, {"content-type": "image/"}, {}],
+    )
+    def test_non_image_content_type_returns_502(
+        self,
+        client: TestClient,
+        monkeypatch: pytest.MonkeyPatch,
+        headers: dict[str, str],
+    ) -> None:
+        _stub_ax(
+            monkeypatch,
+            {
+                "/open-graph/v1/paper/2401.00004": _Resp(
+                    200, content=b"<html>nope</html>", headers=headers
+                )
+            },
+        )
+        r = client.get("/api/discover/og/2401.00004")
+        assert r.status_code == HTTPStatus.BAD_GATEWAY
+        assert r.json()["code"] == "discover_upstream"
+
+    def test_oversized_og_returns_502(
+        self, client: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _stub_ax(
+            monkeypatch,
+            {
+                "/open-graph/v1/paper/2401.00005": _Resp(
+                    200,
+                    content=b"x" * (discover_mod._OG_MAX_BYTES + 1),  # noqa: SLF001
+                )
+            },
+        )
+        r = client.get("/api/discover/og/2401.00005")
+        assert r.status_code == HTTPStatus.BAD_GATEWAY
+        assert r.json()["code"] == "discover_upstream"
 
     def test_404(self, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
         _stub_ax(monkeypatch, {})

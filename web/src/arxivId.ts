@@ -143,22 +143,27 @@ const OLD_ARXIV_ARCHIVES = new Set([
 
 /**
  * 用户输入 → canon arXiv id（`base` 或 `basevN`）；不可解析 → null。
- * era 闸：新形 YYMM∈[0704,当前YYMM]（9912=2099-12 未来态拒——spec
- * 「YYMM≥0704」的不可能 id 判例靠上界实现）；旧形 YYMM∈9107..9912∪
- * 0000..0703。v0/v1234 拒；v03→v3、V→v 归一。
+ * era 闸：新形 YYMM∈[0704,UTC次月YYMM]（放宽至 UTC 次月以防跨月时区误滤，
+ * 9912=2099-12 未来态仍拒——spec 「YYMM≥0704」的不可能 id 判例靠上界实现）；
+ * 旧形 YYMM∈9107..9912∪0000..0703。v0/v1234 拒；v03→v3、V→v 归一。
  */
 export function parseArxivId(raw: string): string | null {
     const { base: s, ver } = canonStrip(raw, true);
     if (ver !== null && ver < 1) return null; // v0 判非法（不静默去钉）
 
     const now = new Date();
-    const curYYMM = (now.getFullYear() % 100) * 100 + (now.getMonth() + 1);
+    const nextMonth = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1),
+    );
+    const maxYYMM =
+        (nextMonth.getUTCFullYear() % 100) * 100 +
+        (nextMonth.getUTCMonth() + 1);
     const nm = ID_NEW_RX.exec(s);
     if (nm) {
         const mm = Number(nm[2]);
         const yymm = Number(nm[1]) * 100 + mm;
         if (mm < 1 || mm > 12) return null;
-        if (yymm < 704 || yymm > curYYMM) return null;
+        if (yymm < 704 || yymm > maxYYMM) return null;
     } else {
         const om = ID_OLD_RX.exec(s);
         if (!om || !OLD_ARXIV_ARCHIVES.has(om[1]!)) return null;

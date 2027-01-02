@@ -1,6 +1,10 @@
 /* ---------- Discover：alphaXiv 榜单/快搜全页面 ---------- */
-/* 卡网格：auto-fill + minmax(--ax-min) ——密度步进调卡宽（每行 2..6 张，
-   默认 3 张预览可读），窄屏/缩放自动降列；rank 编号保榜单序列感。 */
+/* 卡网格：独立宽容器 1320px + 显式 --ax-cols（data-cols="2..6"），
+   窄屏按视口断点逐级封顶；rank 编号保榜单序列感。 */
+
+main.page.discover {
+    padding-inline: max(24px, calc((100% - 1320px) / 2));
+}
 
 /* 控制行：sort chips + interval chips + 密度步进 + 右置搜索框
    （复用任务页 .task-chip 族） */
@@ -85,11 +89,67 @@
 /* ---- 卡网格 ---- */
 .ax-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(var(--ax-min, 316px), 1fr));
+    grid-template-columns: repeat(var(--ax-cols, 3), minmax(0, 1fr));
     gap: 14px;
 }
 
+.ax-grid[data-cols="2"] {
+    --ax-cols: 2;
+}
+.ax-grid[data-cols="3"] {
+    --ax-cols: 3;
+}
+.ax-grid[data-cols="4"] {
+    --ax-cols: 4;
+}
+.ax-grid[data-cols="5"] {
+    --ax-cols: 5;
+}
+.ax-grid[data-cols="6"] {
+    --ax-cols: 6;
+}
+
+/* 窄屏按视口逐级封顶（同权重 0,2,0 靠后覆盖，不影响更低列数选择） */
+@media (max-width: 1160px) {
+    .ax-grid[data-cols="6"] {
+        --ax-cols: 5;
+    }
+}
+@media (max-width: 1000px) {
+    .ax-grid[data-cols="5"],
+    .ax-grid[data-cols="6"] {
+        --ax-cols: 4;
+    }
+}
+@media (max-width: 840px) {
+    .ax-grid[data-cols="4"],
+    .ax-grid[data-cols="5"],
+    .ax-grid[data-cols="6"] {
+        --ax-cols: 3;
+    }
+}
+@media (max-width: 640px) {
+    main.page.discover {
+        padding-inline: 16px;
+    }
+    .ax-grid[data-cols="3"],
+    .ax-grid[data-cols="4"],
+    .ax-grid[data-cols="5"],
+    .ax-grid[data-cols="6"] {
+        --ax-cols: 2;
+    }
+}
+@media (max-width: 480px) {
+    .ax-density {
+        display: none;
+    }
+    .ax-grid[data-cols] {
+        --ax-cols: 1;
+    }
+}
+
 .ax-card {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -107,10 +167,12 @@
     box-shadow: var(--shadow);
 }
 
-/* 高密度（≥5 列）：收起摘要与次要外链，防卡底操作行溢出 */
-.ax-grid.dense .ax-card-desc,
-.ax-grid.dense .ax-link {
-    display: none;
+/* 仅桌面多列高密态（≥5 列）收起摘要与次要外链，手机单列不误隐 */
+@media (min-width: 481px) {
+    .ax-grid.dense .ax-card-desc,
+    .ax-grid.dense .ax-link {
+        display: none;
+    }
 }
 
 /* 卡体整区成链（可新标签打开/复制）——预览图出血到卡边；动作留
@@ -199,9 +261,9 @@
 
 .ax-card-foot {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 6px 8px;
     margin-top: auto;
     padding: 10px 12px 12px;
     font-size: 12px;
@@ -209,6 +271,7 @@
 
 /* meta 行（浏览·日期·stars 拼串）：让位动作组，自身截断 */
 .ax-meta {
+    flex: 1 1 64px;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -217,14 +280,22 @@
 
 .ax-foot-actions {
     flex: none;
+    margin-left: auto;
+    max-width: 100%;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
+    gap: 6px 8px;
 }
 
-.ax-go {
-    padding: 4px 12px;
-    font-size: 12px;
+@container (max-width: 240px) {
+    .ax-card-title {
+        font-size: 14px;
+    }
+
+    .ax-card-foot .ax-link {
+        display: none;
+    }
 }
 
 .ax-link {
@@ -322,6 +393,10 @@
 
 .disc-fail .form-error {
     margin-top: 0;
+}
+
+.disc-more .disc-fail {
+    padding: 0;
 }
 
 /* 快搜结果行：替代榜单区的整页结果列表 */

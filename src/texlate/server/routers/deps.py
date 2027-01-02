@@ -112,7 +112,7 @@ class AppDeps:
     discover_overview_cache: LruTtlCache[str, dict[str, Any]] = field(
         default_factory=lambda: LruTtlCache(ttl=1800, max_entries=256)
     )
-    discover_og_cache: LruTtlCache[str, bytes] = field(
+    discover_og_cache: LruTtlCache[str, tuple[bytes, str]] = field(
         default_factory=lambda: LruTtlCache(ttl=86400, max_entries=64)
     )
     refs_meta_cache: LruTtlCache[str, dict[str, Any]] = field(

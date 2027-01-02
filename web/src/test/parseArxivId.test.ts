@@ -8,7 +8,7 @@
 //      斜杠/arXiv 空格冒号/大写 V 等容错收）；
 //   D. era 闸（新形 YYMM∈[0704,当月]；旧形 9107..9912∪0000..0703）。
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     extractArxivId,
     findArxivMatches,
@@ -154,6 +154,10 @@ describe("parseArxivId —— 对抗拒 + era 闸", () => {
         });
     }
 
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
     it("era 闸：MM 越界 / 未来态 / 旧形空窗", () => {
         expect(parseArxivId("1234.5678")).toBeNull(); // MM=34
         expect(parseArxivId("0000.0000")).toBeNull(); // MM=0
@@ -166,6 +170,14 @@ describe("parseArxivId —— 对抗拒 + era 闸", () => {
         expect(parseArxivId("hep-th/9913001")).toBeNull(); // MM=13
         expect(parseArxivId("ratio/0102003")).toBeNull(); // 非白名单 archive
         expect(parseArxivId("model/0501001")).toBeNull();
+    });
+
+    it("era 闸：跨月放宽至 UTC 次月，仍拒绝再往后的未来月", () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-31T23:30:00Z"));
+        expect(parseArxivId("2701.00001")).toBe("2701.00001");
+        expect(parseArxivId("2702.00001")).toBeNull();
+        expect(parseArxivId("9912.3456")).toBeNull();
     });
 });
 

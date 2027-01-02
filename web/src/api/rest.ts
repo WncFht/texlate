@@ -468,9 +468,6 @@ export const api = {
         request<DiscoverHit[]>(`/discover/search?q=${encodeURIComponent(q)}`),
     discoverOverview: (arxivId: string) =>
         request<AxOverview>(`/discover/overview/${encodeArxivPath(arxivId)}`),
-    /** OG 卡 PNG 直链（img src 用，不经 request——二进制非 JSON） */
-    discoverOgUrl: (arxivId: string) =>
-        `${BASE}/discover/og/${encodeArxivPath(arxivId)}`,
 
     // ---------- refs：引用悬浮卡远端增强（机会型；失败静默降级） ----------
     refsLookup: (refs: RefLookupItem[]) =>

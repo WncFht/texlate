@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import re
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 
-from texlate.arxiv.fetch import normalize_arxiv_id, valid_id
+from texlate.arxiv.id import try_canon
 from texlate.server.http import ApiError
 from texlate.server.schemas.discover import (
     FEED_INTERVALS,
@@ -30,6 +31,8 @@ log = logging.getLogger(__name__)
 _FEED_SORTS = frozenset(FEED_SORTS)
 _FEED_INTERVALS = frozenset(FEED_INTERVALS)
 _SEARCH_Q_MAX = 200
+_PVID_RE = re.compile(r"[A-Za-z0-9._-]+")
+_OG_MAX_BYTES = 4 * 1024 * 1024
 
 
 async def _ax_get(
@@ -69,10 +72,16 @@ def _ax_json[T](resp: httpx.Response, what: str, expect: type[T]) -> T:
 
 def _checked_arxiv_id(raw: str) -> str:
     """归一化并校验 arXiv id（保留 ``vN`` 版本后缀）。"""
-    base, ver = normalize_arxiv_id(raw)
-    if not valid_id(base):
+    cid = try_canon(raw)
+    if cid is None:
         raise ApiError(400, f"bad arxiv id {raw!r}", "invalid_request")
-    return f"{base}v{ver}" if ver is not None else base
+    return str(cid)
+
+
+def _translation_done(translations: dict[str, Any], lang: str) -> bool:
+    """安全读取 ``translations[lang].state == 'done'``，容忍非 dict 脏值。"""
+    entry = translations.get(lang)
+    return isinstance(entry, dict) and entry.get("state") == "done"
 
 
 async def _fetch_overview(client: httpx.AsyncClient, aid: str) -> dict[str, Any] | None:
@@ -87,6 +96,10 @@ async def _fetch_overview(client: httpx.AsyncClient, aid: str) -> dict[str, Any]
         raise ApiError(
             502, f"alphaxiv legacy 形状异常：{e}", "discover_upstream"
         ) from e
+    if not isinstance(pvid, str) or not _PVID_RE.fullmatch(pvid) or ".." in pvid:
+        raise ApiError(
+            502, f"alphaxiv legacy 形状异常：bad pvid {pvid!r}", "discover_upstream"
+        )
     resp = await _ax_get(client, f"/papers/v3/{pvid}/overview/status")
     if resp.status_code == HTTPStatus.NOT_FOUND:
         return None
@@ -95,10 +108,8 @@ async def _fetch_overview(client: httpx.AsyncClient, aid: str) -> dict[str, Any]
     translations = status.get("translations") or {}
     if not isinstance(translations, dict):
         translations = {}
-    zh_done = (translations.get("zh") or {}).get("state") == "done"
-    en_done = (translations.get("en") or {}).get("state") == "done" or status.get(
-        "state"
-    ) == "done"
+    zh_done = _translation_done(translations, "zh")
+    en_done = _translation_done(translations, "en") or status.get("state") == "done"
     lang = "zh" if zh_done else "en" if en_done else ""
     if not lang:
         return None
@@ -147,6 +158,28 @@ def _card(paper: dict[str, Any]) -> dict[str, Any]:
     return card
 
 
+_OG_MEDIA_RE = re.compile(r"image/[a-z0-9.+-]+")
+
+
+def _og_payload(resp: httpx.Response) -> tuple[bytes, str]:
+    """校验 OG 上游响应媒体类型（``image/*``）与 4MB 体积上限。"""
+    media_type = resp.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if not _OG_MEDIA_RE.fullmatch(media_type):
+        raise ApiError(
+            502,
+            f"alphaxiv open-graph: bad content-type {media_type!r}",
+            "discover_upstream",
+        )
+    content = resp.content
+    if len(content) > _OG_MAX_BYTES:
+        raise ApiError(
+            502,
+            "alphaxiv open-graph: response too large",
+            "discover_upstream",
+        )
+    return content, media_type
+
+
 def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点分支计入
     """挂载 discover 端点（全是只读 GET，不占配额/租户面）。"""
 
@@ -189,11 +222,15 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
             cached = _ax_json(resp, "feed", dict)
             deps.discover_feed_cache.put(key, cached)
         papers = cached.get("papers")
-        if compact and isinstance(papers, list):
+        if compact:
             return JSONResponse(
                 content={
                     "page": page,
-                    "papers": [_card(p) for p in papers if isinstance(p, dict)],
+                    "papers": (
+                        [_card(p) for p in papers if isinstance(p, dict)]
+                        if isinstance(papers, list)
+                        else []
+                    ),
                 }
             )
         return JSONResponse(content=cached)
@@ -258,8 +295,9 @@ def register(app: FastAPI, deps: AppDeps) -> None:  # noqa: C901 -- 嵌套端点
             if resp.status_code == HTTPStatus.NOT_FOUND:
                 raise ApiError(404, "og not available", "not_found")
             _check_2xx(resp, "open-graph")
-            cached = resp.content
+            cached = _og_payload(resp)
             deps.discover_og_cache.put(aid, cached)
+        body, media_type = cached
         # 渲染图按 id 稳定，允许私有缓存 1 天
         request.state.cache_control = "private, max-age=86400"
-        return Response(content=cached, media_type="image/png")
+        return Response(content=body, media_type=media_type)
