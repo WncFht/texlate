@@ -478,39 +478,45 @@ export default function TaskList(props: Props) {
                     </Show>
                 </p>
             </Show>
-            <For each={displayed()}>
-                {(key) => {
-                    const rows = () => visible().get(key) ?? [];
-                    const fullEditions = () =>
-                        allEditionsByPaper().get(key) ?? [];
-                    const primary = () =>
-                        rows().length > 0 ? primaryEdition(rows()) : undefined;
-                    return (
-                        <Show when={primary()}>
-                            {(task) => (
-                                <TaskRow
-                                    task={task()}
-                                    editions={
-                                        fullEditions().length > 1
-                                            ? fullEditions()
-                                            : undefined
-                                    }
-                                    acting={acting}
-                                    deleting={deleting}
-                                    cleaning={cleaning}
-                                    retryMenu={retryMenu}
-                                    setRetryMenu={setRetryMenu}
-                                    editionsMenu={editionsMenu}
-                                    setEditionsMenu={setEditionsMenu}
-                                    onCancel={requestCancel}
-                                    onRetry={retryTask}
-                                    onDelete={requestDelete}
-                                />
-                            )}
-                        </Show>
-                    );
-                }}
-            </For>
+            <Show when={displayed().length > 0}>
+                <div class="task-group">
+                    <For each={displayed()}>
+                        {(key) => {
+                            const rows = () => visible().get(key) ?? [];
+                            const fullEditions = () =>
+                                allEditionsByPaper().get(key) ?? [];
+                            const primary = () =>
+                                rows().length > 0
+                                    ? primaryEdition(rows())
+                                    : undefined;
+                            return (
+                                <Show when={primary()}>
+                                    {(task) => (
+                                        <TaskRow
+                                            task={task()}
+                                            editions={
+                                                fullEditions().length > 1
+                                                    ? fullEditions()
+                                                    : undefined
+                                            }
+                                            acting={acting}
+                                            deleting={deleting}
+                                            cleaning={cleaning}
+                                            retryMenu={retryMenu}
+                                            setRetryMenu={setRetryMenu}
+                                            editionsMenu={editionsMenu}
+                                            setEditionsMenu={setEditionsMenu}
+                                            onCancel={requestCancel}
+                                            onRetry={retryTask}
+                                            onDelete={requestDelete}
+                                        />
+                                    )}
+                                </Show>
+                            );
+                        }}
+                    </For>
+                </div>
+            </Show>
             <Show when={visible().size > limit()}>
                 <button
                     class="btn-ghost library-more"

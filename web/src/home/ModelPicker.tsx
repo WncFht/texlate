@@ -62,18 +62,14 @@ export default function ModelPicker(props: {
 
     return (
         <div class="home-pickers">
-            <div>
-                <div class="picker-label">
-                    <label for="home-model">{t.home.channelModel}</label>
-                    <Show when={view()}>
-                        <Link to={{ page: "settings" }}>
-                            {t.home.configure}
-                        </Link>
-                    </Show>
-                </div>
+            <div class="picker-primary">
+                <label class="sr-only" for="home-model">
+                    {t.home.channelModel}
+                </label>
                 <select
                     id="home-model"
                     class="tx-select"
+                    aria-label={t.home.channelModel}
                     disabled={props.busy}
                     value={
                         props.opts.custom()
@@ -113,10 +109,11 @@ export default function ModelPicker(props: {
                     />
                 </Show>
             </div>
-            <label>
-                <span class="picker-label">{t.home.optLang}</span>
+            <label class="picker-lang">
+                <span class="sr-only">{t.home.optLang}</span>
                 <select
                     class="tx-select"
+                    aria-label={t.home.optLang}
                     disabled={props.busy}
                     value={props.opts.optLang()}
                     onChange={(e) =>
@@ -132,6 +129,11 @@ export default function ModelPicker(props: {
                     </For>
                 </select>
             </label>
+            <Show when={view()}>
+                <span class="picker-label">
+                    <Link to={{ page: "settings" }}>{t.home.configure}</Link>
+                </span>
+            </Show>
         </div>
     );
 }

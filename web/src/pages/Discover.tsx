@@ -24,6 +24,7 @@ import {
 import { parseArxivId } from "../arxivId";
 import { RefTaskChip } from "../components/RefTaskChip";
 import { fmt, t } from "../i18n";
+import "../styles/discover.css";
 
 const PAGE_SIZE = 24;
 

@@ -149,6 +149,7 @@ export const t = {
         authTip:
             "API Key required — add a channel on the settings page and retry",
         noKeyHint: "No usable channel →",
+        resumeTitle: "Continue reading",
         uploadTooBig:
             "File exceeds the 80MB limit — compress it or use an arXiv ID",
         uploadBadExt: "Unsupported file type",

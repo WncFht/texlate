@@ -1,5 +1,5 @@
 /* TeXlate Shell 样式入口 —— 按 @layer 分层确保权重单向递增。
-   Reader 专属样式已拆至 reader-bundle.css，随 pages/Reader.tsx 懒加载。 */
+   Discover / Settings / Reader 样式各自随路由懒加载，首屏 Shell 仅保留外壳与高频两页。 */
 
 @layer tokens, palettes, base, primitives, layout, pages;
 
@@ -9,7 +9,4 @@
 @import "./primitives.css" layer(primitives);
 @import "./shell.css" layer(layout);
 @import "./home.css" layer(pages);
-@import "./taskopts.css" layer(pages);
 @import "./tasklist.css" layer(pages);
-@import "./discover.css" layer(pages);
-@import "./settings.css" layer(pages);

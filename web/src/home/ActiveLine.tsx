@@ -1,8 +1,9 @@
 // ActiveLine —— Home 进行中提示行：导航线索而非任务列表——一行字指路
-// #/tasks；首个进行中任务挂标题与进度给上下文。
+// #/tasks；首个进行中任务挂琥珀脉动圆点、标题与等宽进度。
 
 import { createMemo, Show } from "solid-js";
 import { isTerminal } from "../api/client";
+import Icon from "../components/Icon";
 import Link from "../components/Link";
 import { fmt, t } from "../i18n";
 import { compareTasks, paperLabel } from "../library";
@@ -25,7 +26,8 @@ export default function ActiveLine() {
     return (
         <Show when={activeTasks().length > 0}>
             <Link class="home-active" to={{ page: "tasks" }}>
-                <span>
+                <span class="home-active-dot" aria-hidden="true" />
+                <span class="home-active-count">
                     {fmt(
                         activeTasks().length === 1
                             ? t.home.activeLineOne
@@ -35,16 +37,22 @@ export default function ActiveLine() {
                 </span>
                 <Show when={firstActive()}>
                     {(fa) => (
-                        <span class="home-active-first">
-                            {paperLabel(fa())}
+                        <>
+                            <span class="home-active-first">
+                                {paperLabel(fa())}
+                            </span>
                             <Show when={fa().progress > 0}>
-                                {" "}
-                                {fa().progress}%
+                                <span class="home-active-pct">
+                                    {fa().progress}%
+                                </span>
                             </Show>
-                        </span>
+                        </>
                     )}
                 </Show>
-                <span class="home-active-more">{t.home.activeMore} →</span>
+                <span class="home-active-more">
+                    {t.home.activeMore}
+                    <Icon name="chevronRight" size={14} />
+                </span>
             </Link>
         </Show>
     );

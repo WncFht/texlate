@@ -378,10 +378,15 @@ export function createReaderStore(deps: ReaderStoreDeps) {
                 setInfo(nextInfo);
                 setReaderGone(false);
                 if (!preserveReading) {
-                    if (r.documents.translated)
+                    if (r.documents.translated) {
                         taskStore.patchCore(id, {
                             last_read_at: Date.now() / 1000,
                         });
+                        // 仅触达 reading.json 与 DB last_read_at，不覆盖已有阅读位置/模式
+                        void api
+                            .putPosition(id, {}, { keepalive: true })
+                            .catch(() => {});
+                    }
                     const rd = effectiveReading;
                     if (rd) {
                         if (rd.mode) setMode(rd.mode);

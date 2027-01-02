@@ -145,6 +145,7 @@ export const t = {
         goSettings: "前往设置",
         authTip: "需要 API Key，前往设置页配置渠道后重试",
         noKeyHint: "未配置可用渠道 →",
+        resumeTitle: "继续阅读",
         uploadTooBig: "文件超过 80MB 上限，请压缩后重试或改用 arXiv ID",
         uploadBadExt: "不支持的文件类型",
         uploadBatchOk: "已上传 {n} 个文件",

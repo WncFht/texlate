@@ -22,6 +22,7 @@ import {
     type LangChoice,
 } from "../i18n";
 import Appearance from "../components/Appearance";
+import "../styles/settings.css";
 
 export default function Settings() {
     const [targetLang, setTargetLang] = createSignal("zh-CN");

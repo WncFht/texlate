@@ -24,6 +24,7 @@ import { hrefOf, navigate } from "../router";
 import ActiveLine from "../home/ActiveLine";
 import HealthLine from "../home/HealthLine";
 import OptionsForm from "../home/OptionsForm";
+import ResumeReading from "../home/ResumeReading";
 import SuggestList from "../home/SuggestList";
 import UploadBar from "../home/UploadBar";
 import { createHomeDropzone } from "../home/dropzone";
@@ -216,10 +217,16 @@ export default function Home(props: {
             onDragLeave={dz.onDragLeave}
             onDrop={dz.onDrop}
         >
+            <Show when={dz.dragOn()}>
+                <div class="home-drop-overlay" aria-hidden="true">
+                    <Icon name="upload" size={28} />
+                    <span>{t.home.dropHint}</span>
+                    <small>{t.home.formats}</small>
+                </div>
+            </Show>
             <section class="hero">
                 <header class="home-title">
                     <h1>{t.home.heading}</h1>
-                    <Link to={{ page: "tasks" }}>{t.home.tasks} →</Link>
                 </header>
                 <form
                     class="arxiv-form"
@@ -228,9 +235,6 @@ export default function Home(props: {
                         submit();
                     }}
                 >
-                    <label class="picker-label" for="home-id">
-                        {t.home.paperInput}
-                    </label>
                     <div class="arxiv-row">
                         <div class="arxiv-field">
                             <input
@@ -260,8 +264,22 @@ export default function Home(props: {
                             <SuggestList sg={sg} />
                         </div>
                         <button
+                            type="button"
+                            class="btn-ghost composer-upload"
+                            disabled={busy()}
+                            title={t.home.formats}
+                            onClick={() => fileInput?.click()}
+                        >
+                            <Icon name="upload" size={15} />
+                            <span>
+                                {up.uploading()
+                                    ? t.home.uploading
+                                    : t.home.upload}
+                            </span>
+                        </button>
+                        <button
                             type="submit"
-                            class="btn-primary"
+                            class="btn-primary composer-submit"
                             disabled={busy() || needsChoice()}
                             ref={(el) => (submitBtn = el)}
                         >
@@ -323,22 +341,15 @@ export default function Home(props: {
                             }}
                         />
                     </Show>
-                    <ModelPicker opts={opts} busy={busy()} />
-                    <div class="home-files">
-                        <button
-                            type="button"
-                            class="btn-ghost"
-                            disabled={busy()}
-                            onClick={() => fileInput?.click()}
-                        >
-                            <Icon name="paperclip" size={16} />
-                            {up.uploading() ? t.home.uploading : t.home.upload}
-                        </button>
-                        <div class="upload-formats">
-                            <span class="drop-hint">{t.home.dropHint}</span>
-                            <div>{t.home.formats}</div>
-                        </div>
+                    <UploadBar
+                        uploading={up.uploading}
+                        upPct={up.upPct}
+                        batchLabel={up.batchLabel}
+                    />
+                    <div class="composer-bar">
+                        <ModelPicker opts={opts} busy={busy()} />
                     </div>
+                    <OptionsForm opts={opts} />
                     <input
                         ref={(el) => (fileInput = el)}
                         type="file"
@@ -353,6 +364,7 @@ export default function Home(props: {
                         }}
                     />
                 </form>
+                <p class="home-drop-note">{t.home.dropHint}</p>
                 <Show when={error()}>
                     <p class="form-error" role="alert">
                         {error()}
@@ -413,15 +425,17 @@ export default function Home(props: {
                         </Link>
                     </p>
                 </Show>
-                <UploadBar
-                    uploading={up.uploading}
-                    upPct={up.upPct}
-                    batchLabel={up.batchLabel}
-                />
-                <OptionsForm opts={opts} />
-                <HealthLine hh={hh} />
             </section>
             <ActiveLine />
+            <ResumeReading hidden={sg.hits() !== null} />
+            <footer class="home-footer">
+                <HealthLine hh={hh} />
+                <Show when={!settingsStore.serverMode()}>
+                    <Link class="home-footer-link" to={{ page: "settings" }}>
+                        {t.home.configure}
+                    </Link>
+                </Show>
+            </footer>
         </main>
     );
 }
