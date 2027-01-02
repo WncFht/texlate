@@ -144,6 +144,35 @@ class TestExport:
         assert isinstance(tr, GatewayTranslator)
         assert tr.model == "deepseek-chat"
 
+    def test_export_allows_loopback_keyless_channel(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,
+    ) -> None:
+        """回环地址无 Key 渠道（Ollama / vLLM）在 ``export`` 中视为就绪。"""
+        from texlate.cli.export import _export_translator  # noqa: PLC0415
+        from texlate.llm.channels import ChannelInput, ChannelStore, ModelEntry  # noqa: PLC0415
+        from texlate.llm.translator import GatewayTranslator  # noqa: PLC0415
+
+        data = tmp_path / "data"
+        clean_env.setenv("TEXLATE_DATA_DIR", str(data))
+        cstore = ChannelStore(data)
+        cstore.save(
+            [
+                ChannelInput(
+                    name="Ollama",
+                    preset="custom",
+                    base_url="http://127.0.0.1:11434/v1",
+                    protocol="openai",
+                    models=[ModelEntry(model="qwen3:8b")],
+                    api_key="",
+                )
+            ]
+        )
+        tr = _export_translator(None, mock=False)
+        assert isinstance(tr, GatewayTranslator)
+        assert tr.model == "qwen3:8b"
+
     def test_suffix_ignored_content_sniffed(self, tmp_path: Path) -> None:
         """epub 字节命名 ``.bin`` → 内容嗅探照走（help 承诺「不看后缀」）。"""
         src = _write_epub(tmp_path, _epub(_CH1, ncx=False), name="odd.bin")

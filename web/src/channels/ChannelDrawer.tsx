@@ -199,9 +199,11 @@ export default function ChannelDrawer(props: {
         )
             patch.key_env = next.key_env;
         const prevDefault = prev?.models[0] ?? "";
+        // 编辑已有渠道切换预设时不抹除已有自定义模型列表
         const canFillModel =
             d.models.length === 0 ||
-            (d.models.length === 1 &&
+            (!d.id &&
+                d.models.length === 1 &&
                 !d.models[0].redirect_model &&
                 (!d.models[0].model.trim() ||
                     d.models[0].model === prevDefault));
@@ -212,6 +214,49 @@ export default function ChannelDrawer(props: {
         }
         props.onUpdate(patch);
     };
+
+    const renderAdvancedFields = (d: () => Draft) => (
+        <>
+            <div class="settings-field">
+                <span>{t.settings.dialect}</span>
+                <Segmented
+                    options={segOptsWithCurrent(
+                        API_DIALECTS,
+                        d().protocol,
+                        (x) => (x === "auto" ? t.settings.dialectAuto : x),
+                    )}
+                    value={d().protocol}
+                    onChange={(v) => props.onUpdate({ protocol: v })}
+                    ariaLabel={t.settings.dialect}
+                />
+            </div>
+            <label>
+                <span>{ep().maxConc}</span>
+                <input
+                    type="number"
+                    min={1}
+                    max={MAX_CONC}
+                    placeholder={ep().maxConcPh}
+                    value={d().max_concurrency ?? ""}
+                    onInput={(e) =>
+                        props.onUpdate({
+                            max_concurrency: concOf(e.currentTarget.value),
+                        })
+                    }
+                />
+            </label>
+            <label class="ch-toggle">
+                <input
+                    type="checkbox"
+                    checked={d().enabled}
+                    onChange={(e) =>
+                        props.onUpdate({ enabled: e.currentTarget.checked })
+                    }
+                />
+                {ep().enabledTip}
+            </label>
+        </>
+    );
 
     const duplicateNames = createMemo(() => {
         const seen = new Set<string>();
@@ -683,159 +728,35 @@ export default function ChannelDrawer(props: {
                                                     <summary>
                                                         {ep().advancedOpts}
                                                     </summary>
-                                                    <label>
-                                                        <span>{ep().name}</span>
-                                                        <input
-                                                            value={d().name}
-                                                            placeholder={
-                                                                ep().namePh
-                                                            }
-                                                            onInput={(e) =>
-                                                                props.onUpdate({
-                                                                    name: e
-                                                                        .currentTarget
-                                                                        .value,
-                                                                })
-                                                            }
-                                                        />
-                                                    </label>
-                                                    <div class="settings-field">
-                                                        <span>
-                                                            {t.settings.dialect}
-                                                        </span>
-                                                        <Segmented
-                                                            options={segOptsWithCurrent(
-                                                                API_DIALECTS,
-                                                                d().protocol,
-                                                                (x) =>
-                                                                    x === "auto"
-                                                                        ? t
-                                                                              .settings
-                                                                              .dialectAuto
-                                                                        : x,
-                                                            )}
-                                                            value={d().protocol}
-                                                            onChange={(v) =>
-                                                                props.onUpdate({
-                                                                    protocol: v,
-                                                                })
-                                                            }
-                                                            ariaLabel={
-                                                                t.settings
-                                                                    .dialect
-                                                            }
-                                                        />
-                                                    </div>
-                                                    <label>
-                                                        <span>
-                                                            {ep().maxConc}
-                                                        </span>
-                                                        <input
-                                                            type="number"
-                                                            min={1}
-                                                            max={MAX_CONC}
-                                                            placeholder={
-                                                                ep().maxConcPh
-                                                            }
-                                                            value={
-                                                                d()
-                                                                    .max_concurrency ??
-                                                                ""
-                                                            }
-                                                            onInput={(e) =>
-                                                                props.onUpdate({
-                                                                    max_concurrency:
-                                                                        concOf(
-                                                                            e
+                                                    <div class="ch-advanced-body">
+                                                        <label>
+                                                            <span>
+                                                                {ep().name}
+                                                            </span>
+                                                            <input
+                                                                value={d().name}
+                                                                placeholder={
+                                                                    ep().namePh
+                                                                }
+                                                                onInput={(e) =>
+                                                                    props.onUpdate(
+                                                                        {
+                                                                            name: e
                                                                                 .currentTarget
                                                                                 .value,
-                                                                        ),
-                                                                })
-                                                            }
-                                                        />
-                                                    </label>
-                                                    <label class="ch-toggle">
-                                                        <input
-                                                            type="checkbox"
-                                                            checked={
-                                                                d().enabled
-                                                            }
-                                                            onChange={(e) =>
-                                                                props.onUpdate({
-                                                                    enabled:
-                                                                        e
-                                                                            .currentTarget
-                                                                            .checked,
-                                                                })
-                                                            }
-                                                        />
-                                                        {ep().enabledTip}
-                                                    </label>
+                                                                        },
+                                                                    )
+                                                                }
+                                                            />
+                                                        </label>
+                                                        {renderAdvancedFields(
+                                                            d,
+                                                        )}
+                                                    </div>
                                                 </details>
                                             }
                                         >
-                                            <div class="settings-field">
-                                                <span>
-                                                    {t.settings.dialect}
-                                                </span>
-                                                <Segmented
-                                                    options={segOptsWithCurrent(
-                                                        API_DIALECTS,
-                                                        d().protocol,
-                                                        (x) =>
-                                                            x === "auto"
-                                                                ? t.settings
-                                                                      .dialectAuto
-                                                                : x,
-                                                    )}
-                                                    value={d().protocol}
-                                                    onChange={(v) =>
-                                                        props.onUpdate({
-                                                            protocol: v,
-                                                        })
-                                                    }
-                                                    ariaLabel={
-                                                        t.settings.dialect
-                                                    }
-                                                />
-                                            </div>
-                                            <label>
-                                                <span>{ep().maxConc}</span>
-                                                <input
-                                                    type="number"
-                                                    min={1}
-                                                    max={MAX_CONC}
-                                                    placeholder={ep().maxConcPh}
-                                                    value={
-                                                        d().max_concurrency ??
-                                                        ""
-                                                    }
-                                                    onInput={(e) =>
-                                                        props.onUpdate({
-                                                            max_concurrency:
-                                                                concOf(
-                                                                    e
-                                                                        .currentTarget
-                                                                        .value,
-                                                                ),
-                                                        })
-                                                    }
-                                                />
-                                            </label>
-                                            <label class="ch-toggle">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={d().enabled}
-                                                    onChange={(e) =>
-                                                        props.onUpdate({
-                                                            enabled:
-                                                                e.currentTarget
-                                                                    .checked,
-                                                        })
-                                                    }
-                                                />
-                                                {ep().enabledTip}
-                                            </label>
+                                            {renderAdvancedFields(d)}
                                         </Show>
                                     </Show>
 

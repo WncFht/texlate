@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import sys
 import webbrowser
 from typing import TYPE_CHECKING
 
@@ -57,12 +58,12 @@ class TestServiceLock:
     def test_contended_opens_existing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """锁被持有 → 读锁文件 url → webbrowser.open + exit 0（不起服）。"""
+        """锁被持有且为交互桌面/显式 ``--open`` → 读锁文件 url → webbrowser.open + exit 0。"""
         with _held_lock(
             tmp_path, monkeypatch, b'{"pid": 1, "url": "http://127.0.0.1:8765"}'
         ) as opened:
             result = _RUNNER.invoke(
-                app, ["web", "--data-dir", str(tmp_path), "--port", "9999"]
+                app, ["web", "--data-dir", str(tmp_path), "--port", "9999", "--open"]
             )
         assert result.exit_code == 0, result.output
         assert "已在运行" in result.stderr
@@ -73,12 +74,63 @@ class TestServiceLock:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """锁文件无元数据 → 回退按 host/port 推断已运行实例地址。"""
+        from texlate.cli import web as web_mod  # noqa: PLC0415
+
+        # CliRunner 会替换 sys.stdout（非 TTY），故直接桩 _should_auto_open 验证撞锁回退 URL
+        monkeypatch.setattr(web_mod, "_should_auto_open", lambda *_a, **_kw: True)
         with _held_lock(tmp_path, monkeypatch) as opened:
             result = _RUNNER.invoke(
                 app, ["web", "--data-dir", str(tmp_path), "--port", "9999"]
             )
         assert result.exit_code == 0, result.output
         assert opened == ["http://127.0.0.1:9999"]
+
+    def test_contended_respects_no_open_and_headless(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """撞锁分支复用 ``_should_auto_open``：无头/SSH/``--no-open`` 不弹浏览器。"""
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        monkeypatch.setenv("SSH_TTY", "/dev/pts/1")
+        with _held_lock(
+            tmp_path, monkeypatch, b'{"pid": 1, "url": "http://127.0.0.1:8765"}'
+        ) as opened:
+            r_ssh = _RUNNER.invoke(
+                app, ["web", "--data-dir", str(tmp_path), "--port", "9999"]
+            )
+            r_flag = _RUNNER.invoke(
+                app,
+                ["web", "--data-dir", str(tmp_path), "--port", "9999", "--no-open"],
+            )
+        assert r_ssh.exit_code == 0
+        assert r_flag.exit_code == 0
+        assert opened == []
+
+    def test_should_auto_open_matrix(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """``_should_auto_open`` 覆盖 SSH 变量、Linux 图形环境与显式旗标。"""
+        from texlate.cli.web import _should_auto_open  # noqa: PLC0415
+
+        for var in (
+            "SSH_CONNECTION",
+            "SSH_CLIENT",
+            "SSH_TTY",
+            "WAYLAND_DISPLAY",
+            "WSL_DISTRO_NAME",
+        ):
+            monkeypatch.delenv(var, raising=False)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.delenv("DISPLAY", raising=False)
+        assert _should_auto_open("127.0.0.1", mode="local", open_browser=None) is False
+        monkeypatch.setenv("DISPLAY", ":0")
+        assert _should_auto_open("127.0.0.1", mode="local", open_browser=None) is True
+        monkeypatch.setenv("SSH_CLIENT", "1.2.3.4 1234 22")
+        assert _should_auto_open("127.0.0.1", mode="local", open_browser=None) is False
+        monkeypatch.delenv("SSH_CLIENT")
+        monkeypatch.setenv("WSL_DISTRO_NAME", "Ubuntu")
+        monkeypatch.delenv("DISPLAY")
+        assert _should_auto_open("127.0.0.1", mode="local", open_browser=None) is True
+        assert _should_auto_open("127.0.0.1", mode="local", open_browser=False) is False
+        assert _should_auto_open("127.0.0.1", mode="server", open_browser=True) is True
 
     def test_acquire_writes_meta_and_releases(self, tmp_path: Path) -> None:
         """拿锁写 {pid,url}；fd 关闭后锁可重获取（进程死亡释放语义）。"""

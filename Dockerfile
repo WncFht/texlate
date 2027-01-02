@@ -26,7 +26,7 @@ FROM python:${PYTHON_VERSION}-slim AS runtime
 # + ghostscript（EPS 预转）+ fonts-noto-cjk / fontconfig + poppler-utils（pdftotext 核验）。
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl \
+        ca-certificates \
         texlive-latex-base texlive-latex-recommended texlive-fonts-recommended \
         texlive-science texlive-pictures \
         texlive-xetex texlive-lang-chinese \
@@ -69,7 +69,7 @@ VOLUME /data
 EXPOSE 8765
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/health', timeout=3).read()"]
+    CMD ["python", "-c", "import urllib.request; urllib.request.build_opener(urllib.request.ProxyHandler({})).open('http://127.0.0.1:8765/api/health', timeout=3).read()"]
 
 ENTRYPOINT ["texlate"]
 CMD ["web", "--host", "0.0.0.0", "--port", "8765"]

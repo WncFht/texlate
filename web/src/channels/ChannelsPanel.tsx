@@ -137,6 +137,8 @@ export default function ChannelsPanel(
         if (busy()) return false;
         setBusy("route");
         setMsg("");
+        setMsgErr(false);
+        setShowGoHome(false);
         try {
             await settingsStore.setChannelRoute({ channel_id, model });
             toast.ok(ep().routeSaved);
@@ -155,6 +157,8 @@ export default function ChannelsPanel(
         if (busy()) return;
         setBusy(c.id);
         setMsg("");
+        setMsgErr(false);
+        setShowGoHome(false);
         try {
             await saveTable(
                 channels().map((x) => ({
@@ -175,6 +179,8 @@ export default function ChannelsPanel(
         if (!c || busy()) return;
         setBusy(c.id);
         setMsg("");
+        setMsgErr(false);
+        setShowGoHome(false);
         setDelErr("");
         try {
             await saveTable(
@@ -203,6 +209,7 @@ export default function ChannelsPanel(
             name: p.name,
             base_url: p.base_url,
             protocol: p.protocol,
+            key_env: p.key_env,
             models: p.models.length
                 ? [{ ...blankModel(), model: p.models[0] }]
                 : [],
@@ -235,7 +242,9 @@ export default function ChannelsPanel(
                     channels().find((c) => !prevIds.has(c.id))?.id ||
                     "";
                 if (targetId) {
-                    setProbeModel(w.models?.[0]?.model ?? "");
+                    const firstEnabled =
+                        w.models?.find((m) => m.enabled !== false)?.model ?? "";
+                    setProbeModel(firstEnabled);
                     setTestId(targetId);
                 }
             }

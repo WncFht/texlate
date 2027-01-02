@@ -291,3 +291,37 @@ class TestAdd:
         assert ch["base_url"] == "https://api.deepseek.com"
         assert ch["models"][0]["model"] == "deepseek-chat"
         assert data["route"] == {"channel_id": ch["id"], "model": "deepseek-chat"}
+
+    def test_add_rejects_api_key_and_key_env_mutex(self, ch_env: Path) -> None:
+        r = _RUNNER.invoke(
+            app,
+            [
+                "channels",
+                "add",
+                "--preset",
+                "deepseek",
+                "--api-key",
+                "sk-new",
+                "--key-env",
+                "DEEPSEEK_API_KEY",
+            ],
+        )
+        assert r.exit_code == 2  # noqa: PLR2004 -- 用法错 Exit(2)
+        assert "互斥" in (r.stderr or r.output)
+        assert not (ch_env / "channels.json").exists()
+
+    def test_add_custom_without_model_exit2(self, ch_env: Path) -> None:
+        r = _RUNNER.invoke(
+            app,
+            [
+                "channels",
+                "add",
+                "--preset",
+                "custom",
+                "--base-url",
+                "http://127.0.0.1:11434/v1",
+            ],
+        )
+        assert r.exit_code == 2  # noqa: PLR2004 -- 用法错 Exit(2)
+        assert "--model" in (r.stderr or r.output)
+        assert not (ch_env / "channels.json").exists()

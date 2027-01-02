@@ -36,7 +36,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # PyMuPDF 为 AGPL-3.0 可选依赖，安装后启用句级精准联动高亮
-align = ["pymupdf>=1.25"]
+align = ["pymupdf>=1.25,<2"]
 
 [project.scripts]
 texlate = "texlate.cli:app"

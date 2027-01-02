@@ -6,8 +6,6 @@ import json
 import re
 import subprocess
 import sys
-import tarfile
-import zipfile
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Annotated
@@ -147,9 +145,9 @@ def _tex_install_cmd() -> str:
     plat = toolchain.platform_key()
     if plat == "darwin":
         return (
-            "brew install --cask mactex-no-gui && "
+            "brew install --cask basictex && "
             "brew install poppler ghostscript && "
-            "sudo tlmgr install ctex fandol amsmath"
+            "sudo /Library/TeX/texbin/tlmgr install ctex fandol amsmath"
         )
     if plat == "windows":
         return "推荐 Docker Desktop（docker run -p 127.0.0.1:8765:8765 -v texlate-data:/data ghcr.io/wncfht/texlate:latest）或 WSL2"
@@ -226,6 +224,7 @@ def _doc_cjk_fonts() -> _Check:
     ctex = kp is not None and _doc_kpsewhich(kp, "ctex.sty")
     fandol = kp is not None and _doc_kpsewhich(kp, "FandolSong-Regular.otf")
     sys_zh = fc is not None and _doc_fc_list_zh(fc)
+    slot_st = "warn" if missing_slots else "ok"
     if fandol:
         found = "、".join(
             n
@@ -234,35 +233,23 @@ def _doc_cjk_fonts() -> _Check:
         )
         if not ctex:
             found += "（ctex.sty 未命中——TeX 集不全？）"
-        st = "warn" if missing_slots else "ok"
-        return _Check("cjk-fonts", st, f"{found}；{hjfy_note}")
+        return _Check("cjk-fonts", slot_st, f"{found}；{hjfy_note}")
     if sys_zh:
         if kp is not None and not ctex:
-            return _Check(
-                "cjk-fonts",
-                "warn",
-                f"系统 zh 字体在但 kpsewhich 查无 ctex.sty——xelatex 中文路径断；{hjfy_note}",
-            )
-        st = "warn" if missing_slots else "ok"
-        return _Check(
-            "cjk-fonts",
-            st,
-            f"系统 zh 字体在（fandol 缺——ctex fontset 可回落）；{hjfy_note}",
-        )
+            msg = f"系统 zh 字体在但 kpsewhich 查无 ctex.sty——xelatex 中文路径断；{hjfy_note}"
+            return _Check("cjk-fonts", "warn", msg)
+        msg = f"系统 zh 字体在（fandol 缺——ctex fontset 可回落）；{hjfy_note}"
+        return _Check("cjk-fonts", slot_st, msg)
     if ctex:
-        return _Check(
-            "cjk-fonts",
-            "warn",
-            f"ctex 在但 fandol/系统 zh 字体均缺——中文无字可排；{hjfy_note}",
-        )
-    miss = "kpsewhich 查无 ctex/fandol" if kp else ""
-    if fc:
-        miss += ("；" if miss else "") + "fc-list 无 zh 字体"
-    return _Check(
-        "cjk-fonts",
-        "warn",
-        f"{miss}——xelatex 中文路径不可用；{hjfy_note}",
-    )
+        if fc is None and not missing_slots:
+            return _Check("cjk-fonts", "ok", f"ctex 在且系统字体直探就绪；{hjfy_note}")
+        miss = "ctex 在但 fandol/系统 zh 字体均缺——中文无字可排"
+    else:
+        miss = "kpsewhich 查无 ctex/fandol" if kp else ""
+        if fc:
+            miss += ("；" if miss else "") + "fc-list 无 zh 字体"
+        miss += "——xelatex 中文路径不可用"
+    return _Check("cjk-fonts", "warn", f"{miss}；{hjfy_note}")
 
 
 def _doc_pdftotext() -> _Check:
@@ -283,67 +270,16 @@ def _doc_pdftotext() -> _Check:
     return _Check("pdftotext", "ok", f"{ver} @ {p}")
 
 
-def _doc_gateway() -> _Check:
-    """探测 BYOK 网关 ``GET {base}/v1/models`` 连通性（key 仅入请求头）。"""
-    from texlate.core.config import (  # noqa: PLC0415 -- 检查项内延迟载入
-        ENV_BASE_URL,
-        ENV_DIALECT,
-        env_raw,
-    )
-    from texlate.llm.channels import (  # noqa: PLC0415 -- 检查项内延迟载入
-        ChannelStore,
-        validate_dialect,
-    )
-    from texlate.llm.gateway.client import (  # noqa: PLC0415 -- 检查项内延迟载入
-        DEFAULT_BASE_URL,
-        dialect_for_url,
-        dialect_headers,
-        env_key_for_url,
-        normalize_base_url,
-    )
-
-    cstore = ChannelStore(toolchain.data_root())
-    resolved = cstore.resolve_route()
-    ch = resolved.channel if resolved else None
-    env_url = env_raw(ENV_BASE_URL)
-    if env_url:
-        # 环境变量指定新端点时，绝不把渠道内联 key 跨端点发送
-        base_url = env_url
-        api_key = env_key_for_url(env_url)
-    else:
-        base_url = ch.base_url if ch else ""
-        api_key = resolved.api_key if resolved else ""
-    if not base_url and not api_key:
-        return _Check(
-            "gateway",
-            "n/a",
-            "未配置渠道/key——`texlate channels` 或 web 设置页配渠道"
-            "（或 TEXLATE_BASE_URL/TEXLATE_API_KEY）",
-        )
-    base_url = normalize_base_url(base_url or DEFAULT_BASE_URL)
-    # 环境变量方言优先于渠道协议配置
-    try:
-        raw_env_dialect = env_raw(ENV_DIALECT)
-        dialect = (
-            validate_dialect(raw_env_dialect)
-            if raw_env_dialect
-            else validate_dialect((ch.protocol if ch else "") or "auto")
-        )
-        eff = dialect_for_url(base_url, dialect)
-    except ValueError as e:
-        return _Check("gateway", "warn", f"dialect 配置非法：{e}")
-    tag = f"，dialect={eff}" if eff != "openai" else ""
-    url = f"{base_url}/v1/models"
-    headers = dialect_headers(eff, api_key) if api_key else {}
-    try:
-        r = httpx.get(
-            url,
-            headers=headers,
-            timeout=_DOC_GATEWAY_TIMEOUT_S,
-            follow_redirects=True,
-        )
-    except (httpx.HTTPError, httpx.InvalidURL) as e:
-        return _Check("gateway", "fail", f"连不上 {url}：{e}")
+def _doc_gateway_response(  # noqa: PLR0913 -- 响应汇总字段直传
+    r: httpx.Response,
+    *,
+    url: str,
+    reason: str,
+    api_key: str,
+    eff: str,
+    tag: str,
+) -> _Check:
+    """将网关 ``GET /v1/models`` 响应归类为 ``ok`` 或 ``warn`` 检查项。"""
     if r.is_success:
         n = ""
         try:
@@ -352,7 +288,17 @@ def _doc_gateway() -> _Check:
             data = None
         if isinstance(data, dict) and isinstance(data.get("data"), list):
             n = f"，{len(data['data'])} models"
-        suffix = "" if api_key else "（无 key 探活）"
+        if reason == "env_missing_key":
+            return _Check(
+                "gateway",
+                "warn",
+                f"GET {url} → {r.status_code}{n}（环境变量端点可达但缺 API Key）{tag}",
+            )
+        suffix = (
+            "（本机回环无 key 探活）"
+            if reason == "channel_loopback"
+            else ("" if api_key else "（无 key 探活）")
+        )
         return _Check("gateway", "ok", f"GET {url} → {r.status_code}{n}{suffix}{tag}")
     if r.status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
         return _Check(
@@ -366,6 +312,65 @@ def _doc_gateway() -> _Check:
         else ""
     )
     return _Check("gateway", "warn", f"GET {url} → {r.status_code}{tag}{hint}")
+
+
+def _doc_gateway() -> _Check:
+    """探测 BYOK 网关 ``GET {base}/v1/models`` 连通性（与 ``/api/health`` 同源）。"""
+    from texlate.core.config import (  # noqa: PLC0415 -- 检查项内延迟载入
+        ENV_DIALECT,
+        env_raw,
+    )
+    from texlate.llm.channels import (  # noqa: PLC0415 -- 检查项内延迟载入
+        ChannelStore,
+        validate_dialect,
+    )
+    from texlate.llm.gateway.client import (  # noqa: PLC0415 -- 检查项内延迟载入
+        dialect_for_url,
+        dialect_headers,
+        normalize_base_url,
+    )
+    from texlate.server.auth import (  # noqa: PLC0415 -- 与 /api/health 同源
+        resolve_local_credential,
+    )
+
+    raw_env_dialect = env_raw(ENV_DIALECT)
+    try:
+        if raw_env_dialect:
+            validate_dialect(raw_env_dialect)
+        cred = resolve_local_credential(ChannelStore(toolchain.data_root()))
+        if cred.reason == "cooling":
+            return _Check("gateway", "warn", "启用渠道均在冷却中，暂不探活")
+        if not cred.effective_base_url:
+            return _Check(
+                "gateway",
+                "n/a",
+                "未配置渠道/key——`texlate channels` 或 web 设置页配渠道"
+                "（或 TEXLATE_BASE_URL/TEXLATE_API_KEY）",
+            )
+        base_url = normalize_base_url(cred.effective_base_url)
+        eff = dialect_for_url(base_url, validate_dialect(cred.dialect or "auto"))
+    except ValueError as e:
+        return _Check("gateway", "warn", f"dialect 配置非法：{e}")
+    tag = f"，dialect={eff}" if eff != "openai" else ""
+    url = f"{base_url}/v1/models"
+    headers = dialect_headers(eff, cred.api_key) if cred.api_key else {}
+    try:
+        r = httpx.get(
+            url,
+            headers=headers,
+            timeout=_DOC_GATEWAY_TIMEOUT_S,
+            follow_redirects=True,
+        )
+    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        return _Check("gateway", "fail", f"连不上 {url}：{e}")
+    return _doc_gateway_response(
+        r,
+        url=url,
+        reason=cred.reason,
+        api_key=cred.api_key,
+        eff=eff,
+        tag=tag,
+    )
 
 
 def _doc_data_dir() -> _Check:
@@ -456,13 +461,19 @@ def _doc_channels() -> _Check:
         if efforts:
             extras.append("effort=" + ",".join(efforts))
     extra_s = f"；{'，'.join(extras)}" if extras else ""
-    from texlate.core.config import (  # noqa: PLC0415 -- 延迟加载 env 读取
-        ENV_BASE_URL,
-        ENV_MODEL,
+    from texlate.server.auth import (  # noqa: PLC0415 -- 与 /api/health 同源
+        resolve_local_credential,
     )
 
-    override = bool(env_raw(ENV_BASE_URL) or env_raw(ENV_MODEL))
-    override_s = "；环境变量 override 生效（网页渠道路由暂不介入）" if override else ""
+    cred = resolve_local_credential(cstore)
+    if cred.reason == "env_override":
+        override_s = "；环境变量 override 生效（网页渠道路由暂不介入）"
+    elif cred.reason == "env_missing_key":
+        override_s = "；环境变量 override 生效但缺 API Key"
+    elif cred.reason == "cooling":
+        override_s = "；启用渠道均在冷却中"
+    else:
+        override_s = ""
     return _Check(
         "channels",
         "warn" if warn else "ok",
@@ -475,7 +486,7 @@ def _doc_channels() -> _Check:
 
 
 def _apply_managed_fixes() -> None:
-    """幂等修复 TeXlate 托管项：建数据目录、安装或升级托管 ``hjfy-pdflatex``。"""
+    """幂等修复 TeXlate 托管项：建数据目录、单飞安装或升级托管 ``hjfy-pdflatex``。"""
     root = toolchain.data_root()
     try:
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -484,34 +495,20 @@ def _apply_managed_fixes() -> None:
         typer.echo(f"fix: 数据目录创建失败 {root}：{e}", err=True)
 
     spec = toolchain.HJFY_PDFLATEX_SPEC
-    resolved = toolchain.resolve_tool(spec.name)
-    managed = toolchain.find_managed(spec.name)
-    need_install = resolved is None or (
-        resolved == managed
-        and toolchain.is_outdated_version(
-            toolchain.installed_version(resolved), spec.version
-        )
-    )
-    if not need_install:
-        typer.echo(f"fix: hjfy-pdflatex 已就绪（{resolved}）")
-        return
-    if not toolchain.download_allowed():
+    try:
+        outcome = toolchain.ensure_or_upgrade_tool(spec)
+    except toolchain.DownloadDisabledError:
         typer.echo(
             "fix: 自动下载已关闭（TEXLATE_NO_DOWNLOAD / CI），跳过安装", err=True
         )
         return
-    try:
-        path = toolchain.install_tool(spec)
-    except (
-        OSError,
-        RuntimeError,
-        tarfile.TarError,
-        zipfile.BadZipFile,
-        httpx.HTTPError,
-    ) as e:
+    except toolchain.INSTALL_ERRORS as e:
         typer.echo(f"fix: hjfy-pdflatex 安装失败：{e}", err=True)
         return
-    typer.echo(f"fix: 已安装 hjfy-pdflatex {spec.version} → {path}")
+    if outcome.status in ("installed", "upgraded"):
+        typer.echo(f"fix: 已安装 hjfy-pdflatex {outcome.version} → {outcome.path}")
+    else:
+        typer.echo(f"fix: hjfy-pdflatex 已就绪（{outcome.path}）")
 
 
 @app.command()

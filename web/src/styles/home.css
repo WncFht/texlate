@@ -133,6 +133,12 @@
     background: var(--bg-subtle);
 }
 
+.home-sample-chip:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 3px var(--ring);
+}
+
 /* ---------- 一体化复合输入台 ---------- */
 
 .arxiv-form {
@@ -1007,7 +1013,8 @@
     .home-active-dot,
     .health.checking .dot,
     .up-bar.indet i,
-    .up-bar i {
+    .up-bar i,
+    .home-sample-chip {
         transition: none;
         animation: none;
     }

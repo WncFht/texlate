@@ -17,6 +17,7 @@ from texlate.llm.gateway.client import AuthError
 from texlate.llm.types import DEFAULT_CONCURRENCY
 from texlate.server.auth import (
     AuthContext,
+    auth_is_ready,
     env_base_url,
     env_model,
     pinned_auth,
@@ -422,8 +423,15 @@ class AppDeps:
             or (int(auth.settings.get("quota_max_bytes") or 0) and incoming_bytes > 0)
         ):
             self.record_ip_quota(peer, str(row["id"]), incoming_bytes)
-        if auth.source == "none" and not explicit_mock and kind != "share":
-            # 缺 key 且非 mock/share 时直接落 needs_auth，防静默回落 mock
+        if (
+            not auth_is_ready(
+                auth,
+                allow_loopback_keyless=bool(auth.channel_id or env_base_url()),
+            )
+            and not explicit_mock
+            and kind != "share"
+        ):
+            # 缺 key 且非回环显式端点/mock/share 时直接落 needs_auth，防静默回落 mock
             row = store.transition(
                 tid, "needs_auth", force=True, message="未配置 API Key"
             )

@@ -35,7 +35,7 @@ class TestInstallHjfy:
     def test_system_hit_no_install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """PATH 命中 → 报系统件 exit 0，不触发下载。"""
         _probe(monkeypatch, "/usr/bin/hjfy-pdflatex", None)
-        monkeypatch.setattr(toolchain, "installed_version", lambda _p: "0.1.4")
+        monkeypatch.setattr(toolchain, "installed_version", lambda _p, *_a: "0.1.4")
         called: list[bool] = []
         monkeypatch.setattr(
             toolchain, "install_tool", lambda _spec, **_kw: called.append(True)
@@ -52,7 +52,7 @@ class TestInstallHjfy:
         monkeypatch.setattr(
             toolchain,
             "installed_version",
-            lambda _p: toolchain.HJFY_PDFLATEX_SPEC.version,
+            lambda _p, *_a: toolchain.HJFY_PDFLATEX_SPEC.version,
         )
         result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         assert result.exit_code == 0, result.output
@@ -64,13 +64,13 @@ class TestInstallHjfy:
         """托管目录命中但版本过旧 → 自动触发升级安装。"""
         managed = "/data/tools/hjfy-pdflatex"
         _probe(monkeypatch, managed, managed)
-        monkeypatch.setattr(toolchain, "installed_version", lambda _p: "0.1.0")
+        monkeypatch.setattr(toolchain, "installed_version", lambda _p, *_a: "0.1.0")
         monkeypatch.setattr(toolchain, "download_allowed", lambda: True)
         target = tmp_path / "tools" / "hjfy-pdflatex"
         monkeypatch.setattr(toolchain, "install_tool", lambda _spec, **_kw: target)
         result = _RUNNER.invoke(app, ["tools", "install-hjfy"])
         assert result.exit_code == 0, result.output
-        assert "低于" in result.stdout
+        assert "已升级至" in result.stdout
         assert str(target) in result.stdout
 
     def test_dest_and_force_install(
@@ -84,7 +84,7 @@ class TestInstallHjfy:
         monkeypatch.setattr(
             toolchain,
             "installed_version",
-            lambda _p: toolchain.HJFY_PDFLATEX_SPEC.version,
+            lambda _p, *_a: toolchain.HJFY_PDFLATEX_SPEC.version,
         )
         monkeypatch.setattr(toolchain, "download_allowed", lambda: True)
         seen: list[Path | None] = []

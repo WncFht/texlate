@@ -420,6 +420,47 @@ def test_install_tool_smoke_failure_never_publishes_target(tmp_path: Path) -> No
     assert list(dest.glob("*.download")) == []
 
 
+def test_installed_version_anchored_to_first_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``installed_version`` 仅在首行按工具名锚点提取，避免误抓 pdfTeX/kpathsea 版本。"""
+    import subprocess  # noqa: PLC0415
+
+    out = b"hjfy-pdflatex 0.1.4 (pdfTeX 1.40.25)\nkpathsea version 6.3.5\n"
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess([], returncode=0, stdout=out),
+    )
+    assert (
+        toolchain.installed_version("/bin/hjfy-pdflatex", toolchain.HJFY_PDFLATEX_SPEC)
+        == "0.1.4"
+    )
+    assert toolchain.is_outdated_version("0.1.3", "0.1.4") is True
+    assert toolchain.is_outdated_version("0.1.4", "0.1.4") is False
+
+    # 首行不含工具名时返回空串，绝不落到次行抓取 kpathsea/pdfTeX 版本
+    other = b"pdfTeX 3.141592653-2.6-1.40.25\nhjfy-pdflatex 0.1.4\n"
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: subprocess.CompletedProcess([], returncode=0, stdout=other),
+    )
+    assert (
+        toolchain.installed_version("/bin/hjfy-pdflatex", toolchain.HJFY_PDFLATEX_SPEC)
+        == ""
+    )
+
+
+def test_uv_lock_excludes_regional_mirror_and_onnxruntime() -> None:
+    """锁文件不得硬编码区域镜像源，且 align 约束不得拉入 onnxruntime。"""
+    lock_path = Path(__file__).resolve().parents[2] / "uv.lock"
+    text = lock_path.read_text(encoding="utf-8")
+    assert "mirrors.aliyun.com" not in text
+    assert 'name = "onnxruntime"' not in text
+    assert 'name = "numpy"' not in text
+
+
 # ---------------------------------------------------------------- 真实 hjfy-pdflatex 冒烟
 def _find_real_hjfy() -> str | None:
     env_bin = os.environ.get("HJFY_PDFLATEX_BIN")

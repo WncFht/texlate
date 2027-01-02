@@ -5,14 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
-import tarfile
-import zipfile
 from typing import TYPE_CHECKING, Any
-
-import httpx
 
 from texlate import __version__
 from texlate.compile import toolchain
+from texlate.llm import channels as channels_pkg
 from texlate.server.auth import local_readiness_state
 from texlate.server.http import _STARTED_AT, ApiError, _probe_git_commit
 from texlate.server.schemas.meta import HealthResponse, InstallToolResponse
@@ -54,9 +51,11 @@ def register(app: FastAPI, deps: AppDeps) -> None:
             }
         has_hjfy = toolchain.resolve_tool("hjfy-pdflatex") is not None
         has_xelatex = toolchain.find_tool("xelatex") is not None
-        tex_packages = toolchain.probe_tex_packages()
+        tex_packages = await asyncio.to_thread(toolchain.probe_tex_packages)
         pymupdf = toolchain.probe_pymupdf()
-        env_override, credential = local_readiness_state(deps.channels_store)
+        env_override, credential = local_readiness_state(
+            deps.channels_store, active_cooldowns=channels_pkg.cooldowns
+        )
         return {
             "mode": "local",
             "ok": True,
@@ -85,36 +84,18 @@ def register(app: FastAPI, deps: AppDeps) -> None:
         response_model=InstallToolResponse,
     )
     async def install_hjfy() -> InstallToolResponse:
-        """Local 模式专属：按需下载并安装钉版 ``hjfy-pdflatex`` 至托管目录。"""
-        if server_mode() == "server":
-            raise ApiError(403, "server 模式下不支持在线安装本地工具", "forbidden")
+        """Local 模式专属：单飞按需下载/升级钉版 ``hjfy-pdflatex``（fail-closed）。"""
+        if server_mode() != "local":
+            raise ApiError(403, "仅 local 模式支持在线安装本地工具", "forbidden")
         spec = toolchain.HJFY_PDFLATEX_SPEC
-        existing = toolchain.resolve_tool(spec.name)
-        if existing is not None:
-            managed = toolchain.find_managed(spec.name)
-            cur = toolchain.installed_version(existing)
-            if existing != managed or not toolchain.is_outdated_version(
-                cur, spec.version
-            ):
-                return InstallToolResponse(
-                    ok=True, path=existing, version=cur or spec.version
-                )
-        if not toolchain.download_allowed():
-            raise ApiError(
-                400,
-                "自动下载已关闭（TEXLATE_NO_DOWNLOAD / CI）",
-                "download_disabled",
-            )
         try:
-            path = await asyncio.to_thread(toolchain.install_tool, spec)
-        except (
-            OSError,
-            RuntimeError,
-            tarfile.TarError,
-            zipfile.BadZipFile,
-            httpx.HTTPError,
-        ) as e:
+            outcome = await asyncio.to_thread(toolchain.ensure_or_upgrade_tool, spec)
+        except toolchain.DownloadDisabledError as e:
+            raise ApiError(400, str(e), "download_disabled") from None
+        except toolchain.INSTALL_ERRORS as e:
             raise ApiError(
                 500, f"hjfy-pdflatex 安装失败：{e}", "install_failed"
             ) from None
-        return InstallToolResponse(ok=True, path=str(path), version=spec.version)
+        return InstallToolResponse(
+            ok=True, path=str(outcome.path), version=outcome.version or spec.version
+        )

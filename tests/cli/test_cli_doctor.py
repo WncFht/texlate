@@ -307,7 +307,7 @@ class TestDoctor:
         doctor_env.setattr(toolchain, "download_allowed", lambda: True)
         seen: list[str] = []
 
-        def _fake_install(spec: toolchain.ToolSpec) -> Path:
+        def _fake_install(spec: toolchain.ToolSpec, **_kw: object) -> Path:
             seen.append(spec.name)
             return tmp_path / "tools" / spec.name
 
@@ -316,6 +316,31 @@ class TestDoctor:
         assert "fix: 已安装 hjfy-pdflatex" in r.stdout
         assert seen == ["hjfy-pdflatex"]
         assert (tmp_path / "data").is_dir()
+
+    def test_cjk_fonts_macos_ctex_without_fclist_hjfy_ok(
+        self, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """有 ctex 但无 fc-list（原生 macOS）且 hjfy 6 槽齐备 → ok。"""
+        doctor_env.setattr(
+            doctor_mod,
+            "find_tool",
+            lambda n: None if n == "fc-list" else f"/fake/{n}",
+        )
+
+        def _kpsewhich(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
+            if argv[1] == "ctex.sty":
+                return _cp(stdout=b"/texmf/ctex.sty\n")
+            return _cp()
+
+        doctor_env.setattr(
+            subprocess,
+            "run",
+            _fake_run({"kpsewhich": _kpsewhich}, default=b"t 1.0\n"),
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        assert _statuses(r.stdout)["cjk-fonts"] == "ok"
+        assert "ctex 在且系统字体直探就绪" in r.stdout
 
     def test_cjk_fonts_warn(self, doctor_env: pytest.MonkeyPatch) -> None:
         """可探但全空（kpsewhich 无 ctex/fandol + fc-list 无 zh）→ warn。"""
@@ -442,6 +467,47 @@ class TestDoctor:
         assert r.exit_code == 0, r.output
         assert _statuses(r.stdout)["gateway"] == "ok"
         assert seen == [f"{_GW_URL}/v1/models"]
+
+    def test_gateway_env_key_only_probes_default_base(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """仅设 TEXLATE_API_KEY（无 BASE_URL 与渠道）时仍与 health 同源探活默认端点。"""
+        from texlate.llm.gateway.client import DEFAULT_BASE_URL  # noqa: PLC0415
+
+        doctor_env.setenv("TEXLATE_API_KEY", _GW_KEY)
+        doctor_env.setattr(
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+        )
+        seen: list[str] = []
+
+        def _get(url: str, **_kw: object) -> httpx.Response:
+            seen.append(url)
+            return httpx.Response(200, json={"data": []})
+
+        doctor_env.setattr(httpx, "get", _get)
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        assert _statuses(r.stdout)["gateway"] == "ok"
+        assert seen == [f"{DEFAULT_BASE_URL.rstrip('/')}/v1/models"]
+
+    def test_gateway_cooling_warns(
+        self, tmp_path: Path, doctor_env: pytest.MonkeyPatch
+    ) -> None:
+        """启用渠道全在冷却中 → gateway 与 channels 均提示冷却。"""
+        from texlate.llm import channels as ch  # noqa: PLC0415
+
+        cd = ch.Cooldowns()
+        cd.mark("ch-gw", "", 300.0)
+        doctor_env.setattr(ch, "cooldowns", cd)
+        doctor_env.setattr(ch.routing, "cooldowns", cd)
+        _write_channels(tmp_path / "data", _GW_URL, _GW_KEY)
+        doctor_env.setattr(
+            doctor_mod, "_probe_service", lambda _root: _svc_status(tmp_path / "data")
+        )
+        r = _RUNNER.invoke(app, ["doctor"])
+        assert r.exit_code == 0, r.output
+        assert _statuses(r.stdout)["gateway"] == "warn"
+        assert "冷却中" in r.stdout
 
     def test_data_dir_unwritable_fail(
         self, tmp_path: Path, doctor_env: pytest.MonkeyPatch

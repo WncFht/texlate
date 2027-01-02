@@ -1,8 +1,11 @@
-"""本地回环、Tailnet 信任、Host 白名单与同源校验（``server/http/security.py``）。"""
+"""本地回环、Tailnet 信任、容器网关对端信任、Host 白名单与同源校验（``server/http/security.py``）。"""
 
 from __future__ import annotations
 
 import ipaddress
+import socket
+import struct
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -10,6 +13,7 @@ from texlate.core.config import (
     ENV_TRUST_PRIVATE_PEER,
     ENV_TRUST_TAILNET,
     env_flag,
+    env_raw,
 )
 from texlate.llm.gateway.client import LOOPBACK_HOSTS
 from texlate.server.settings import server_mode
@@ -17,20 +21,26 @@ from texlate.server.settings import server_mode
 if TYPE_CHECKING:
     from fastapi import Request
 
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+
 _TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
 _TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
-_PRIVATE_V4 = (
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-)
+_PROC_ROUTE = Path("/proc/net/route")
+_TRUE_WORDS = frozenset({"1", "true", "yes", "on"})
+_FALSE_WORDS = frozenset({"0", "false", "no", "off", ""})
 
 
 def _host_only(host: str) -> str:
-    """``Host`` 头剥端口 → 小写主机名（``[::1]:p`` 与裸 ``::1`` 都收）。"""
+    """``Host`` 头剥端口 → 小写主机名；方括号 IPv6 后仅允许空串或 ``:<数字端口>``。"""
     h = host.strip().lower()
     if h.startswith("["):
-        return h[1:].split("]", 1)[0]
+        end = h.find("]")
+        if end <= 1:
+            return ""
+        rest = h[end + 1 :]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return ""
+        return h[1:end]
     if h.count(":") > 1:
         return h  # 裸 IPv6（无括号写法）
     return h.split(":", 1)[0]
@@ -41,13 +51,66 @@ def trust_tailnet() -> bool:
     return env_flag(ENV_TRUST_TAILNET, default=False)
 
 
+def _default_gateway_v4() -> frozenset[IPNetwork]:
+    """从 ``/proc/net/route`` 解析默认路由 IPv4 网关（非 Linux 或读取失败返回空集）。"""
+    try:
+        text = _PROC_ROUTE.read_text(encoding="ascii", errors="ignore")
+    except OSError:
+        return frozenset()
+    nets: set[IPNetwork] = set()
+    for line in text.splitlines()[1:]:
+        cols = line.split()
+        if len(cols) < 4:  # noqa: PLR2004 -- /proc/net/route 固定列
+            continue
+        dest_hex, gw_hex, flags_hex = cols[1], cols[2], cols[3]
+        if dest_hex != "00000000" or gw_hex == "00000000":
+            continue
+        try:
+            if not (int(flags_hex, 16) & 0x2):
+                continue
+            gw_ip = socket.inet_ntoa(struct.pack("<L", int(gw_hex, 16)))
+            nets.add(ipaddress.ip_network(f"{gw_ip}/32"))
+        except (ValueError, OSError, struct.error):
+            continue
+    return frozenset(nets)
+
+
+def trusted_private_networks() -> frozenset[IPNetwork]:
+    """解析 ``TEXLATE_TRUST_PRIVATE_PEER`` 允许的容器桥接对端网段。
+
+    真值（``1/true/yes/on``）仅自动解析本机默认路由 IPv4 网关（不盲放行全部 RFC1918）；
+    非布尔字符串按逗号分隔的显式 IP/CIDR 解析。
+    """
+    raw = env_raw(ENV_TRUST_PRIVATE_PEER)
+    low = raw.lower()
+    if low in _FALSE_WORDS:
+        return frozenset()
+    if low in _TRUE_WORDS:
+        return _default_gateway_v4()
+    nets: set[IPNetwork] = set()
+    for tok in raw.split(","):
+        item = tok.strip()
+        if not item:
+            continue
+        try:
+            nets.add(ipaddress.ip_network(item, strict=False))
+        except ValueError:
+            continue
+    return frozenset(nets)
+
+
 def trust_private_peer() -> bool:
-    """本地模式下是否放行 RFC1918 私有网段对端（供容器桥接 NAT 使用，不放宽 Host 校验）。"""
-    return env_flag(ENV_TRUST_PRIVATE_PEER, default=False)
+    """本地模式下是否启用了容器桥接对端信任（``TEXLATE_TRUST_PRIVATE_PEER``）。"""
+    return env_raw(ENV_TRUST_PRIVATE_PEER).lower() not in _FALSE_WORDS
 
 
-def _private_peer(request: Request) -> bool:
-    """TCP 对端属于 RFC1918 私有 IPv4 网段（兼容 IPv4-mapped IPv6）。"""
+def _private_peer(
+    request: Request, networks: frozenset[IPNetwork] | None = None
+) -> bool:
+    """TCP 对端命中 ``TEXLATE_TRUST_PRIVATE_PEER`` 允许网段（兼容 IPv4-mapped IPv6）。"""
+    allowed = trusted_private_networks() if networks is None else networks
+    if not allowed:
+        return False
     peer = request.client.host if request.client is not None else ""
     if not peer:
         return False
@@ -58,9 +121,7 @@ def _private_peer(request: Request) -> bool:
     mapped = getattr(addr, "ipv4_mapped", None)
     if mapped is not None:
         addr = mapped
-    return isinstance(addr, ipaddress.IPv4Address) and any(
-        addr in net for net in _PRIVATE_V4
-    )
+    return any(addr in net for net in allowed)
 
 
 def _is_tailnet_ip(value: str) -> bool:

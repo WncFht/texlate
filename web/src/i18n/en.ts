@@ -174,7 +174,7 @@ export const t = {
         quickKeySaveVerify: "Save & verify",
         quickKeySaving: "Verifying…",
         quickKeyReady: "Model is ready — start translating",
-        quickKeySavedWarn: "Channel saved, but verification failed: {detail}",
+        quickKeySavedWarn: "Verification failed (not saved): {detail}",
         quickKeyNeeded: "Enter an API key or configure a usable channel first",
         samplePaper: "Try: {id} · {title}",
         alignSentence: "Sentence alignment (PyMuPDF)",

@@ -28,6 +28,7 @@ import Home from "../pages/Home";
 import Settings from "../pages/Settings";
 import { t } from "../i18n";
 import { refreshHealthNow } from "../home/health";
+import { settingsStore } from "../stores/settings";
 import { EMPTY_CHANNELS, flush, resetHomeMocks, type } from "./_homekit";
 import { mountToBody } from "./helpers";
 
@@ -159,7 +160,61 @@ describe("Home 内联就绪条", () => {
         expect(mocks.installHjfy).toHaveBeenCalledOnce();
     });
 
-    it("缺凭据时拦截提交并聚焦内联 Key 输入框，保存并验证走 saveChannels + probeChannel", async () => {
+    it("缺凭据时拦截提交并聚焦内联 Key 输入框，保存并验证走先探后存（route 留空 model）", async () => {
+        const order: string[] = [];
+        mocks.probeChannel.mockImplementation(async () => {
+            order.push("probe");
+            return {
+                at: "2026-01-01T00:00:00Z",
+                key_fp: "abcd1234",
+                stage1: {
+                    verdict: "ok",
+                    models: ["deepseek-chat"],
+                    detail: "",
+                },
+                models: {
+                    "deepseek-chat": {
+                        verdict: "usable",
+                        latency_s: 0.2,
+                        detail: "",
+                    },
+                },
+            };
+        });
+        mocks.putChannels.mockImplementation(async () => {
+            order.push("put");
+            return {
+                channels: [
+                    {
+                        id: "ch-new",
+                        name: "DeepSeek",
+                        preset: "deepseek",
+                        base_url: "https://api.deepseek.com",
+                        protocol: "openai",
+                        models: [
+                            {
+                                model: "deepseek-chat",
+                                redirect_model: "",
+                                enabled: true,
+                                max_concurrency: null,
+                                reasoning_effort: "",
+                            },
+                        ],
+                        priority: 10,
+                        max_concurrency: null,
+                        enabled: true,
+                        has_api_key: true,
+                        key_env: "",
+                        has_env_key: false,
+                        last_probe: null,
+                    },
+                ],
+                route: { channel_id: "auto", model: "" },
+                active_id: "ch-new",
+                active_model: "deepseek-chat",
+                cooling: [],
+            };
+        });
         mocks.getChannels.mockResolvedValue(EMPTY_CHANNELS);
         mocks.health.mockResolvedValue({
             ok: true,
@@ -211,14 +266,248 @@ describe("Home 内联就绪条", () => {
                 new Event("submit", { bubbles: true, cancelable: true }),
             );
         await vi.waitFor(() => expect(mocks.putChannels).toHaveBeenCalled());
-        await vi.waitFor(() => expect(mocks.probeChannel).toHaveBeenCalled());
+        expect(order).toEqual(["probe", "put"]);
         expect(mocks.probeChannel).toHaveBeenCalledWith({
-            id: "ch-new",
-            models: ["deepseek-chat"],
+            base_url: "https://api.deepseek.com",
+            api_key: "sk-quick",
+            protocol: "openai",
+            models: [
+                {
+                    model: "deepseek-chat",
+                    redirect_model: "",
+                    enabled: true,
+                    max_concurrency: null,
+                    reasoning_effort: "",
+                },
+            ],
+        });
+        expect(mocks.putChannels.mock.calls[0][1]).toEqual({
+            channel_id: "auto",
+            model: "",
         });
     });
 
-    it("env_override 生效时首页和 ModelPicker 显示真实生效模型", async () => {
+    it("探针失败（auth_failed 或网络异常）时不保存、不卸载表单并展示错误", async () => {
+        mocks.getChannels.mockResolvedValue(EMPTY_CHANNELS);
+        mocks.health.mockResolvedValue({
+            ok: true,
+            mode: "local",
+            version: "0.1.1",
+            commit: "abc",
+            started_at: "2026-01-01T00:00:00Z",
+            data_dir: "/tmp",
+            platform: "linux",
+            compilers: {
+                "hjfy-pdflatex": true,
+                xelatex: true,
+                babeldoc: false,
+                tex_packages: true,
+                pymupdf: false,
+            },
+            env_override: {
+                active: false,
+                base_url: false,
+                model: false,
+                effective_model: "",
+            },
+            ready: { compiler: true, credential: false },
+        });
+        mocks.probeChannel.mockResolvedValueOnce({
+            at: "2026-01-01T00:00:00Z",
+            key_fp: "abcd1234",
+            stage1: { verdict: "auth_failed", models: [], detail: "HTTP 401" },
+            models: {},
+        });
+        mountToBody(() => Home({}));
+        await refreshHealthNow();
+        await flush();
+
+        const keyInput = document.body.querySelector<HTMLInputElement>(
+            ".readiness-key-row input[type='password']",
+        )!;
+        type(keyInput, "sk-bad");
+        document.body
+            .querySelector<HTMLFormElement>("form.readiness-key")!
+            .dispatchEvent(
+                new Event("submit", { bubbles: true, cancelable: true }),
+            );
+        await vi.waitFor(() =>
+            expect(
+                document.body.querySelector(".readiness-key .form-error")
+                    ?.textContent,
+            ).toContain("HTTP 401"),
+        );
+        expect(mocks.putChannels).not.toHaveBeenCalled();
+        expect(keyInput.isConnected).toBe(true);
+        expect(keyInput.value).toBe("sk-bad");
+
+        mocks.probeChannel.mockRejectedValueOnce(new Error("timeout"));
+        document.body
+            .querySelector<HTMLFormElement>("form.readiness-key")!
+            .dispatchEvent(
+                new Event("submit", { bubbles: true, cancelable: true }),
+            );
+        await vi.waitFor(() =>
+            expect(
+                document.body.querySelector(".readiness-key .form-error")
+                    ?.textContent,
+            ).toContain("timeout"),
+        );
+        expect(mocks.putChannels).not.toHaveBeenCalled();
+    });
+
+    it("channels 尚未加载时先刷新再合并保存，绝不覆写既有渠道", async () => {
+        const existingChannel = {
+            id: "ch-old",
+            name: "Existing",
+            preset: "openai",
+            base_url: "https://api.openai.com",
+            protocol: "openai",
+            models: [
+                {
+                    model: "gpt-4o-mini",
+                    redirect_model: "",
+                    enabled: true,
+                    max_concurrency: null,
+                    reasoning_effort: "",
+                },
+            ],
+            priority: 30,
+            max_concurrency: null,
+            enabled: false,
+            has_api_key: true,
+            key_env: "",
+            has_env_key: false,
+            last_probe: null,
+        };
+        mocks.getChannels.mockResolvedValue({
+            channels: [existingChannel],
+            route: { channel_id: "auto", model: "" },
+            active_id: "",
+            active_model: "",
+            cooling: [],
+        });
+        mocks.health.mockResolvedValue({
+            ok: true,
+            mode: "local",
+            version: "0.1.1",
+            commit: "abc",
+            started_at: "2026-01-01T00:00:00Z",
+            data_dir: "/tmp",
+            platform: "linux",
+            compilers: {
+                "hjfy-pdflatex": true,
+                xelatex: true,
+                babeldoc: false,
+                tex_packages: true,
+                pymupdf: false,
+            },
+            env_override: {
+                active: false,
+                base_url: false,
+                model: false,
+                effective_model: "",
+            },
+            ready: { compiler: true, credential: false },
+        });
+        mountToBody(() => Home({}));
+        await refreshHealthNow();
+        await flush();
+
+        const keyInput = document.body.querySelector<HTMLInputElement>(
+            ".readiness-key-row input[type='password']",
+        )!;
+        type(keyInput, "sk-new");
+        const chSpy = vi
+            .spyOn(settingsStore, "channels")
+            .mockReturnValueOnce(null);
+        document.body
+            .querySelector<HTMLFormElement>("form.readiness-key")!
+            .dispatchEvent(
+                new Event("submit", { bubbles: true, cancelable: true }),
+            );
+        await vi.waitFor(() => expect(mocks.putChannels).toHaveBeenCalled());
+        chSpy.mockRestore();
+        const savedRows = mocks.putChannels.mock.calls[0][0];
+        expect(savedRows).toHaveLength(2);
+        expect(savedRows[0].priority).toBe(40);
+        expect(savedRows[1].id).toBe("ch-old");
+        expect(mocks.putChannels.mock.calls[0][1]).toBeUndefined();
+    });
+
+    it("回环无 Key 渠道就绪时不渲染就绪条", async () => {
+        mocks.getChannels.mockResolvedValue({
+            channels: [
+                {
+                    id: "ch-ollama",
+                    name: "Ollama",
+                    preset: "custom",
+                    base_url: "http://127.0.0.1:11434/v1",
+                    protocol: "openai",
+                    models: [
+                        {
+                            model: "qwen3:8b",
+                            redirect_model: "",
+                            enabled: true,
+                            max_concurrency: null,
+                            reasoning_effort: "",
+                        },
+                    ],
+                    priority: 10,
+                    max_concurrency: null,
+                    enabled: true,
+                    has_api_key: false,
+                    key_env: "",
+                    has_env_key: false,
+                    last_probe: null,
+                },
+            ],
+            route: { channel_id: "auto", model: "" },
+            active_id: "ch-ollama",
+            active_model: "qwen3:8b",
+            cooling: [],
+        });
+        await settingsStore.refreshChannels();
+        mountToBody(() => Home({}));
+        await refreshHealthNow();
+        await flush();
+
+        expect(document.body.querySelector(".home-readiness")).toBeNull();
+    });
+
+    it("env_override 生效时首页和 ModelPicker 显示真实生效模型并隐藏不可选渠道项", async () => {
+        mocks.getChannels.mockResolvedValue({
+            channels: [
+                {
+                    id: "ch-web",
+                    name: "WebChannel",
+                    preset: "deepseek",
+                    base_url: "https://api.deepseek.com",
+                    protocol: "openai",
+                    models: [
+                        {
+                            model: "deepseek-chat",
+                            redirect_model: "",
+                            enabled: true,
+                            max_concurrency: null,
+                            reasoning_effort: "",
+                        },
+                    ],
+                    priority: 10,
+                    max_concurrency: null,
+                    enabled: true,
+                    has_api_key: true,
+                    key_env: "",
+                    has_env_key: false,
+                    last_probe: null,
+                },
+            ],
+            route: { channel_id: "auto", model: "" },
+            active_id: "ch-web",
+            active_model: "deepseek-chat",
+            cooling: [],
+        });
+        await settingsStore.refreshChannels();
         mocks.health.mockResolvedValue({
             ok: true,
             mode: "local",
@@ -249,9 +538,11 @@ describe("Home 内联就绪条", () => {
         expect(
             document.body.querySelector(".readiness-env")?.textContent,
         ).toContain("env-model-x");
-        expect(
-            document.body.querySelector("#home-model option")?.textContent,
-        ).toContain("env-model-x");
+        const opts = [
+            ...document.body.querySelectorAll("#home-model option"),
+        ].map((o) => o.textContent ?? "");
+        expect(opts[0]).toContain("env-model-x");
+        expect(opts.some((s) => s.includes("WebChannel"))).toBe(false);
     });
 });
 

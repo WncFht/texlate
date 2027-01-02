@@ -9,15 +9,17 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
-    from texlate.llm.channels.routing import RoutedChannel
+    from texlate.llm.channels.routing import Cooldowns, RoutedChannel
     from texlate.llm.channels.store import ChannelStore
 
 from texlate.core.config import (
+    ENV_API_KEY,
     ENV_BASE_URL,
     ENV_DIALECT,
     ENV_MODEL,
@@ -32,6 +34,7 @@ from texlate.llm.channels.validate import (
 from texlate.llm.gateway.client import (
     DEFAULT_BASE_URL,
     DEFAULT_MODEL,
+    LOOPBACK_HOSTS,
     env_key_for_url,
 )
 from texlate.server.settings import server_mode
@@ -305,36 +308,148 @@ def pinned_auth(
     return routed_auth(route, settings=settings, pinned=True)
 
 
-def local_readiness_state(
+def is_loopback_url(base_url: str) -> bool:
+    """判断 ``base_url`` 主机是否属于本机回环地址（复用 ``LOOPBACK_HOSTS``）。"""
+    try:
+        host = (urlsplit(base_url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in LOOPBACK_HOSTS
+
+
+def auth_is_ready(auth: AuthContext, *, allow_loopback_keyless: bool = False) -> bool:
+    """判定 ``AuthContext`` 是否具备发起翻译请求的凭据条件。"""
+    if auth.source != "none":
+        return True
+    return allow_loopback_keyless and is_loopback_url(auth.base_url)
+
+
+@dataclass(frozen=True, slots=True)
+class LocalCredentialState:
+    """Local 模式的统一凭据与覆盖状态（供 ``/api/health``、CLI 启动摘要与 ``doctor`` 共用）。"""
+
+    env_active: bool
+    env_base_url: bool
+    env_model: bool
+    effective_model: str
+    effective_base_url: str
+    api_key: str
+    dialect: str
+    credential_ready: bool
+    reason: str
+    cooling: bool = False
+
+
+def resolve_local_credential(
     channels_store: ChannelStore,
-) -> tuple[dict[str, Any], bool]:
-    """计算 local 模式的环境变量覆盖态与凭据就绪态（与 ``AppDeps.auth`` 严格同源）。"""
+    *,
+    active_cooldowns: Cooldowns | None = None,
+) -> LocalCredentialState:
+    """计算 local 模式的环境变量覆盖态、有效端点/模型与凭据就绪态（与 ``AppDeps.auth`` 同源）。"""
     has_env_url = bool(env_base_url())
     raw_env_model = env_raw(ENV_MODEL)
     has_env_model = bool(raw_env_model)
+    has_env_api_key = bool(env_raw(ENV_API_KEY))
     active = has_env_url or has_env_model
-    routed: RoutedChannel | None = None
     try:
-        auth: AuthContext | None = resolve_auth(
+        env_auth: AuthContext | None = resolve_auth(
             {}, mode="local", key_env_lookup=channels_store.key_env_for
         )
     except ValueError:
-        auth = None
-    if not active:
-        routed = channels_store.resolve_route()
-        if routed is not None:
-            auth = routed_auth(routed, mode="local")
+        env_auth = None
+
     if active:
-        effective_model = auth.model if auth is not None else raw_env_model
-    else:
-        effective_model = (
-            auth.model if (auth is not None and routed is not None) else ""
+        ready = env_auth is not None and auth_is_ready(
+            env_auth, allow_loopback_keyless=has_env_url
         )
+        return LocalCredentialState(
+            env_active=True,
+            env_base_url=has_env_url,
+            env_model=has_env_model,
+            effective_model=env_auth.model if env_auth is not None else raw_env_model,
+            effective_base_url=(
+                env_auth.base_url if env_auth is not None else env_base_url()
+            ),
+            api_key=env_auth.api_key if env_auth is not None else "",
+            dialect=env_auth.dialect if env_auth is not None else "auto",
+            credential_ready=ready,
+            reason="env_override" if ready else "env_missing_key",
+        )
+
+    routed = channels_store.resolve_route(active_cooldowns=active_cooldowns)
+    if routed is not None:
+        r_auth = routed_auth(routed, mode="local")
+        ready = auth_is_ready(r_auth, allow_loopback_keyless=True)
+        reason = (
+            "channel"
+            if r_auth.source != "none"
+            else ("channel_loopback" if ready else "missing")
+        )
+        return LocalCredentialState(
+            env_active=False,
+            env_base_url=False,
+            env_model=False,
+            effective_model=r_auth.model,
+            effective_base_url=r_auth.base_url,
+            api_key=r_auth.api_key,
+            dialect=r_auth.dialect,
+            credential_ready=ready,
+            reason=reason,
+        )
+
+    data = channels_store.load()
+    from texlate.llm.channels import routing as routing_mod  # noqa: PLC0415
+
+    cd = active_cooldowns if active_cooldowns is not None else routing_mod.cooldowns
+    cooled_enabled = any(
+        c.enabled
+        and (
+            cd.is_cooled(c.id, "")
+            or any(
+                m.enabled and cd.is_cooled(c.id, m.redirect_model or m.model)
+                for m in c.models
+            )
+        )
+        for c in data.channels
+    )
+    if env_auth is not None and env_auth.source != "none":
+        return LocalCredentialState(
+            env_active=False,
+            env_base_url=False,
+            env_model=False,
+            effective_model=env_auth.model if has_env_api_key else "",
+            effective_base_url=env_auth.base_url,
+            api_key=env_auth.api_key,
+            dialect=env_auth.dialect,
+            credential_ready=True,
+            reason="env_key_only",
+            cooling=cooled_enabled,
+        )
+    return LocalCredentialState(
+        env_active=False,
+        env_base_url=False,
+        env_model=False,
+        effective_model="",
+        effective_base_url="",
+        api_key="",
+        dialect="auto",
+        credential_ready=False,
+        reason="cooling" if cooled_enabled else "missing",
+        cooling=cooled_enabled,
+    )
+
+
+def local_readiness_state(
+    channels_store: ChannelStore,
+    *,
+    active_cooldowns: Cooldowns | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """返回 ``(env_override 字典, credential_ready 布尔)`` 供 ``/api/health`` 序列化。"""
+    st = resolve_local_credential(channels_store, active_cooldowns=active_cooldowns)
     env_override: dict[str, Any] = {
-        "active": active,
-        "base_url": has_env_url,
-        "model": has_env_model,
-        "effective_model": effective_model,
+        "active": st.env_active,
+        "base_url": st.env_base_url,
+        "model": st.env_model,
+        "effective_model": st.effective_model,
     }
-    credential = auth is not None and auth.source != "none"
-    return env_override, credential
+    return env_override, st.credential_ready

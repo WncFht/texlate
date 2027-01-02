@@ -19,10 +19,11 @@ export default function ModelPicker(props: {
     opts: HomeOptions;
     busy: boolean;
 }) {
-    const envOverride = () =>
-        props.opts.optKey().trim() ? null : settingsStore.envOverride();
+    const envOverride = () => settingsStore.envOverride();
     const view = () =>
-        props.opts.optKey().trim() ? null : settingsStore.channels();
+        props.opts.optKey().trim() || envOverride()?.active
+            ? null
+            : settingsStore.channels();
     const routed = () => {
         const ov = envOverride();
         if (ov?.active) {

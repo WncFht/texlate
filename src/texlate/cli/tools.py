@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 import sys
-import tarfile
-import zipfile
 from pathlib import Path  # noqa: TC003 -- typer eval_str 解析 Annotated 实参
 from typing import TYPE_CHECKING, Annotated
 
-import httpx
 import typer
 
 from texlate.cli.common import _CLI_PATH, app
@@ -22,7 +19,6 @@ tools_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(tools_app, name="tools")
-
 
 _PCT_FULL = 100
 _PCT_STEP = 25
@@ -68,45 +64,6 @@ def _progress_reporter() -> tuple[
     return report, finish
 
 
-def _check_existing(
-    spec: toolchain.ToolSpec, dest_dir: Path | None, *, force: bool
-) -> bool:
-    """检查目标或已解析安装状态；返回 ``True`` 表示可直接跳过下载。"""
-    target_ver = spec.version
-    if dest_dir is not None:
-        fname = spec.name + (".exe" if sys.platform == "win32" else "")
-        candidate = dest_dir / fname
-        if candidate.is_file() and not force:
-            cur = toolchain.installed_version(candidate)
-            if not toolchain.is_outdated_version(cur, target_ver):
-                ver_s = f" {cur}" if cur else ""
-                typer.echo(f"hjfy-pdflatex: 目标已就绪{ver_s} {candidate} —— 无需安装")
-                return True
-            typer.echo(f"hjfy-pdflatex: 发现旧版 {cur} → 升级至 {target_ver}")
-        return False
-
-    resolved = toolchain.resolve_tool(spec.name)
-    if resolved is None:
-        typer.echo("hjfy-pdflatex: 缺失（HJFY_PDFLATEX_BIN / PATH / 托管目录均未命中）")
-        return False
-    managed = toolchain.find_managed(spec.name)
-    is_managed = resolved == managed
-    if force:
-        if not is_managed:
-            typer.echo(
-                f"提示：当前检测到系统件 {resolved}；安装到托管目录后仍以系统件优先",
-                err=True,
-            )
-        return False
-    cur = toolchain.installed_version(resolved)
-    if not is_managed or not toolchain.is_outdated_version(cur, target_ver):
-        kind = "托管件" if is_managed else "系统件"
-        typer.echo(f"hjfy-pdflatex: {kind} {resolved} —— 无需安装")
-        return True
-    typer.echo(f"hjfy-pdflatex: 托管件版本 {cur} 低于 {target_ver} —— 开始升级")
-    return False
-
-
 @tools_app.command("install-hjfy")
 def tools_install_hjfy(
     *,
@@ -123,35 +80,45 @@ def tools_install_hjfy(
         typer.Option("--force", help="忽略现有安装并强制重新下载安装"),
     ] = False,
 ) -> None:
-    """探测 ``hjfy-pdflatex``（env/PATH/托管件/缺失）；缺失或旧版托管件时安装升级。"""
+    """探测 ``hjfy-pdflatex``（env/PATH/托管件/缺失）；缺失或旧版托管件时单飞安装升级。"""
     spec = toolchain.HJFY_PDFLATEX_SPEC
     dest_dir = dest.expanduser() if dest is not None else None
-    if _check_existing(spec, dest_dir, force=force):
-        return
-
-    if not toolchain.download_allowed():
-        typer.echo(
-            "自动下载已关闭（TEXLATE_NO_DOWNLOAD / CI）；"
-            "显式 TEXLATE_NO_DOWNLOAD=0 可强制开启",
-            err=True,
-        )
-        raise typer.Exit(1)
+    if dest_dir is None:
+        resolved = toolchain.resolve_tool(spec.name)
+        if resolved is None:
+            typer.echo(
+                "hjfy-pdflatex: 缺失（HJFY_PDFLATEX_BIN / PATH / 托管目录均未命中）"
+            )
+        elif force and resolved != toolchain.find_managed(spec.name):
+            typer.echo(
+                f"提示：当前检测到系统件 {resolved}；安装到托管目录后仍以系统件优先",
+                err=True,
+            )
 
     report, finish = _progress_reporter()
     try:
-        if dest_dir is None:
-            path = toolchain.install_tool(spec, progress=report)
-        else:
-            path = toolchain.install_tool(spec, dest_dir=dest_dir, progress=report)
-    except (
-        OSError,
-        RuntimeError,
-        tarfile.TarError,
-        zipfile.BadZipFile,
-        httpx.HTTPError,
-    ) as e:
+        outcome = toolchain.ensure_or_upgrade_tool(
+            spec, dest_dir=dest_dir, force=force, progress=report
+        )
+    except toolchain.DownloadDisabledError as e:
+        finish()
+        typer.echo(f"{e}；显式 TEXLATE_NO_DOWNLOAD=0 可强制开启", err=True)
+        raise typer.Exit(1) from None
+    except toolchain.INSTALL_ERRORS as e:
         finish()
         typer.echo(f"hjfy-pdflatex 安装失败：{e}", err=True)
         raise typer.Exit(1) from None
     finish()
-    typer.echo(f"hjfy-pdflatex: 已安装 {spec.version} → {path}")
+
+    if outcome.status == "system":
+        typer.echo(f"hjfy-pdflatex: 系统件 {outcome.path} —— 无需安装")
+    elif outcome.status == "up_to_date":
+        if dest_dir is not None:
+            ver_s = f" {outcome.version}" if outcome.version else ""
+            typer.echo(f"hjfy-pdflatex: 目标已就绪{ver_s} {outcome.path} —— 无需安装")
+        else:
+            typer.echo(f"hjfy-pdflatex: 托管件 {outcome.path} —— 无需安装")
+    elif outcome.status == "upgraded":
+        typer.echo(f"hjfy-pdflatex: 已升级至 {outcome.version} → {outcome.path}")
+    else:
+        typer.echo(f"hjfy-pdflatex: 已安装 {outcome.version} → {outcome.path}")

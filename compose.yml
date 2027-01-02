@@ -5,7 +5,7 @@
 services:
   texlate:
     image: ghcr.io/wncfht/texlate:latest
-    build: .
+    # build: .  # 本地源码构建时取消注释
     ports:
       - "127.0.0.1:8765:8765"
     environment:

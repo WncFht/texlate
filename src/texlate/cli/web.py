@@ -12,7 +12,6 @@ import webbrowser
 from pathlib import Path  # noqa: TC003 -- typer eval_str 解析 Annotated 实参
 from typing import IO, TYPE_CHECKING, Annotated
 
-import httpx
 import typer
 
 from texlate.cli.common import _CLI_PATH, app
@@ -36,35 +35,62 @@ def _connect_url(host: str, port: int) -> str:
     return f"http://{host}:{port}"
 
 
+def _has_local_gui() -> bool:
+    """Linux 桌面或 WSL 环境探测（无图形环境时不自动弹出浏览器）。"""
+    if sys.platform != "linux":
+        return True
+    return bool(
+        os.environ.get("DISPLAY")
+        or os.environ.get("WAYLAND_DISPLAY")
+        or os.environ.get("WSL_DISTRO_NAME")
+    )
+
+
 def _should_auto_open(host: str, *, mode: str, open_browser: bool | None) -> bool:
-    """判定是否自动打开浏览器：显式旗标优先，缺省仅在 local 交互本机终端开启。"""
+    """判定是否自动打开浏览器：显式旗标优先，缺省仅在 local 交互桌面本机终端开启。"""
     if open_browser is not None:
         return open_browser
     if mode == "server":
         return False
-    if os.environ.get("SSH_CONNECTION"):
+    if (
+        os.environ.get("SSH_CONNECTION")
+        or os.environ.get("SSH_CLIENT")
+        or os.environ.get("SSH_TTY")
+    ):
         return False
-    if not sys.stdout.isatty():
+    if not sys.stdout.isatty() or not _has_local_gui():
         return False
     from texlate.server.http import _loopback_bind  # noqa: PLC0415 -- 延迟导入
 
     return _loopback_bind(host)
 
 
-def _open_when_ready(url: str, *, timeout: float = 15.0) -> None:
-    """后台等待 ``/api/health`` 就绪后打开浏览器，避免抢在监听绑定前加载报错页。"""
+def _open_when_ready(
+    url: str,
+    *,
+    expected_started_at: str,
+    stop_event: threading.Event,
+    timeout: float = 15.0,
+) -> None:
+    """后台等待本实例 ``/api/health``（校验 ``started_at``）就绪后打开浏览器。"""
 
     def _poll() -> None:
+        import httpx  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+
         deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            try:
-                r = httpx.get(f"{url}/api/health", timeout=0.5)
-                if r.is_success:
-                    webbrowser.open(url)
-                    return
-            except (httpx.HTTPError, httpx.InvalidURL):
-                pass
-            time.sleep(0.2)
+        with httpx.Client(trust_env=False, timeout=0.5) as client:
+            while not stop_event.is_set() and time.monotonic() < deadline:
+                try:
+                    r = client.get(f"{url}/api/health")
+                    if (
+                        r.is_success
+                        and r.json().get("started_at") == expected_started_at
+                    ):
+                        webbrowser.open(url)
+                        return
+                except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+                    pass
+                stop_event.wait(0.2)
 
     threading.Thread(target=_poll, daemon=True, name="texlate-open-browser").start()
 
@@ -75,8 +101,9 @@ def _print_readiness_summary(
     """向 stderr 输出 3 行同源就绪摘要（服务地址、编译/对齐态、凭据态）。"""
     from texlate.compile import toolchain  # noqa: PLC0415 -- 延迟导入保冷启动
     from texlate.server.auth import (  # noqa: PLC0415 -- 同源判定
-        local_readiness_state,
+        resolve_local_credential,
     )
+    from texlate.server.http import trust_private_peer  # noqa: PLC0415 -- 同源判定
     from texlate.server.settings import server_mode  # noqa: PLC0415 -- 同源判定
 
     mode = server_mode()
@@ -85,6 +112,11 @@ def _print_readiness_summary(
         typer.echo("环境：服务端模式已启用（写操作需提供 X-Texlate-Key）", err=True)
         typer.echo("提示：多渠道与策略配置由部署方管理", err=True)
         return
+    if trust_private_peer():
+        typer.echo(
+            "安全提示：TEXLATE_TRUST_PRIVATE_PEER 已启用，请配合 -p 127.0.0.1:8765:8765 仅映射回环",
+            err=True,
+        )
     hjfy = "✓" if toolchain.resolve_tool("hjfy-pdflatex") is not None else "✗"
     xe = "✓" if toolchain.find_tool("xelatex") is not None else "✗"
     tex_pkg = "✓" if toolchain.probe_tex_packages() else "✗"
@@ -93,13 +125,19 @@ def _print_readiness_summary(
         f"环境：hjfy-pdflatex {hjfy} · xelatex {xe} · TeX宏包 {tex_pkg} · PyMuPDF {pymupdf}",
         err=True,
     )
-    env_override, credential = local_readiness_state(channels_store)
-    if env_override["active"]:
-        model = env_override["effective_model"] or "未指定"
-        cred_s = f"环境变量覆盖（model={model}）"
-    elif credential:
-        model = env_override["effective_model"] or "自动"
-        cred_s = f"渠道已就绪（model={model}）"
+    cred = resolve_local_credential(channels_store)
+    if cred.reason == "env_override":
+        cred_s = f"环境变量覆盖（model={cred.effective_model or '未指定'}）"
+    elif cred.reason == "env_missing_key":
+        cred_s = f"环境变量覆盖但缺 API Key（model={cred.effective_model or '未指定'}）"
+    elif cred.reason == "env_key_only":
+        cred_s = f"环境变量 API Key 已就绪（model={cred.effective_model or '默认'}）"
+    elif cred.reason == "channel_loopback":
+        cred_s = f"本机回环渠道就绪（无 Key，model={cred.effective_model or '自动'}）"
+    elif cred.reason == "channel":
+        cred_s = f"渠道已就绪（model={cred.effective_model or '自动'}）"
+    elif cred.reason == "cooling":
+        cred_s = "渠道冷却中（请稍后重试或切换渠道）"
     else:
         cred_s = "未配置（打开网页后即可填写 API Key）"
     typer.echo(f"凭据：{cred_s}", err=True)
@@ -177,7 +215,7 @@ def web(
         bool | None,
         typer.Option(
             "--open/--no-open",
-            help="就绪后自动打开浏览器（缺省仅在 local 交互本机终端开启）",
+            help="就绪后自动打开浏览器（缺省仅在 local 交互桌面本机终端开启）",
         ),
     ] = None,
 ) -> None:
@@ -190,6 +228,7 @@ def web(
 
     from texlate.server.app import create_app  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
     from texlate.server.http import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
+        _STARTED_AT,
         _exposed_bind_warning,
     )
     from texlate.server.settings import (  # noqa: PLC0415 -- 延迟导入保 CLI 冷启动
@@ -210,7 +249,7 @@ def web(
             f"texlate web 已在运行 → {existing}（service.lock 被持有）",
             err=True,
         )
-        if open_browser is not False:
+        if _should_auto_open(host, mode=server_mode(), open_browser=open_browser):
             webbrowser.open(existing)
         return
     url = _connect_url(host, port)
@@ -228,6 +267,10 @@ def web(
         typer.echo(f"web 起服失败（{host}:{port}）: {e}", err=True)
         raise typer.Exit(1) from None
     _print_readiness_summary(url, root, asgi.state.channels_store)
+    stop_event = threading.Event()
     if _should_auto_open(host, mode=server_mode(), open_browser=open_browser):
-        _open_when_ready(url)
-    uvicorn.run(asgi, host=host, port=port)
+        _open_when_ready(url, expected_started_at=_STARTED_AT, stop_event=stop_event)
+    try:
+        uvicorn.run(asgi, host=host, port=port)
+    finally:
+        stop_event.set()

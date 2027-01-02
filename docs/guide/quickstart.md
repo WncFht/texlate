@@ -25,7 +25,7 @@ uv tool install 'texlate[align]'   # 可选：启用句级精准联动高亮（�
 
 | 平台          | 最小 TeX Live 与辅助工具命令                                                                                                                                                                              | 说明                                              |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| macOS         | `brew install --cask mactex-no-gui && brew install poppler ghostscript && sudo tlmgr install ctex fandol amsmath`                                                                                         | 装后运行 `texlate doctor --fix` 自动安装/升级引擎 |
+| macOS         | `brew install --cask basictex && brew install poppler ghostscript && sudo /Library/TeX/texbin/tlmgr install ctex fandol amsmath`                                                                          | 装后运行 `texlate doctor --fix` 自动安装/升级引擎 |
 | Ubuntu/Debian | `sudo apt install -y texlive-latex-base texlive-latex-recommended texlive-fonts-recommended texlive-science texlive-pictures texlive-xetex texlive-lang-chinese fonts-noto-cjk ghostscript poppler-utils` | 覆盖绝大多数 arXiv 论文宏包与中文字体             |
 | Windows       | 首推 Docker Desktop（上方方式一）；次推 WSL2 + Ubuntu 命令                                                                                                                                                | 原生 Windows 暂无 `hjfy-pdflatex` 预编译包        |
 

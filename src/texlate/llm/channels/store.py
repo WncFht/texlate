@@ -116,11 +116,15 @@ def _normalize_for_save(
 
     old_key = existing.api_key if existing else ""
     old_env = existing.key_env if existing else ""
+    same_endpoint = existing is not None and normalize_base_url(
+        inp.base_url
+    ) == normalize_base_url(existing.base_url)
     if inp.clear_credentials:
         api_key = ""
         key_env = ""
     else:
-        api_key = inp.api_key or old_key
+        # 切换 base_url 且未显式提供新 key 时绝不继承旧内联凭据，防止跨端点泄露
+        api_key = inp.api_key or (old_key if same_endpoint else "")
         key_env = inp.key_env or old_env
         if inp.key_env:
             api_key = ""

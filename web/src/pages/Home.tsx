@@ -165,7 +165,7 @@ export default function Home(props: {
             (lh?.mode === "local" && lh.ready
                 ? !lh.ready.credential
                 : settingsStore.hasCredential() === false);
-        if (missingCred && quickKeyInput) {
+        if (missingCred && quickKeyInput?.isConnected) {
             setError(t.home.quickKeyNeeded);
             quickKeyInput.scrollIntoView?.({
                 behavior: "smooth",
@@ -255,7 +255,10 @@ export default function Home(props: {
                     hh={hh}
                     oneOffKey={opts.optKey()}
                     keyInputRef={(el) => (quickKeyInput = el)}
-                    onReadyFocus={() => submitBtn?.focus()}
+                    onReadyFocus={() => {
+                        if (error() === t.home.quickKeyNeeded) setError("");
+                        submitBtn?.focus();
+                    }}
                 />
                 <form
                     class="arxiv-form"

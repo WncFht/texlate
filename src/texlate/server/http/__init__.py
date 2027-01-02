@@ -35,6 +35,7 @@ from texlate.server.http.security import (
     _tailnet_peer,
     trust_private_peer,
     trust_tailnet,
+    trusted_private_networks,
 )
 
 __all__ = [
@@ -64,4 +65,5 @@ __all__ = [
     "options_json_checked",
     "trust_private_peer",
     "trust_tailnet",
+    "trusted_private_networks",
 ]

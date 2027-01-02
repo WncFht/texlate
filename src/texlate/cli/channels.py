@@ -29,7 +29,7 @@ _PROBE_LIST_MAX = 4
 
 
 def _view() -> tuple[list[ChannelRecord], RouteConfig, ChannelStore]:
-    """加载 ``(channels, route, ChannelStore)``，缺失时先初始化默认配置。"""
+    """加载 ``(channels, route, ChannelStore)``，缺失时先初始化空渠道表。"""
     from texlate.llm.channels import (  # noqa: PLC0415 -- 保持 CLI 冷启动轻量
         ChannelStore,
     )
@@ -190,7 +190,9 @@ def channels_add(  # noqa: PLR0913 -- CLI 渠道创建选项面
         ModelEntry,
     )
 
-    channels, route, cstore = _view()
+    if api_key.strip() and key_env.strip():
+        typer.echo("--api-key 与 --key-env 互斥，请仅指定其一", err=True)
+        raise typer.Exit(2)
     preset_id = preset.strip().lower() or "custom"
     preset_map = {str(p["id"]): p for p in CHANNEL_PRESETS}
     spec = preset_map.get(preset_id)
@@ -201,6 +203,10 @@ def channels_add(  # noqa: PLR0913 -- CLI 渠道创建选项面
         raise typer.Exit(2)
     eff_url = base_url.strip() or str(spec["base_url"])
     eff_model = model.strip() or (str(spec["models"][0]) if spec["models"] else "")
+    if not eff_model:
+        typer.echo(f"预设 {preset_id} 无默认模型，请通过 --model 显式指定", err=True)
+        raise typer.Exit(2)
+    channels, route, cstore = _view()
     eff_name = name.strip() or str(spec["name"])
     eff_protocol = protocol.strip() or str(spec["protocol"])
     eff_priority = (
@@ -208,7 +214,7 @@ def channels_add(  # noqa: PLR0913 -- CLI 渠道创建选项面
         if priority is not None
         else max((c.priority for c in channels), default=0) + PRIORITY_STEP
     )
-    models = [ModelEntry(model=eff_model)] if eff_model else []
+    models = [ModelEntry(model=eff_model)]
     try:
         inp = ChannelInput(
             name=eff_name,
@@ -218,22 +224,18 @@ def channels_add(  # noqa: PLR0913 -- CLI 渠道创建选项面
             models=models,
             priority=eff_priority,
             api_key=api_key.strip(),
-            key_env=key_env.strip() if not api_key.strip() else "",
+            key_env=key_env.strip(),
         )
-        next_route = (
-            {"channel_id": "auto", "model": ""}
-            if not (set_route or (set_route is None and not channels))
-            else None
-        )
+        keep_existing_route = not (set_route or (set_route is None and not channels))
         saved = cstore.save(
-            [*channels, inp], route=route if next_route is not None else None
+            [*channels, inp], route=route if keep_existing_route else None
         )
     except (TypeError, ValueError) as e:
         typer.echo(f"添加渠道失败：{e}", err=True)
         raise typer.Exit(1) from None
     created = saved.channels[-1]
     if set_route or (set_route is None and len(saved.channels) == 1):
-        saved = cstore.update_route({"channel_id": created.id, "model": eff_model})
+        cstore.update_route({"channel_id": created.id, "model": eff_model})
     typer.echo(
         f"已添加渠道 {created.id}（{created.name} · {created.base_url} · "
         f"model={eff_model or '未设'}）"

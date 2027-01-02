@@ -170,7 +170,7 @@ export const t = {
         quickKeySaveVerify: "保存并验证",
         quickKeySaving: "验证中…",
         quickKeyReady: "模型已就绪，可以开始翻译",
-        quickKeySavedWarn: "已保存渠道，但验证未通过：{detail}",
+        quickKeySavedWarn: "验证未通过，未保存：{detail}",
         quickKeyNeeded: "请先填写 API Key 或配置可用渠道",
         samplePaper: "试试：{id} · {title}",
         alignSentence: "句级对位（PyMuPDF）",
