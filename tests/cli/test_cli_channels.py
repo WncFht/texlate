@@ -116,15 +116,14 @@ def _stub_probe(
 
 
 class TestList:
-    def test_empty_projects_default(
+    def test_empty_initializes_empty(
         self,
         ch_env: Path,  # noqa: ARG002 -- fixture 副作用（TEXLATE_DATA_DIR）
     ) -> None:
-        """无 channels.json：list 走投影面——settings 行映成 default 渠道。"""
+        """无 channels.json：list 初始化为空渠道列表，不播种本机网关。"""
         r = _RUNNER.invoke(app, ["channels", "list"])
         assert r.exit_code == 0, r.output
-        assert "1 条渠道" in r.output
-        assert "default" in r.output
+        assert "0 条渠道" in r.output
         assert "channel_id=auto" in r.output
 
     def test_list_shows_route_and_channels(self, ch_env: Path) -> None:

@@ -10,7 +10,7 @@ from pathlib import PurePosixPath
 from typing import IO, TYPE_CHECKING, Any, Protocol, Self
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -57,7 +57,11 @@ def read_stream_bounded(
 
 
 def read_http_capped(
-    resp: _ByteChunkResponse, cap: int, *, chunk_size: int = 65536
+    resp: _ByteChunkResponse,
+    cap: int,
+    *,
+    chunk_size: int = 65536,
+    on_progress: Callable[[int], None] | None = None,
 ) -> bytes | None:
     """按块有界读取 HTTP 响应体，累计超出 ``cap`` 字节立即中止并返回 ``None``。"""
     if cap < 0:
@@ -71,6 +75,8 @@ def read_http_capped(
         if seen > cap:
             return None
         chunks.append(chunk)
+        if on_progress is not None:
+            on_progress(seen)
     return b"".join(chunks)
 
 

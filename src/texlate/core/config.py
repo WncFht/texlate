@@ -43,6 +43,7 @@ __all__ = [
     "ENV_TLMGR_CACHE",
     "ENV_TLNET",
     "ENV_TRANSLATOR",
+    "ENV_TRUST_PRIVATE_PEER",
     "ENV_TRUST_TAILNET",
     "env_flag",
     "env_float",
@@ -85,6 +86,7 @@ ENV_SPA_DIR: Final = "TEXLATE_SPA_DIR"
 ENV_TLMGR_CACHE: Final = "TEXLATE_TLMGR_CACHE"
 ENV_TLNET: Final = "TEXLATE_TLNET"
 ENV_TRANSLATOR: Final = "TEXLATE_TRANSLATOR"
+ENV_TRUST_PRIVATE_PEER: Final = "TEXLATE_TRUST_PRIVATE_PEER"
 ENV_TRUST_TAILNET: Final = "TEXLATE_TRUST_TAILNET"
 
 # ------------------------------------------------------------------ env 读取

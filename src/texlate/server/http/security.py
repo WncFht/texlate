@@ -6,7 +6,11 @@ import ipaddress
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
-from texlate.core.config import ENV_TRUST_TAILNET, env_flag
+from texlate.core.config import (
+    ENV_TRUST_PRIVATE_PEER,
+    ENV_TRUST_TAILNET,
+    env_flag,
+)
 from texlate.llm.gateway.client import LOOPBACK_HOSTS
 from texlate.server.settings import server_mode
 
@@ -15,6 +19,11 @@ if TYPE_CHECKING:
 
 _TAILNET_V4 = ipaddress.ip_network("100.64.0.0/10")
 _TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+_PRIVATE_V4 = (
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.168.0.0/16"),
+)
 
 
 def _host_only(host: str) -> str:
@@ -30,6 +39,28 @@ def _host_only(host: str) -> str:
 def trust_tailnet() -> bool:
     """本地模式下是否显式信任 Tailscale 内网来源（``TEXLATE_TRUST_TAILNET``）。"""
     return env_flag(ENV_TRUST_TAILNET, default=False)
+
+
+def trust_private_peer() -> bool:
+    """本地模式下是否放行 RFC1918 私有网段对端（供容器桥接 NAT 使用，不放宽 Host 校验）。"""
+    return env_flag(ENV_TRUST_PRIVATE_PEER, default=False)
+
+
+def _private_peer(request: Request) -> bool:
+    """TCP 对端属于 RFC1918 私有 IPv4 网段（兼容 IPv4-mapped IPv6）。"""
+    peer = request.client.host if request.client is not None else ""
+    if not peer:
+        return False
+    try:
+        addr = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    mapped = getattr(addr, "ipv4_mapped", None)
+    if mapped is not None:
+        addr = mapped
+    return isinstance(addr, ipaddress.IPv4Address) and any(
+        addr in net for net in _PRIVATE_V4
+    )
 
 
 def _is_tailnet_ip(value: str) -> bool:

@@ -430,6 +430,76 @@ class TestLocalHostGate:
         assert r.status_code == HTTPStatus.OK
 
 
+class TestTrustPrivatePeer:
+    """``TEXLATE_TRUST_PRIVATE_PEER=1``：仅放行 RFC1918 私有网段 peer，仍严守 Host 与跨站闸。"""
+
+    def test_private_peer_rejected_by_default(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,  # noqa: ARG002 -- fixture 副作用
+    ) -> None:
+        with TestClient(
+            make_app(tmp_path),
+            base_url="http://127.0.0.1:8765",
+            client=("172.17.0.1", 50000),
+        ) as c:
+            assert c.get("/api/health").status_code == HTTPStatus.FORBIDDEN
+
+    def test_private_peer_allowed_with_loopback_host(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,
+    ) -> None:
+        clean_env.setenv("TEXLATE_TRUST_PRIVATE_PEER", "1")
+        for peer in ("10.0.0.2", "172.17.0.1", "192.168.65.1", "::ffff:172.18.0.1"):
+            with TestClient(
+                make_app(tmp_path),
+                base_url="http://127.0.0.1:8765",
+                client=(peer, 50000),
+            ) as c:
+                assert c.get("/api/health").status_code == HTTPStatus.OK, peer
+                assert (
+                    c.get("/api/health", headers={"Host": "evil.example"}).status_code
+                    == HTTPStatus.FORBIDDEN
+                )
+                assert (
+                    c.get(
+                        "/api/health", headers={"Host": "172.17.0.1:8765"}
+                    ).status_code
+                    == HTTPStatus.FORBIDDEN
+                )
+                assert (
+                    c.post(
+                        f"/api/arxiv/{ARXIV}/translate",
+                        json={},
+                        headers={"Origin": "https://evil.example"},
+                    ).status_code
+                    == HTTPStatus.FORBIDDEN
+                )
+                assert (
+                    c.post(
+                        f"/api/arxiv/{ARXIV}/translate",
+                        json={},
+                        headers={"Sec-Fetch-Site": "cross-site"},
+                    ).status_code
+                    == HTTPStatus.FORBIDDEN
+                )
+
+    def test_public_and_non_rfc1918_peer_still_rejected(
+        self,
+        tmp_path: Path,
+        clean_env: pytest.MonkeyPatch,
+    ) -> None:
+        clean_env.setenv("TEXLATE_TRUST_PRIVATE_PEER", "1")
+        for peer in ("8.8.8.8", "172.32.0.1", "100.64.0.1"):
+            with TestClient(
+                make_app(tmp_path),
+                base_url="http://127.0.0.1:8765",
+                client=(peer, 50000),
+            ) as c:
+                assert c.get("/api/health").status_code == HTTPStatus.FORBIDDEN, peer
+
+
 class TestModelControlChars:
     """SEC-7：model 名拒控制字符——log/事件注入面收口。"""
 

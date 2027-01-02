@@ -24,7 +24,6 @@ from texlate.llm.channels.schema import (
     ProbeReport,
     RouteConfig,
     check_key_env,
-    default_channel,
     key_fingerprint,
 )
 from texlate.llm.channels.validate import validate_model
@@ -318,16 +317,16 @@ class ChannelStore:
             return True
 
     def bootstrap(self) -> bool:
-        """确保 ``channels.json`` 存在：缺失时写入默认网关渠道，已存在则不修改。"""
+        """确保 ``channels.json`` 存在：全新安装初始化为空渠道列表，已存在则不修改。"""
         if self.path.exists():
             return False
         with self._save_lock:
             if self.path.exists():
                 return False
             try:
-                self._save([default_channel()], route=RouteConfig())
+                self._save([], route=RouteConfig())
             except (OSError, TypeError, ValueError):
-                log.exception("channels.json 初始化播种失败——按空表继续")
+                log.exception("channels.json 初始化失败——按空表继续")
                 return False
             return True
 

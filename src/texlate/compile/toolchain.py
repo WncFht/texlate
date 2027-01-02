@@ -7,6 +7,7 @@ import io
 import logging
 import os
 import platform
+import re
 import subprocess
 import sys
 import tarfile
@@ -14,7 +15,7 @@ import tempfile
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import httpx
 
@@ -22,6 +23,9 @@ from texlate.core.archive import read_http_capped
 from texlate.core.config import ENV_NO_DOWNLOAD, env_flag
 from texlate.core.fs import data_root
 from texlate.core.sandbox import find_tool
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +41,8 @@ __all__ = [
     "find_managed",
     "find_tool",
     "install_tool",
+    "installed_version",
+    "is_outdated_version",
     "resolve_tool",
     "tools_dir",
 ]
@@ -44,6 +50,7 @@ __all__ = [
 ENV_HJFY_PDFLATEX_BIN: Final = "HJFY_PDFLATEX_BIN"
 _DOWNLOAD_CAP: Final = 150 * 1024 * 1024
 _TIMEOUT: Final = httpx.Timeout(90.0, connect=15.0)
+_SEMVER_RX: Final = re.compile(r"\b(\d+\.\d+\.\d+)\b")
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,10 +130,19 @@ def asset_for(
     return url, digest, binary_name
 
 
-def _fetch(url: str, client: httpx.Client, tool_name: str) -> bytes:
+def _fetch(
+    url: str,
+    client: httpx.Client,
+    tool_name: str,
+    *,
+    progress: Callable[[int, int | None], None] | None = None,
+) -> bytes:
     with client.stream("GET", url) as resp:
         resp.raise_for_status()
-        data = read_http_capped(resp, _DOWNLOAD_CAP)
+        raw_len = resp.headers.get("content-length", "")
+        total = int(raw_len) if raw_len.isdigit() else None
+        on_prog = (lambda done: progress(done, total)) if progress is not None else None
+        data = read_http_capped(resp, _DOWNLOAD_CAP, on_progress=on_prog)
         if data is None:
             msg = f"{tool_name} 归档超限（>{_DOWNLOAD_CAP}B），拒绝安装"
             raise RuntimeError(msg)
@@ -161,13 +177,14 @@ def _extract_binary(archive: bytes, binary_name: str, tool_name: str) -> bytes:
         return member_file.read()
 
 
-def install_tool(
+def install_tool(  # noqa: PLR0913 -- 可选目标目录、平台覆写、客户端与进度回调
     spec: ToolSpec,
     dest_dir: Path | None = None,
     *,
     system: str | None = None,
     machine: str | None = None,
     client: httpx.Client | None = None,
+    progress: Callable[[int, int | None], None] | None = None,
 ) -> Path:
     """下载 → sha256 强制校验 → 单文件提取 → ``--version`` 自检 → 原子落位。"""
     url, expected, binary_name = asset_for(spec, system=system, machine=machine)
@@ -176,7 +193,7 @@ def install_tool(
         raise RuntimeError(msg)
     http = client or httpx.Client(timeout=_TIMEOUT, follow_redirects=True)
     try:
-        archive = _fetch(url, http, spec.name)
+        archive = _fetch(url, http, spec.name, progress=progress)
     finally:
         if client is None:
             http.close()
@@ -227,6 +244,38 @@ def resolve_tool(name: str) -> str | None:
             if p.is_file() and os.access(p, os.X_OK):
                 return str(p)
     return find_tool(name) or find_managed(name)
+
+
+def installed_version(binary: Path | str) -> str:
+    """执行 ``--version`` 并提取三段语义化版本号；失败或无版本串返回空串。"""
+    try:
+        r = subprocess.run(  # noqa: S603 -- 执行已解析的本地工具二进制
+            [str(binary), "--version"],
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if r.returncode != 0:
+        return ""
+    for blob in (r.stdout, r.stderr):
+        text = blob.decode("utf-8", "replace")
+        m = _SEMVER_RX.search(text)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def is_outdated_version(current: str, target: str) -> bool:
+    """比较三段语义化版本号；无法解析任一侧时返回 ``False``。"""
+    m_cur = _SEMVER_RX.fullmatch(current.strip())
+    m_tgt = _SEMVER_RX.fullmatch(target.strip())
+    if not m_cur or not m_tgt:
+        return False
+    cur_t = tuple(int(p) for p in m_cur.group(1).split("."))
+    tgt_t = tuple(int(p) for p in m_tgt.group(1).split("."))
+    return cur_t < tgt_t
 
 
 def _smoke(binary: Path) -> bool:

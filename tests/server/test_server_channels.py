@@ -19,7 +19,6 @@ from pydantic import ValidationError
 
 from texlate.llm import channels as ch
 from texlate.llm.channels import probe as probe_mod
-from texlate.llm.gateway.client import DEFAULT_BASE_URL, DEFAULT_MODEL, PROVIDER_KEY_ENV
 from texlate.llm.gateway.dialects import ChatResult, Usage
 from texlate.llm.gateway.errors import (
     AuthError,
@@ -592,17 +591,12 @@ class TestPydanticSchema:
 
 
 class TestBootstrap:
-    """``bootstrap()``：缺席时播种内建网关渠道（纯净 v2，零历史迁移）。"""
+    """``bootstrap()``：全新安装落盘空渠道列表，不播种本机网关。"""
 
-    def test_seeds_default_when_empty(self, store: ch.ChannelStore) -> None:
+    def test_seeds_empty_when_absent(self, store: ch.ChannelStore) -> None:
         assert store.bootstrap() is True
         data = store.load()
-        assert len(data.channels) == 1
-        c = data.channels[0]
-        assert c.id == "default"
-        assert c.base_url == DEFAULT_BASE_URL
-        assert c.models[0].model == DEFAULT_MODEL
-        assert c.key_env == PROVIDER_KEY_ENV["gateway"]
+        assert data.channels == []
         assert data.route == ch.RouteConfig(channel_id="auto", model="")
 
     def test_noop_when_file_exists(self, store: ch.ChannelStore) -> None:
@@ -620,7 +614,7 @@ class TestBootstrap:
         )
         assert store.load().channels == []
         assert store.bootstrap() is True
-        assert [c.id for c in store.load().channels] == ["default"]
+        assert store.load().channels == []
 
 
 class TestPublicChannel:

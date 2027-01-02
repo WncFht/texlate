@@ -26,10 +26,12 @@ from texlate.server.http import (
     SelectiveGZipMiddleware,
     _allowed_local_host,
     _loopback_peer,
+    _private_peer,
     _route_path,
     _same_origin,
     _tailnet_peer,
     json_error,
+    trust_private_peer,
     trust_tailnet,
 )
 from texlate.server.routers import AppDeps, register_routers
@@ -184,9 +186,12 @@ def create_app(  # noqa: C901, PLR0913, PLR0915 -- 装配阶梯 + 闭包面平�
         """入站安全闸：本地回环/Host 白名单、写操作跨站防护与服务端写鉴权（剥离 ``root_path``）。"""
         if server_mode() != "server":
             allow_tailnet = trust_tailnet()
+            allow_private = trust_private_peer()
             peer = request.client.host if request.client is not None else ""
             if not (
-                _loopback_peer(request) or (allow_tailnet and _tailnet_peer(request))
+                _loopback_peer(request)
+                or (allow_tailnet and _tailnet_peer(request))
+                or (allow_private and _private_peer(request))
             ):
                 return json_error(403, f"peer {peer} not allowed", "forbidden")
             host = request.headers.get("host", "")
