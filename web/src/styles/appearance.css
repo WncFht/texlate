@@ -1,6 +1,3 @@
-.palette-sample[data-palette="classic"] {
-    --swatch-4: var(--ochre);
-}
 .appearance {
     margin-bottom: 28px;
 }
@@ -27,8 +24,8 @@
     gap: 0;
     min-width: 0;
     cursor: pointer;
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 12px;
     overflow: hidden;
 }
@@ -41,23 +38,23 @@
     height: 15px;
     margin: 0;
     border-radius: 50%;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     cursor: inherit;
 }
 .palette-option > input:checked {
-    background: var(--cinnabar);
-    border: 4px solid var(--cinnabar);
-    box-shadow: inset 0 0 0 2px var(--panel);
+    background: var(--accent);
+    border: 4px solid var(--accent);
+    box-shadow: inset 0 0 0 2px var(--bg-surface);
 }
 .palette-option:has(:checked) {
-    border-color: var(--cinnabar);
-    box-shadow: 0 0 0 1px var(--cinnabar);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
 }
 .palette-option:hover {
-    border-color: var(--cinnabar);
+    border-color: var(--accent);
 }
 .palette-option:has(:focus-visible) {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--accent);
     outline-offset: 3px;
 }
 .palette-caption {
@@ -71,15 +68,13 @@
     overflow-wrap: anywhere;
 }
 .palette-sample {
-    --swatch-3: var(--pine);
-    --swatch-4: var(--danger);
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    background: var(--paper);
+    background: var(--bg-canvas);
     padding: 15px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
 }
 .palette-sheet {
     display: flex;
@@ -87,9 +82,9 @@
     padding: 10px;
     gap: 10px;
     flex: 1;
-    color: var(--ink);
-    background: var(--panel);
-    border: 1px solid var(--line);
+    color: var(--fg);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 7px;
     box-shadow: var(--shadow-sm);
 }
@@ -103,12 +98,12 @@
 }
 .palette-copy i {
     height: 3px;
-    background: var(--line-strong);
+    background: var(--border-strong);
     border-radius: 4px;
 }
 .palette-copy i:first-child {
     width: 72%;
-    background: var(--cinnabar);
+    background: var(--accent);
 }
 .palette-copy i:last-child {
     width: 57%;
@@ -122,33 +117,33 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    background: var(--ink);
+    background: var(--fg);
 }
 .palette-inks i:nth-child(2) {
-    background: var(--cinnabar);
+    background: var(--accent);
 }
 .palette-inks i:nth-child(3) {
-    background: var(--swatch-3);
+    background: var(--success);
 }
 .palette-inks i:nth-child(4) {
-    background: var(--swatch-4);
+    background: var(--danger);
 }
 .appearance-info {
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     margin-top: -6px;
 }
 
 .paper-head {
     margin-top: 8px;
     padding-top: 18px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
     justify-content: flex-start;
     gap: 6px 14px;
 }
 .paper-head span {
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 /* 跟随界面和原色占首行，下方按浅色、深色排列。 */
 @media (min-width: 651px) {
@@ -174,7 +169,7 @@
     justify-content: space-between;
     gap: 6px;
     padding: 9px 14px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
     font: 22px/1.25 var(--font-serif);
 }
 .paper-preview strong {
@@ -187,7 +182,7 @@
 .paper-current {
     padding: 3px 8px;
     font-size: 12px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 5px;
 }
 .paper-dialog {
@@ -197,8 +192,8 @@
     scroll-padding-top: 64px;
     overscroll-behavior: contain;
     padding: 0 20px 20px;
-    background: var(--paper);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
     border-radius: 14px;
     box-shadow: var(--shadow-modal);
 }
@@ -207,7 +202,7 @@
     top: 0;
     z-index: 1;
     padding: 14px 0;
-    background: var(--paper);
+    background: var(--bg-canvas);
 }
 .paper-dialog .btn-ghost {
     padding: 8px;

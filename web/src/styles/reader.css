@@ -15,8 +15,8 @@
     min-height: 44px;
     height: 44px;
     padding: 0 12px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--line);
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
 }
 
 .tb-zone {
@@ -29,7 +29,7 @@
 .tb-sep {
     width: 1px;
     height: 16px;
-    background: var(--line);
+    background: var(--border);
     margin: 0 3px;
     flex: none;
 }
@@ -60,9 +60,9 @@
     width: min(340px, calc(100vw - 24px));
     padding: 12px 14px;
     font-size: 13px;
-    color: var(--ink-2);
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    color: var(--fg-muted);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     box-shadow: var(--shadow-pop);
 }
@@ -103,18 +103,18 @@
     border: 1px solid transparent;
     border-radius: 5px;
     background: transparent;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 16px;
     line-height: 1;
 }
 
 .pop-close:hover {
-    color: var(--ink);
-    background: var(--paper-2);
+    color: var(--fg);
+    background: var(--bg-subtle);
 }
 
 .pop-close:focus-visible {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
@@ -129,9 +129,9 @@
     overflow: auto;
     padding: 14px 16px;
     font-size: 13px;
-    color: var(--ink);
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    color: var(--fg);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     box-shadow: var(--shadow-pop);
     display: flex;
@@ -145,7 +145,7 @@
     justify-content: space-between;
     gap: 10px;
     padding-bottom: 8px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
 }
 
 .stats-pop-head > strong {
@@ -200,14 +200,14 @@
     padding: 6px 12px;
     font-size: 13px;
     background: transparent;
-    color: var(--ink-2);
-    border: 1px solid var(--line-strong);
+    color: var(--fg-muted);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
     white-space: nowrap;
 }
 
 .tb-btn:hover:not(:disabled) {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 /* 工具栏内统一 28px 高与 ghost 按钮观感，不影响弹窗/面板内的 .tb-btn */
@@ -224,8 +224,8 @@
 }
 
 .reader-toolbar .tb-btn:hover:not(:disabled) {
-    background: var(--paper-2);
-    color: var(--ink);
+    background: var(--bg-subtle);
+    color: var(--fg);
 }
 
 .reader-toolbar .tb-btn:disabled {
@@ -267,7 +267,7 @@
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: var(--cinnabar);
+    background: var(--accent);
 }
 
 .reader-toolbar .segmented {
@@ -292,18 +292,18 @@
 /* toggle-on 态用松绿——朱砂是警示/品牌色，押在开关态上读作「出错」 */
 .tb-btn.on,
 .reader-toolbar .tb-btn.on {
-    color: var(--pine);
-    border-color: color-mix(in srgb, var(--pine) 35%, transparent);
-    background: color-mix(in srgb, var(--pine) 10%, transparent);
+    color: var(--success);
+    border-color: color-mix(in srgb, var(--success) 35%, transparent);
+    background: color-mix(in srgb, var(--success) 10%, transparent);
 }
 
 .tb-select {
     padding: 6px 8px;
     font-size: 13px;
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .reader-toolbar .tb-select {
@@ -315,7 +315,7 @@
     border: 1px solid transparent;
     border-radius: 6px;
     background: transparent;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     cursor: pointer;
     white-space: nowrap;
     align-items: center;
@@ -323,14 +323,14 @@
 }
 
 .reader-toolbar .tb-select:hover {
-    background: var(--paper-2);
-    border-color: var(--line-strong);
-    color: var(--ink);
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+    color: var(--fg);
 }
 
 .tb-select:focus,
 .tb-page input:focus {
-    border-color: var(--cinnabar);
+    border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--ring);
     outline: none;
 }
@@ -341,7 +341,7 @@
     gap: 2px;
     height: 28px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
@@ -366,10 +366,10 @@
     text-align: center;
     font-size: 12px;
     font-family: var(--font-mono);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
-    background: var(--panel);
-    color: var(--ink);
+    background: var(--bg-surface);
+    color: var(--fg);
     /* 自带 spin 钮在窄框里白占地方 */
     appearance: textfield;
     -moz-appearance: textfield;
@@ -396,8 +396,8 @@
     min-width: 224px;
     width: max-content;
     max-width: min(300px, calc(100vw - 24px));
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     box-shadow: var(--shadow-pop);
     padding: 5px;
@@ -414,7 +414,7 @@
     min-width: 0;
     padding: 7px 10px;
     font-size: 13px;
-    color: var(--ink);
+    color: var(--fg);
     text-decoration: none;
     border-radius: 5px;
     white-space: nowrap;
@@ -430,7 +430,7 @@
 
 .tb-menu a .tx-icon,
 .tb-menu button .tx-icon {
-    color: var(--ink-2);
+    color: var(--fg-muted);
     flex: none;
 }
 
@@ -446,17 +446,17 @@
 }
 
 .tb-menu button.on {
-    color: var(--pine);
+    color: var(--success);
     font-weight: 600;
 }
 
 .tb-menu button.on .tx-icon {
-    color: var(--pine);
+    color: var(--success);
 }
 
 .tb-menu a:hover,
 .tb-menu button:hover {
-    background: var(--paper-2);
+    background: var(--bg-subtle);
 }
 
 /* ⋯ 菜单内嵌控件行（select 带 role="menuitem"，方向键与 Home/End 由 stopMenuSelectNav 拦截不触发菜单 roving） */
@@ -467,7 +467,7 @@
     gap: 12px;
     padding: 6px 10px;
     font-size: 13px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     white-space: nowrap;
 }
 
@@ -483,9 +483,9 @@
     height: 28px;
     line-height: 26px;
     padding: 0 8px;
-    border: 1px solid var(--line-strong);
-    background: var(--paper);
-    color: var(--ink);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-canvas);
+    color: var(--fg);
     border-radius: 6px;
     white-space: nowrap;
     align-items: center;
@@ -495,14 +495,14 @@
 
 .tb-menu-row .tb-select:hover,
 .reader-toolbar .tb-menu-row .tb-select:hover {
-    background: var(--paper-2);
-    border-color: var(--line-strong);
-    color: var(--ink);
+    background: var(--bg-subtle);
+    border-color: var(--border-strong);
+    color: var(--fg);
 }
 
 .tb-menu-sep {
     height: 1px;
-    background: var(--line);
+    background: var(--border);
     margin: 4px 6px;
 }
 
@@ -517,9 +517,9 @@
 
 /* 顶栏目录抽屉开关保持单色克制 */
 .reader-toolbar .tb-outline-btn.on {
-    color: var(--ink);
-    border-color: var(--line);
-    background: var(--paper-2);
+    color: var(--fg);
+    border-color: var(--border);
+    background: var(--bg-subtle);
 }
 
 /* ---------- 双栏 ---------- */
@@ -548,12 +548,12 @@
 }
 
 .panes:not(.single) .pane-slot ~ .pane-slot {
-    border-inline-start: 1px solid var(--line-strong);
+    border-inline-start: 1px solid var(--border-strong);
 }
 
 .panes.swapped .pane-slot ~ .pane-slot {
     border-inline-start: 0;
-    border-inline-end: 1px solid var(--line-strong);
+    border-inline-end: 1px solid var(--border-strong);
 }
 
 /* 分栏拖拽条：几何尺寸由 ReaderShell 内联固定，常态露静默握把提示可拖拽与双击复位 */
@@ -572,7 +572,7 @@
     width: 3px;
     height: 36px;
     border-radius: 999px;
-    background: var(--line-strong);
+    background: var(--border-strong);
     opacity: 0.7;
     transition:
         background 0.15s ease,
@@ -584,14 +584,14 @@
 .pane-divider:hover,
 .pane-divider:active,
 .pane-divider:focus-visible {
-    background: color-mix(in srgb, var(--cinnabar) 18%, transparent);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
     outline: none;
 }
 
 .pane-divider:hover::after,
 .pane-divider:active::after,
 .pane-divider:focus-visible::after {
-    background: var(--cinnabar);
+    background: var(--accent);
     opacity: 1;
     height: 48px;
 }
@@ -610,7 +610,7 @@
     left: 0;
     right: 0;
     height: 2px;
-    background: var(--cinnabar);
+    background: var(--accent);
     z-index: 5;
     pointer-events: none;
 }
@@ -621,8 +621,8 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--paper-2);
-    color: var(--ink-2);
+    background: var(--bg-subtle);
+    color: var(--fg-muted);
     font-size: 13px;
     z-index: 4;
 }
@@ -640,8 +640,8 @@
     transform: translateX(-50%);
     z-index: var(--z-sticky);
     padding: 8px 18px;
-    background: var(--ink);
-    color: var(--paper);
+    background: var(--fg);
+    color: var(--bg-canvas);
     border: 0;
     border-radius: 999px;
     font-size: 13px;
@@ -649,7 +649,7 @@
 }
 
 .jump-back:hover {
-    background: var(--cinnabar-deep);
+    background: var(--accent-hover);
 }
 
 @media (max-width: 1399px) {
@@ -726,12 +726,12 @@
 
     .panes .pane-slot ~ .pane-slot {
         border-inline: 0;
-        border-block-start: 1px solid var(--line-strong);
+        border-block-start: 1px solid var(--border-strong);
     }
 
     .panes.swapped .pane-slot ~ .pane-slot {
         border-block-start: 0;
-        border-block-end: 1px solid var(--line-strong);
+        border-block-end: 1px solid var(--border-strong);
     }
 
     .pane-html-body {
@@ -744,7 +744,7 @@
     width: 156px;
     flex-shrink: 1;
     text-overflow: ellipsis;
-    color: var(--pine);
+    color: var(--success);
 }
 @media (max-width: 900px) {
     .tb-left:has(.tb-editions) .tb-title {

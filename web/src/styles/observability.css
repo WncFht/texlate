@@ -7,8 +7,8 @@
     gap: 8px 24px;
     padding: 12px 16px;
     margin-top: 16px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     font-variant-numeric: tabular-nums;
 }
@@ -22,7 +22,7 @@
 
 .stat-strip .stat dt {
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     order: 2;
 }
 
@@ -48,8 +48,8 @@
     gap: 8px;
     margin-left: 6px;
     padding: 5px 0 5px 18px;
-    border-left: 1px solid var(--line-strong);
-    color: var(--ink-2);
+    border-left: 1px solid var(--border-strong);
+    color: var(--fg-muted);
 }
 
 .stage-timeline li::before {
@@ -60,32 +60,32 @@
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    background: var(--paper);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
 }
 
 .stage-timeline li.done {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .stage-timeline li.done::before {
-    background: var(--pine);
-    border-color: var(--pine);
+    background: var(--success);
+    border-color: var(--success);
 }
 
 .stage-timeline li.on {
-    color: var(--ink);
+    color: var(--fg);
     font-weight: 600;
 }
 
 .stage-timeline li.on::before {
-    background: var(--cinnabar);
-    border-color: var(--cinnabar);
+    background: var(--accent);
+    border-color: var(--accent);
 }
 
 .stage-timeline li .tl-time {
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-variant-numeric: tabular-nums;
     font-family: var(--font-mono);
     min-width: 62px;
@@ -93,7 +93,7 @@
 
 .stage-timeline li .tl-stage {
     font-weight: 600;
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .stage-timeline li .tl-msg {
@@ -110,8 +110,8 @@
     padding: 2px 10px;
     border-radius: 999px;
     font-size: 12px;
-    background: var(--paper-2);
-    color: var(--ink-2);
+    background: var(--bg-subtle);
+    color: var(--fg-muted);
 }
 
 .transport-badge::before {
@@ -123,28 +123,28 @@
 }
 
 .transport-badge.live {
-    background: color-mix(in srgb, var(--pine) 12%, transparent);
-    color: var(--pine);
+    background: color-mix(in srgb, var(--success) 12%, transparent);
+    color: var(--success);
 }
 
 /* connecting=首连在途（中性）；reconnecting=断线重连（警示色） */
 .transport-badge.connecting {
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .transport-badge.reconnecting {
-    background: color-mix(in srgb, var(--ochre) 14%, transparent);
-    color: var(--ochre-deep);
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    color: var(--warning);
 }
 
 /* polling=降级轮询兜底——可工作但非实时的中间态 */
 .transport-badge.polling {
-    background: color-mix(in srgb, var(--ochre) 10%, transparent);
-    color: var(--ink-2);
+    background: color-mix(in srgb, var(--warning) 10%, transparent);
+    color: var(--fg-muted);
 }
 
 .transport-badge.closed {
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 /* .result-banner —— 阅读器内终态横幅(partial/fault 贴 toolbar 下)。
@@ -159,9 +159,9 @@
     overflow-y: auto;
     padding: 7px 14px;
     font-size: 13px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--line);
-    color: var(--ink-2);
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
+    color: var(--fg-muted);
     position: relative;
 }
 
@@ -186,7 +186,7 @@
 }
 
 .result-banner .rb-fold:hover {
-    background: color-mix(in srgb, currentColor 10%, var(--panel));
+    background: color-mix(in srgb, currentColor 10%, var(--bg-surface));
 }
 
 /* 折叠态：收成单行细条，整行点击展开 */
@@ -218,8 +218,8 @@
 /* M1：结果横幅直接按任务态着色——st-* 与既有 warn/bad 修饰同规则复用 */
 .result-banner.warn,
 .result-banner.st-partial {
-    background: color-mix(in srgb, var(--ochre) 10%, var(--panel));
-    color: var(--ochre-deep);
+    background: color-mix(in srgb, var(--warning) 10%, var(--bg-surface));
+    color: var(--warning);
 }
 
 .result-banner.bad,
@@ -227,7 +227,7 @@
 .result-banner.st-cancelled,
 .result-banner.st-interrupted,
 .result-banner.st-needs_auth {
-    background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+    background: color-mix(in srgb, var(--danger) 8%, var(--bg-surface));
     color: var(--danger);
 }
 
@@ -269,8 +269,8 @@
     margin: 80px auto;
     max-width: 560px;
     padding: 20px 22px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     display: flex;
     flex-direction: column;
@@ -282,11 +282,11 @@
 .result-panel.st-cancelled,
 .result-panel.st-interrupted,
 .result-panel.st-needs_auth {
-    border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+    border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
 }
 
 .result-panel.st-partial {
-    border-color: color-mix(in srgb, var(--ochre) 40%, var(--line));
+    border-color: color-mix(in srgb, var(--warning) 40%, var(--border));
 }
 
 .result-panel h2 {
@@ -340,41 +340,41 @@
     font-family: var(--font-mono);
     line-height: 18px;
     border-radius: 4px;
-    border: 1px solid color-mix(in srgb, var(--ochre) 45%, var(--line));
-    background: color-mix(in srgb, var(--ochre) 12%, transparent);
-    color: var(--ochre-deep);
+    border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
+    color: var(--warning);
 }
 
 .warn-toggle {
     align-self: flex-start;
     padding: 2px 8px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     background: transparent;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 5px;
     cursor: pointer;
 }
 
 .warn-toggle:hover {
-    color: var(--ink);
-    background: var(--paper-2);
+    color: var(--fg);
+    background: var(--bg-subtle);
 }
 
 /* ---------- 分阶段 LLM 用量明细表（by_stage） ---------- */
 
 .stage-usage-details {
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 8px;
     padding: 6px 10px;
-    background: var(--panel);
+    background: var(--bg-surface);
     font-size: 12px;
 }
 
 .stage-usage-details summary {
     cursor: pointer;
     font-weight: 600;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     user-select: none;
 }
 
@@ -393,14 +393,14 @@
 .stage-usage-table th,
 .stage-usage-table td {
     padding: 4px 6px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
     text-align: left;
     white-space: nowrap;
 }
 
 .stage-usage-table th {
     font-weight: 600;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .stage-usage-table th.num,

@@ -77,8 +77,8 @@ export function applyInterfaceTheme(el: HTMLElement) {
     el.dataset.palette = uiPalette.get();
     el.style.colorScheme = scheme;
     const css = getComputedStyle(el);
-    const background = css.getPropertyValue("--paper").trim();
-    const foreground = css.getPropertyValue("--ink").trim();
+    const background = css.getPropertyValue("--bg-canvas").trim();
+    const foreground = css.getPropertyValue("--fg").trim();
     setInterfacePaper(
         background && foreground ? { background, foreground } : null,
     );

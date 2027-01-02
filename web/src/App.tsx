@@ -17,10 +17,16 @@ import {
 import Home from "./pages/Home";
 import Tasks from "./pages/Tasks";
 import ErrorFallback from "./components/ErrorFallback";
+import Icon from "./components/Icon";
 import Link from "./components/Link";
 import ToastHost from "./components/ToastHost";
 import { immersive, route } from "./router";
-import { applyInterfaceTheme, watchAppearance } from "./theme/preferences";
+import {
+    applyInterfaceTheme,
+    interfaceScheme,
+    uiTheme,
+    watchAppearance,
+} from "./theme/preferences";
 import { taskStore } from "./stores/tasks";
 import { isReaderPrefetched, prefetchReader } from "./prefetch";
 import { t } from "./i18n";
@@ -64,40 +70,87 @@ export default function App() {
     };
     /** 顶导航「任务」徽标：进行中（非终态）任务计数（taskStore 单源） */
     const activeCount = () => taskStore.activeCount();
+    const isDark = () => interfaceScheme() === "dark";
+    const toggleTheme = () => uiTheme.set(isDark() ? "light" : "dark");
 
     return (
         <div class="app">
-            <nav class="topnav" classList={{ hidden: immersive() }}>
+            <nav
+                class="topnav"
+                classList={{
+                    hidden: immersive(),
+                    bordered: route().page !== "home",
+                }}
+            >
                 <Link to={{ page: "home" }} class="brand">
-                    {t.appName}
+                    <svg
+                        class="brand-mark"
+                        viewBox="0 0 24 24"
+                        width="20"
+                        height="20"
+                        aria-hidden="true"
+                    >
+                        <rect
+                            x="2.5"
+                            y="3.5"
+                            width="8.5"
+                            height="17"
+                            rx="2"
+                            fill="currentColor"
+                        />
+                        <rect
+                            x="13"
+                            y="3.5"
+                            width="8.5"
+                            height="17"
+                            rx="2"
+                            fill="var(--accent)"
+                        />
+                    </svg>
+                    <span class="brand-text">{t.appName}</span>
                 </Link>
-                <Link
-                    to={{ page: "home" }}
-                    classList={{ on: route().page === "home" }}
-                >
-                    {t.nav.translate}
-                </Link>
-                <Link
-                    to={{ page: "tasks" }}
-                    classList={{ on: route().page === "tasks" }}
-                >
-                    {t.nav.tasks}
-                    <Show when={activeCount() > 0}>
-                        <span class="nav-badge">{activeCount()}</span>
-                    </Show>
-                </Link>
-                <Link
-                    to={{ page: "discover" }}
-                    classList={{ on: route().page === "discover" }}
-                >
-                    {t.nav.discover}
-                </Link>
-                <Link
-                    to={{ page: "settings" }}
-                    classList={{ on: route().page === "settings" }}
-                >
-                    {t.nav.settings}
-                </Link>
+                <div class="topnav-links">
+                    <Link
+                        to={{ page: "home" }}
+                        classList={{ on: route().page === "home" }}
+                    >
+                        {t.nav.translate}
+                    </Link>
+                    <Link
+                        to={{ page: "tasks" }}
+                        classList={{ on: route().page === "tasks" }}
+                    >
+                        {t.nav.tasks}
+                        <Show when={activeCount() > 0}>
+                            <span class="nav-badge">{activeCount()}</span>
+                        </Show>
+                    </Link>
+                    <Link
+                        to={{ page: "discover" }}
+                        classList={{ on: route().page === "discover" }}
+                    >
+                        {t.nav.discover}
+                    </Link>
+                </div>
+                <div class="topnav-right">
+                    <Link
+                        to={{ page: "settings" }}
+                        classList={{ on: route().page === "settings" }}
+                        aria-label={t.nav.settings}
+                    >
+                        <Icon name="settings" size={15} />
+                        <span class="nav-settings-text">{t.nav.settings}</span>
+                    </Link>
+                    <button
+                        type="button"
+                        class="nav-icon-btn"
+                        aria-label={t.nav.toggleTheme}
+                        title={t.nav.toggleTheme}
+                        onClick={toggleTheme}
+                    >
+                        <Icon name={isDark() ? "sun" : "moon"} size={15} />
+                    </button>
+                </div>
             </nav>
             <ErrorBoundary
                 fallback={(err, reset) => (

@@ -5,8 +5,8 @@
    折行多片不加外描边，避免碎成小方框。 */
 
 :root {
-    --sa-accent: var(--cinnabar);
-    --sa-peer: var(--ochre);
+    --sa-accent: var(--accent);
+    --sa-peer: var(--warning);
     --sa-hot-a: 12%;
     --sa-peer-a: 15%;
     --sa-active-a: 13%;

@@ -24,25 +24,25 @@
     flex: 1;
     text-align: center;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     padding: 8px 0;
-    border-bottom: 3px solid var(--line);
+    border-bottom: 3px solid var(--border);
 }
 
 .stage-stepper li.done {
-    color: var(--pine);
-    border-color: var(--pine);
+    color: var(--success);
+    border-color: var(--success);
 }
 
 .stage-stepper li.on {
-    color: var(--cinnabar);
-    border-color: var(--cinnabar);
+    color: var(--accent);
+    border-color: var(--accent);
     font-weight: 600;
 }
 
 .tp-bar {
     height: 5px;
-    background: var(--paper-2);
+    background: var(--bg-subtle);
     border-radius: 3px;
     overflow: hidden;
     margin-bottom: 14px;
@@ -51,34 +51,34 @@
 .tp-bar i {
     display: block;
     height: 100%;
-    background: var(--cinnabar);
+    background: var(--accent);
     /* 不做 width 过渡——SSE 帧每拍重启动画，持续动个不停；直跳更稳 */
 }
 
 .warn-list {
     font-size: 13px;
-    color: var(--ochre-deep);
+    color: var(--warning);
     padding-left: 18px;
 }
 
 .log-drawer {
     margin-top: 18px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 8px;
-    background: var(--panel);
+    background: var(--bg-surface);
 }
 
 .log-drawer summary {
     padding: 8px 14px;
     font-size: 13px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     cursor: pointer;
     user-select: none;
     border-radius: 8px;
 }
 
 .log-drawer summary:hover {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .log-drawer pre {
@@ -89,7 +89,7 @@
     font-family: var(--font-mono);
     font-size: 12px;
     line-height: 1.5;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
     white-space: pre-wrap;
     word-break: break-all;
 }
@@ -102,9 +102,9 @@
 
 .tp-details {
     margin-top: 18px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 8px;
-    background: var(--panel);
+    background: var(--bg-surface);
     padding: 0 14px;
 }
 
@@ -114,7 +114,7 @@
     gap: 8px;
     padding: 9px 0;
     font-size: 13px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     cursor: pointer;
     user-select: none;
 }
@@ -130,13 +130,13 @@
     font-variant-numeric: tabular-nums;
     line-height: 17px;
     border-radius: 999px;
-    color: var(--ochre-deep);
-    background: color-mix(in srgb, var(--ochre) 16%, transparent);
-    border: 1px solid color-mix(in srgb, var(--ochre) 45%, var(--line));
+    color: var(--warning);
+    background: color-mix(in srgb, var(--warning) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
 }
 
 .tp-details > summary:hover {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 /* 组内二级件去盒子化——hairline 分节，避免嵌套框中框 */
@@ -150,13 +150,13 @@
     background: transparent;
     margin-top: 0;
     padding: 8px 0;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .tp-details .warn-title {
     margin-top: 12px;
     padding-top: 10px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .tp-details .warn-list {
@@ -169,7 +169,7 @@
     background: transparent;
     margin-top: 0;
     margin-bottom: 10px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .tp-details .log-drawer > summary {
@@ -181,7 +181,7 @@
     margin: 14px 0 4px;
     font-size: 13px;
     font-weight: 600;
-    color: var(--ochre-deep);
+    color: var(--warning);
 }
 
 /* ---------- 棋盘格 ---------- */
@@ -202,7 +202,7 @@
     gap: 10px;
     margin-bottom: 6px;
     font-size: 11.5px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .tp-grid-legend > span {
@@ -217,17 +217,17 @@
     height: 8px;
     border-radius: 2px;
     display: inline-block;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
 }
 
 .tp-grid-legend .lg-dot.cell-ok {
-    background: var(--pine);
-    border-color: var(--pine);
+    background: var(--success);
+    border-color: var(--success);
 }
 
 .tp-grid-legend .lg-dot.cell-fallback {
-    background: var(--ochre);
-    border-color: var(--ochre);
+    background: var(--warning);
+    border-color: var(--warning);
 }
 
 .tp-grid-legend .lg-dot.cell-failed {
@@ -243,7 +243,7 @@
     display: flex;
     gap: 18px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     margin-bottom: 8px;
     font-variant-numeric: tabular-nums;
 }
@@ -261,23 +261,27 @@
 .progress-grid i {
     aspect-ratio: 1;
     border-radius: 2px;
-    background: var(--paper-2);
-    border: 1px solid var(--line);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
 }
 
 .progress-grid i.cell-ok {
-    background: var(--pine);
-    border-color: var(--pine);
+    background: var(--success);
+    border-color: var(--success);
 }
 
 .progress-grid i.cell-fallback {
-    background: var(--ochre);
-    border-color: var(--ochre);
+    background: var(--warning);
+    border-color: var(--warning);
 }
 
 .progress-grid i.cell-failed {
     background: var(--danger);
     border-color: var(--danger);
+}
+
+.progress-grid i.clickable {
+    cursor: pointer;
 }
 
 /* ---------- 阅读器加载骨架 ---------- */
@@ -287,7 +291,7 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    background: var(--paper);
+    background: var(--bg-canvas);
 }
 
 .reader-skel-bar {
@@ -297,8 +301,8 @@
     align-items: center;
     gap: 10px;
     padding: 0 14px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--line);
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border);
 }
 
 .reader-skel-bar .rsk-pill {
@@ -308,9 +312,9 @@
     border-radius: 6px;
     background: linear-gradient(
         100deg,
-        var(--paper-2) 40%,
-        var(--panel) 50%,
-        var(--paper-2) 60%
+        var(--bg-subtle) 40%,
+        var(--bg-surface) 50%,
+        var(--bg-subtle) 60%
     );
     background-size: 200% 100%;
     animation: skel-sweep 1.4s ease-in-out infinite;
@@ -340,12 +344,12 @@
 
 .reader-skel-pane {
     border-radius: 8px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     background: linear-gradient(
         100deg,
-        var(--panel) 40%,
-        var(--paper-2) 50%,
-        var(--panel) 60%
+        var(--bg-surface) 40%,
+        var(--bg-subtle) 50%,
+        var(--bg-surface) 60%
     );
     background-size: 200% 100%;
     animation: skel-sweep 1.4s ease-in-out infinite;

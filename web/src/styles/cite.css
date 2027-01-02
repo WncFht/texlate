@@ -4,9 +4,9 @@
 .reader-pop {
     position: fixed;
     z-index: var(--z-card);
-    background: var(--panel);
-    color: var(--ink);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-surface);
+    color: var(--fg);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     box-shadow: var(--shadow-pop);
     font-size: 13px;
@@ -36,7 +36,7 @@
 
 .cite-card-label {
     font-weight: 600;
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
     margin-bottom: 4px;
 }
 
@@ -46,15 +46,15 @@
 }
 
 .cite-card-sub {
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12px;
     margin-bottom: 4px;
 }
 
 .cite-card-tldr {
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12px;
-    border-inline-start: 2px solid var(--line-strong);
+    border-inline-start: 2px solid var(--border-strong);
     padding-inline-start: 8px;
     margin: 6px 0;
 }
@@ -68,7 +68,7 @@
 }
 
 .cite-card-text.muted {
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .cite-card-clone {
@@ -88,13 +88,13 @@
     gap: 8px 10px;
     margin-top: 8px;
     padding-top: 8px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .cite-card-jump {
     padding: 4px 12px;
-    background: var(--ink);
-    color: var(--paper);
+    background: var(--fg);
+    color: var(--bg-canvas);
     border: 0;
     border-radius: 999px;
     font-size: 12px;
@@ -102,12 +102,12 @@
 }
 
 .cite-card-jump:hover {
-    background: var(--cinnabar-deep);
+    background: var(--accent-hover);
 }
 
 .cite-card-ext {
     font-size: 12px;
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
     text-decoration: none;
 }
 
@@ -118,7 +118,7 @@
 .cite-card-copy {
     background: none;
     border: 0;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     cursor: pointer;
     padding: 0;
     font: inherit;
@@ -127,7 +127,7 @@
 
 .cite-card-copy:hover,
 .cite-card-copy:focus-visible {
-    color: var(--ink);
+    color: var(--fg);
     text-decoration: underline;
     outline: none;
 }
@@ -137,22 +137,22 @@
 .cite-card-keep {
     padding: 4px 12px;
     background: transparent;
-    color: var(--ink);
-    border: 1px solid var(--line-strong);
+    color: var(--fg);
+    border: 1px solid var(--border-strong);
     border-radius: 999px;
     font-size: 12px;
     cursor: pointer;
 }
 
 .cite-card-keep:hover {
-    border-color: var(--cinnabar);
-    color: var(--cinnabar-deep);
+    border-color: var(--accent);
+    color: var(--accent-hover);
 }
 
 .cite-card-keep.on {
-    background: var(--cinnabar-deep);
-    border-color: var(--cinnabar-deep);
-    color: var(--paper);
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+    color: var(--bg-canvas);
 }
 
 /* ---- 统一跳回胶囊：贴阅读区舞台右下（不随双栏重复渲染） ---- */
@@ -167,8 +167,8 @@
     gap: 6px;
     max-width: calc(100% - 32px);
     padding: 4px;
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 999px;
     box-shadow: var(--shadow-pop);
 }
@@ -177,7 +177,7 @@
     min-width: 0;
     padding: 5px 12px;
     background: transparent;
-    color: var(--ink);
+    color: var(--fg);
     border: 0;
     border-radius: 999px;
     font-size: 12px;
@@ -188,8 +188,8 @@
 }
 
 .nav-chip-btn:hover {
-    background: color-mix(in srgb, var(--cinnabar) 10%, transparent);
-    color: var(--cinnabar-deep);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--accent-hover);
 }
 
 .nav-chip-close {
@@ -201,15 +201,15 @@
     justify-content: center;
     padding: 0;
     background: transparent;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     border: 0;
     border-radius: 999px;
     cursor: pointer;
 }
 
 .nav-chip-close:hover {
-    background: color-mix(in srgb, var(--ink) 8%, transparent);
-    color: var(--ink);
+    background: color-mix(in srgb, var(--fg) 8%, transparent);
+    color: var(--fg);
 }
 
 /* 统一跳回胶囊与底部居中 drift 钮同存时抬高 drift 钮，避免中宽双栏、换边或任意分栏比例下撞车 */
@@ -226,7 +226,7 @@
 
 @keyframes cite-flash {
     0% {
-        background: color-mix(in srgb, var(--cinnabar) 28%, transparent);
+        background: color-mix(in srgb, var(--accent) 28%, transparent);
     }
     100% {
         background: transparent;
@@ -239,7 +239,7 @@
     position: fixed;
     inset: 0;
     z-index: calc(var(--z-drawer) - 1);
-    background: color-mix(in srgb, var(--ink) 28%, transparent);
+    background: color-mix(in srgb, var(--fg) 28%, transparent);
 }
 
 .refs-panel {
@@ -251,9 +251,9 @@
     z-index: var(--z-drawer);
     display: flex;
     flex-direction: column;
-    background: var(--panel, #fff);
+    background: var(--bg-surface, #fff);
     box-shadow: -8px 0 28px rgb(0 0 0 / 18%);
-    border-inline-start: 1px solid var(--line);
+    border-inline-start: 1px solid var(--border);
     outline: none;
 }
 
@@ -262,7 +262,7 @@
     align-items: center;
     gap: 8px;
     padding: 10px 14px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
 }
 
 .refs-panel-title {
@@ -287,9 +287,9 @@
 .refs-panel-box {
     margin: 10px 14px;
     padding: 12px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 8px;
-    background: var(--paper);
+    background: var(--bg-canvas);
 }
 
 .refs-panel-box-title {
@@ -301,8 +301,8 @@
     margin-top: 6px;
     padding: 6px 8px;
     border-radius: 6px;
-    background: color-mix(in srgb, var(--ochre) 18%, var(--paper));
-    color: var(--ochre-deep);
+    background: color-mix(in srgb, var(--warning) 18%, var(--bg-canvas));
+    color: var(--warning);
 }
 
 .refs-panel-actions {
@@ -328,14 +328,14 @@
     align-items: flex-start;
     gap: 8px;
     padding: 8px 0;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
 }
 
 .refs-row-label {
     flex: none;
     min-width: 2.4em;
     font-weight: 600;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .refs-row-main {
@@ -361,25 +361,25 @@
     line-height: 1.4;
     padding: 1px 6px;
     border-radius: 999px;
-    border: 1px solid var(--line-strong);
-    color: var(--ink-2);
+    border: 1px solid var(--border-strong);
+    color: var(--fg-muted);
     white-space: nowrap;
 }
 
 .refs-id-arxiv {
-    color: var(--pine);
-    border-color: color-mix(in srgb, var(--pine) 45%, transparent);
-    background: color-mix(in srgb, var(--pine) 8%, transparent);
+    color: var(--success);
+    border-color: color-mix(in srgb, var(--success) 45%, transparent);
+    background: color-mix(in srgb, var(--success) 8%, transparent);
 }
 
 .refs-id-doi {
-    color: var(--ochre-deep);
-    border-color: color-mix(in srgb, var(--ochre) 45%, transparent);
-    background: color-mix(in srgb, var(--ochre) 10%, transparent);
+    color: var(--warning);
+    border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+    background: color-mix(in srgb, var(--warning) 10%, transparent);
 }
 
 .refs-id-none {
-    color: var(--ink-3);
-    border-color: var(--line);
+    color: var(--fg-subtle);
+    border-color: var(--border);
     background: transparent;
 }

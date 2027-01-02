@@ -15,19 +15,19 @@
     gap: 8px;
     padding: 8px 12px;
     font-size: 13px;
-    color: var(--ink);
+    color: var(--fg);
     text-decoration: none;
-    background: var(--paper);
-    border: 1px solid var(--line);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border);
     border-radius: 6px;
 }
 
 .file-list a::before {
     content: "↓";
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .file-list a:hover {
-    border-color: var(--line-strong);
+    border-color: var(--border-strong);
     box-shadow: var(--shadow);
 }

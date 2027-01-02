@@ -22,8 +22,8 @@
     max-width: calc(100% - 40px);
     display: flex;
     flex-direction: column;
-    background: var(--panel);
-    border-inline-end: 1px solid var(--line);
+    background: var(--bg-surface);
+    border-inline-end: 1px solid var(--border);
     box-shadow: var(--shadow-pop);
     z-index: calc(var(--z-menu) - 1);
     overscroll-behavior: contain;
@@ -50,7 +50,7 @@
     width: 3px;
     height: 36px;
     border-radius: 999px;
-    background: var(--cinnabar);
+    background: var(--accent);
     opacity: 0;
     transition:
         opacity 0.15s ease,
@@ -61,7 +61,7 @@
 .side-resizer:hover,
 .side-resizer.dragging,
 .side-resizer:focus-visible {
-    background: color-mix(in srgb, var(--cinnabar) 18%, transparent);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
     outline: none;
 }
 
@@ -84,7 +84,7 @@
     gap: 8px;
     height: 36px;
     padding: 0 8px 0 12px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
 }
 
 .side-tabs {
@@ -100,18 +100,18 @@
     padding: 0 2px;
     border: 0;
     background: transparent;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12.5px;
     font-weight: 500;
     line-height: 1;
 }
 
 .side-tab:hover {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .side-tab.on {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .side-tab.on::after {
@@ -120,7 +120,7 @@
     inset-inline: 0;
     bottom: -1px;
     height: 1.5px;
-    background: var(--ink);
+    background: var(--fg);
 }
 
 .side-close {
@@ -133,12 +133,12 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .side-close:hover {
-    color: var(--ink);
-    background: var(--paper-2);
+    color: var(--fg);
+    background: var(--bg-subtle);
 }
 
 .side-scroll {
@@ -176,17 +176,17 @@
     gap: 4px;
     max-width: 100%;
     padding: 3px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 4px;
-    background: var(--panel);
+    background: var(--bg-surface);
     box-shadow: var(--shadow);
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 11px;
 }
 
 .thumb-btn:hover {
-    border-color: var(--line-strong);
-    color: var(--ink);
+    border-color: var(--border-strong);
+    color: var(--fg);
 }
 
 .thumb-canvas-wrap {
@@ -206,8 +206,8 @@
 }
 
 .thumb-item.selected .thumb-btn {
-    border-color: var(--ink);
-    color: var(--ink);
+    border-color: var(--fg);
+    color: var(--fg);
 }
 
 /* 大纲树 */
@@ -232,7 +232,7 @@
     width: 18px;
     border: 0;
     background: none;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     font-size: 10px;
     padding: 4px 0;
 }
@@ -249,13 +249,13 @@
     background: none;
     padding: 3px 4px;
     border-radius: 4px;
-    color: var(--ink);
+    color: var(--fg);
     font-size: 13px;
     line-height: 1.4;
 }
 
 .ol-item:hover:not(:disabled) {
-    background: var(--paper-2);
+    background: var(--bg-subtle);
 }
 
 .ol-item:disabled {
@@ -274,8 +274,8 @@
     gap: 6px;
     width: min(380px, calc(100% - 24px));
     max-width: calc(100% - 24px);
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 7px;
     box-shadow: var(--shadow-pop);
     padding: 6px 8px;
@@ -295,20 +295,20 @@
     height: 28px;
     padding: 0 8px;
     font-size: 12.5px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 5px;
-    background: var(--paper);
-    color: var(--ink);
+    background: var(--bg-canvas);
+    color: var(--fg);
     outline: none;
 }
 
 .fb-input:focus {
-    border-color: var(--ink-2);
+    border-color: var(--fg-muted);
 }
 
 .fb-input.notfound {
-    border-color: var(--ink-2);
-    color: var(--ink-2);
+    border-color: var(--fg-muted);
+    color: var(--fg-muted);
 }
 
 .fb-btn {
@@ -321,13 +321,13 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12px;
 }
 
 .fb-btn:hover {
-    color: var(--ink);
-    background: var(--paper-2);
+    color: var(--fg);
+    background: var(--bg-subtle);
 }
 
 .fb-btn:disabled {
@@ -341,7 +341,7 @@
     text-align: center;
     font-family: var(--font-mono);
     font-size: 11px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
@@ -352,7 +352,7 @@
     max-height: 248px;
     overflow-y: auto;
     padding-top: 4px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .fb-hit-row {
@@ -364,7 +364,7 @@
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     text-align: left;
     font-size: 12px;
     line-height: 1.4;
@@ -372,8 +372,8 @@
 
 .fb-hit-row:hover,
 .fb-hit-row.active {
-    background: var(--paper-2);
-    color: var(--ink);
+    background: var(--bg-subtle);
+    color: var(--fg);
 }
 
 .fb-hit-page {
@@ -381,7 +381,7 @@
     min-width: 34px;
     font-family: var(--font-mono);
     font-size: 11px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     font-variant-numeric: tabular-nums;
 }
 
@@ -397,7 +397,7 @@
 
 .fb-hit-mark {
     background: transparent;
-    color: var(--ink);
+    color: var(--fg);
     font-weight: 600;
     text-decoration: underline;
     text-underline-offset: 2px;
@@ -408,7 +408,7 @@
 .pane-html {
     overflow: auto;
     /* 译文/序列化 DOM 是文档面不是 chrome——吃纸面本色+纸面墨色,
-       与 PDF 页同族(none+暗 下 --ink 是浅色的,必须换 page-fg 才不致
+       与 PDF 页同族(none+暗 下 --fg 是浅色的,必须换 page-fg 才不致
        浅字落白纸) */
     background: var(--page-bg-color);
     color: var(--page-fg);
@@ -431,12 +431,12 @@
 /* ---------- 共享学术正文排版（零权重 :where，不覆盖 LaTeXML .ltx_*） ---------- */
 
 :where(.pane-html-body, .guide-body) {
-    --prose-link: var(--cinnabar);
-    --prose-line: var(--line);
-    --prose-line-strong: var(--line-strong);
-    --prose-muted: var(--ink-2);
-    --prose-code-bg: var(--paper-2);
-    --prose-media-bg: var(--panel);
+    --prose-link: var(--accent);
+    --prose-line: var(--border);
+    --prose-line-strong: var(--border-strong);
+    --prose-muted: var(--fg-muted);
+    --prose-code-bg: var(--bg-subtle);
+    --prose-media-bg: var(--bg-surface);
 }
 
 :where(.pane-html .pane-html-body) {
@@ -572,7 +572,7 @@
 
 .pane-html-body .chunk {
     position: relative; /* .chunk-retx 定位锚 */
-    border-bottom: 1px dashed var(--line);
+    border-bottom: 1px dashed var(--border);
     padding: 4px 0 10px;
     /* 屏外块跳过 layout+paint；auto 关键字记住渲染过的真实尺寸，
        contain-intrinsic-size 只作未渲占位——scroll-sync 几何不漂移 */
@@ -627,8 +627,8 @@
     font-size: 0.78em;
     line-height: 1.4;
     font-family: var(--font-mono);
-    color: var(--ink-3);
-    background: var(--paper-2);
+    color: var(--fg-subtle);
+    background: var(--bg-subtle);
     border-radius: 4px;
     padding: 0 5px;
     vertical-align: baseline;
@@ -649,9 +649,9 @@
     font-size: 11px;
     line-height: 1;
     padding: 3px 8px;
-    color: var(--ink-3);
-    background: var(--panel);
-    border: 1px solid var(--line);
+    color: var(--fg-subtle);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 4px;
     cursor: pointer;
     opacity: 0;
@@ -674,8 +674,8 @@
 }
 
 .chunk-retx:hover:not(:disabled) {
-    color: var(--cinnabar-deep);
-    border-color: var(--cinnabar);
+    color: var(--accent-hover);
+    border-color: var(--accent);
 }
 
 .pane-html .chunk-retx:hover:not(:disabled) {
@@ -685,7 +685,7 @@
 
 .chunk-retx:disabled {
     cursor: default;
-    color: var(--ochre-deep);
+    color: var(--warning);
 }
 
 .pane-html .chunk-retx:disabled {
@@ -702,11 +702,11 @@
     display: grid;
     place-items: center;
     padding: 0;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
-    background: color-mix(in srgb, var(--panel) 90%, transparent);
+    background: color-mix(in srgb, var(--bg-surface) 90%, transparent);
     backdrop-filter: blur(6px);
-    color: var(--ink-2);
+    color: var(--fg-muted);
     box-shadow: var(--shadow-sm);
     cursor: pointer;
     transition:
@@ -717,9 +717,9 @@
 
 .fig-zoom-btn:hover,
 .fig-zoom-btn:focus-visible {
-    color: var(--ink);
-    border-color: var(--ink-2);
-    background: var(--panel);
+    color: var(--fg);
+    border-color: var(--fg-muted);
+    background: var(--bg-surface);
     outline: none;
 }
 
@@ -749,7 +749,7 @@
 .fig-lb-stage {
     position: relative;
     flex: none;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 6px;
     overflow: hidden;
     background: var(--page-bg-color);
@@ -789,17 +789,17 @@
     gap: 2px;
     height: 34px;
     padding: 0 6px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 999px;
-    background: var(--panel);
-    color: var(--ink);
+    background: var(--bg-surface);
+    color: var(--fg);
     box-shadow: var(--shadow-pop);
     font-size: 12px;
 }
 
 .fig-lb-label {
     padding: 0 8px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-family: var(--font-mono);
     font-size: 11px;
     font-variant-numeric: tabular-nums;
@@ -810,7 +810,7 @@
     width: 1px;
     height: 14px;
     margin: 0 3px;
-    background: var(--line);
+    background: var(--border);
 }
 
 .fig-lb-btn,
@@ -823,7 +823,7 @@
     border: 0;
     border-radius: 999px;
     background: transparent;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12px;
     white-space: nowrap;
 }
@@ -850,8 +850,8 @@
 .fig-lb-zoom:hover,
 .fig-lb-toggle:hover,
 .fig-lb-toggle.on {
-    color: var(--ink);
-    background: var(--paper-2);
+    color: var(--fg);
+    background: var(--bg-subtle);
 }
 
 .fig-lb-btn:disabled {
@@ -862,7 +862,7 @@
 .fig-lb-btn:focus-visible,
 .fig-lb-zoom:focus-visible,
 .fig-lb-toggle:focus-visible {
-    outline: 2px solid var(--ink-2);
+    outline: 2px solid var(--fg-muted);
     outline-offset: 1px;
 }
 

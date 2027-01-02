@@ -1,7 +1,5 @@
-/* selsys.css —— sel-system UI 层：划词浮条 FloatBar + 句游标哨兵（sentseg/cursor 皮肤）。
-   全量颜色/阴影走 base.css token（--panel/--ink/--ink-2/--ink-3/--paper-2/
-   --line/--line-strong/--cinnabar/--pine/--shadow-pop/--font-ui）——
-   [data-theme="dark"] 下零额外规则自动换肤。
+/* selsys.css —— 划词浮条 FloatBar 与句游标哨兵（sentseg/cursor 皮肤）。
+   颜色与阴影统一消费纯语义令牌（tokens/palettes），[data-theme="dark"] 自动换肤。
    z 层级约定：cite-card=30 < .floatbar=35。 */
 
 /* ---------------------------------------------------------------- FloatBar
@@ -15,9 +13,9 @@
     gap: 2px;
     padding: 4px;
     margin: 0;
-    background: var(--panel);
-    color: var(--ink);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-surface);
+    color: var(--fg);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     box-shadow: var(--shadow-pop);
     font-family: var(--font-ui);
@@ -30,7 +28,7 @@
     appearance: none;
     border: 0;
     background: transparent;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font: inherit;
     padding: 4px 9px;
     border-radius: 5px;
@@ -40,20 +38,20 @@
 
 .floatbar > button:hover,
 .floatbar > button:focus-visible {
-    background: var(--paper-2);
-    color: var(--ink);
+    background: var(--bg-subtle);
+    color: var(--fg);
     outline: none;
 }
 
 .floatbar > button[data-cmd="sel.arxiv"] {
     font-weight: 500;
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
 }
 
 .floatbar > button .fb-hint {
     margin-left: 6px;
     font-size: 11px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 /* --------------------------------------------------------- 句游标（cursor）
@@ -73,17 +71,4 @@
 .pane.cursor-on .sb.sel {
     outline-color: var(--page-warn);
     outline-style: dashed;
-}
-
-/* aria-live 宣读宿主（sr-only——仓内无现成工具类，这里落地） */
-.sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0 0 0 0);
-    white-space: nowrap;
-    border: 0;
 }

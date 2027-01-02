@@ -8,6 +8,7 @@ export const t = {
         tasks: "论文库",
         discover: "发现",
         settings: "设置",
+        toggleTheme: "切换明暗主题",
     },
     home: {
         heading: "翻译论文",
@@ -490,6 +491,7 @@ export const t = {
         ignoredWarn: "后端忽略了以下未识别字段：{names}",
         appearance: "界面主题",
         palettes: "界面配色",
+        studio: "素墨研靛",
         classic: "经典暖纸",
         paletteHint: "仅在此浏览器自动保存",
 

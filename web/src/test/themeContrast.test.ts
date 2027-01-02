@@ -15,7 +15,7 @@ import {
 
 beforeAll(() => {
     const style = document.createElement("style");
-    style.textContent = ["base", "collections"]
+    style.textContent = ["tokens", "palettes"]
         .map((name) =>
             readFileSync(
                 resolve(process.cwd(), `src/styles/${name}.css`),
@@ -60,54 +60,106 @@ function parseCssVars(block: string): Record<string, string> {
     return out;
 }
 
-function readBaseCssTokens() {
+function readStudioCssTokens() {
     const css = readFileSync(
-        resolve(process.cwd(), "src/styles/base.css"),
+        resolve(process.cwd(), "src/styles/tokens.css"),
         "utf8",
     );
-    const rootBlock = css.match(/:root\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+    const rootBlock =
+        css.match(
+            /:root,\s*\[data-palette="studio"\]\[data-theme="light"\]\s*\{([\s\S]*?)\}/,
+        )?.[1] ?? "";
     const darkBlock =
-        css.match(/html\[data-theme="dark"\]\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+        css.match(
+            /html\[data-theme="dark"\],\s*\[data-palette="studio"\]\[data-theme="dark"\]\s*\{([\s\S]*?)\}/,
+        )?.[1] ?? "";
     const light = parseCssVars(rootBlock);
     const dark = { ...light, ...parseCssVars(darkBlock) };
     return { light, dark };
 }
 
+function rgbDist(a: string, b: string): number {
+    const [r1, g1, b1] = parseHex(a);
+    const [r2, g2, b2] = parseHex(b);
+    return Math.hypot(r1 - r2, g1 - g2, b1 - b2);
+}
+
+function expectSurfaceMonotonic(
+    label: string,
+    scheme: "light" | "dark",
+    v: Record<string, string>,
+) {
+    const lSubtle = relLum(v["--bg-subtle"]!);
+    const lCanvas = relLum(v["--bg-canvas"]!);
+    const lSurface = relLum(v["--bg-surface"]!);
+    expect(lSubtle, `${label} subtle < surface`).toBeLessThan(lSurface);
+    if (scheme === "dark") {
+        expect(lSubtle, `${label} dark subtle < canvas`).toBeLessThan(lCanvas);
+        expect(lCanvas, `${label} dark canvas < surface`).toBeLessThan(
+            lSurface,
+        );
+    }
+}
+
+function expectAccentDistinct(label: string, v: Record<string, string>) {
+    expect(
+        rgbDist(v["--accent"]!, v["--fg"]!),
+        `${label} accent distinct from fg`,
+    ).toBeGreaterThanOrEqual(40);
+    expect(
+        rgbDist(v["--warning"]!, v["--fg"]!),
+        `${label} warning distinct from fg`,
+    ).toBeGreaterThanOrEqual(40);
+}
+
 function expectWcagAA(label: string, v: Record<string, string>) {
-    const panel = v["--panel"]!;
-    const paper = v["--paper"]!;
+    const surface = v["--bg-surface"]!;
+    const canvas = v["--bg-canvas"]!;
     expect(
-        contrastRatio(v["--ink-2"]!, panel),
-        `${label} ink-2 on panel`,
+        contrastRatio(v["--fg-muted"]!, surface),
+        `${label} fg-muted on bg-surface`,
     ).toBeGreaterThanOrEqual(4.8);
     expect(
-        contrastRatio(v["--ink-2"]!, paper),
-        `${label} ink-2 on paper`,
+        contrastRatio(v["--fg-muted"]!, canvas),
+        `${label} fg-muted on bg-canvas`,
     ).toBeGreaterThanOrEqual(4.8);
     expect(
-        contrastRatio(v["--ink-3"]!, panel),
-        `${label} ink-3 on panel`,
+        contrastRatio(v["--fg-subtle"]!, surface),
+        `${label} fg-subtle on bg-surface`,
     ).toBeGreaterThanOrEqual(4.5);
     expect(
-        contrastRatio(v["--ink-3"]!, paper),
-        `${label} ink-3 on paper`,
+        contrastRatio(v["--fg-subtle"]!, canvas),
+        `${label} fg-subtle on bg-canvas`,
     ).toBeGreaterThanOrEqual(4.5);
-    for (const key of ["--cinnabar", "--cinnabar-deep", "--pine"] as const) {
+    for (const key of [
+        "--fg",
+        "--accent",
+        "--accent-hover",
+        "--success",
+        "--warning",
+        "--danger",
+    ] as const) {
         expect(
-            contrastRatio(v[key]!, panel),
-            `${label} ${key} on panel`,
+            contrastRatio(v[key]!, surface),
+            `${label} ${key} on bg-surface`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+            contrastRatio(v[key]!, canvas),
+            `${label} ${key} on bg-canvas`,
         ).toBeGreaterThanOrEqual(4.5);
     }
-    expect(
-        contrastRatio(v["--on-accent"]!, v["--cinnabar"]!),
-        `${label} on-accent on cinnabar`,
-    ).toBeGreaterThanOrEqual(4.5);
+    for (const key of ["--accent", "--accent-hover", "--danger"] as const) {
+        expect(
+            contrastRatio(v["--fg-on-accent"]!, v[key]!),
+            `${label} fg-on-accent on ${key}`,
+        ).toBeGreaterThanOrEqual(4.5);
+    }
 }
 
 afterEach(() => {
     paperTheme.set("auto");
     uiTheme.set("auto");
-    uiPalette.set("classic");
+    uiPalette.set("studio");
     localStorage.clear();
     document.documentElement.removeAttribute("style");
     delete document.documentElement.dataset.palette;
@@ -120,37 +172,31 @@ afterEach(() => {
 
 describe("成套界面配色", () => {
     const css = readFileSync(
-        resolve(process.cwd(), "src/styles/collections.css"),
+        resolve(process.cwd(), "src/styles/palettes.css"),
         "utf8",
     );
+    const studioTokens = readStudioCssTokens();
     for (const id of PALETTE_IDS) {
-        if (id === "classic") continue;
         for (const scheme of ["light", "dark"] as const) {
-            it(`${id} ${scheme} 正文、状态、按钮和预览均有明确颜色`, () => {
-                const selector = `[data-palette="${id}"][data-theme="${scheme}"]`;
-                const source = css.split(selector)[1]?.split("}")[0] ?? "";
-                const vars = parseCssVars(source);
-                expectWcagAA(id, vars);
-                for (const key of [
-                    "--cinnabar",
-                    "--cinnabar-deep",
-                    "--danger",
-                ]) {
+            it(`${id} ${scheme} 表面单调、AA 对比度与强调色区分度达标`, () => {
+                const vars =
+                    id === "studio"
+                        ? studioTokens[scheme]
+                        : parseCssVars(
+                              css
+                                  .split(
+                                      `[data-palette="${id}"][data-theme="${scheme}"]`,
+                                  )[1]
+                                  ?.split("}")[0] ?? "",
+                          );
+                expectWcagAA(`${id}/${scheme}`, vars);
+                expectSurfaceMonotonic(`${id}/${scheme}`, scheme, vars);
+                expectAccentDistinct(`${id}/${scheme}`, vars);
+                if (id === "studio") {
                     expect(
-                        contrastRatio(vars[key]!, vars["--on-accent"]!),
+                        contrastRatio(vars["--fg-on-cta"]!, vars["--bg-cta"]!),
+                        `${id}/${scheme} fg-on-cta on bg-cta`,
                     ).toBeGreaterThanOrEqual(4.5);
-                }
-                for (const key of [
-                    "--ink",
-                    "--danger",
-                    "--ochre-deep",
-                    "--pine",
-                ]) {
-                    for (const surface of ["--paper", "--panel"]) {
-                        expect(
-                            contrastRatio(vars[key]!, vars[surface]!),
-                        ).toBeGreaterThanOrEqual(4.5);
-                    }
                 }
                 uiPalette.set(id);
                 uiTheme.set(scheme);
@@ -160,18 +206,22 @@ describe("成套界面配色", () => {
                 expect(currentPdfTheme()).toBe(PAPER_THEMES.sepia);
                 paperTheme.set("auto");
                 expect(currentPdfTheme()).toEqual({
-                    background: vars["--paper"],
-                    foreground: vars["--ink"],
+                    background: vars["--bg-canvas"],
+                    foreground: vars["--fg"],
                 });
             });
         }
     }
 });
 describe("界面和阅读纸色相互独立", () => {
-    it("固定界面保持基准对比度", () => {
-        const { light, dark } = readBaseCssTokens();
-        expectWcagAA("light", light);
-        expectWcagAA("dark", dark);
+    it("默认 Studio 界面保持基准对比度与表面单调", () => {
+        const { light, dark } = readStudioCssTokens();
+        expectWcagAA("studio/light", light);
+        expectWcagAA("studio/dark", dark);
+        expectSurfaceMonotonic("studio/light", "light", light);
+        expectSurfaceMonotonic("studio/dark", "dark", dark);
+        expectAccentDistinct("studio/light", light);
+        expectAccentDistinct("studio/dark", dark);
     });
     for (const scheme of ["light", "dark"] as const) {
         it(`${scheme} 界面切换所有纸色不影响根节点或原生控件`, () => {
@@ -238,14 +288,14 @@ describe("界面和阅读纸色相互独立", () => {
             expect(pref.interfaceScheme()).toBe("dark");
             pref.applyInterfaceTheme(document.documentElement);
             expect(palette.currentPdfTheme()).toMatchObject({
-                background: "#17140f",
+                background: "#121418",
             });
             media.matches = false;
             media.dispatchEvent(new Event("change"));
             expect(pref.interfaceScheme()).toBe("light");
             pref.applyInterfaceTheme(document.documentElement);
             expect(palette.currentPdfTheme()).toMatchObject({
-                background: "#f5f1e8",
+                background: "#f9fafb",
             });
             pref.uiTheme.set("light");
             pref.paperTheme.set("sepia");
@@ -282,13 +332,45 @@ describe("Wave 3A: CSS 与静态资源卫生契约", () => {
         expect(guide).not.toContain("@keyframes guide-sweep");
     });
 
-    it("index.html favicon 配色同步为 #b23a1f", () => {
+    it("index.html BG 查表与 CSS --bg-canvas 严格一致，favicon 指向 /texlate.svg", () => {
         const html = read("index.html");
-        expect(html).toContain("%23b23a1f");
-        expect(html).not.toContain("%23a63d2f");
+        expect(html).toContain('href="/texlate.svg"');
+        const bgObj = html.match(/const BG = \{([\s\S]*?)\};/)?.[1] ?? "";
+        const entries = [
+            ...bgObj.matchAll(
+                /(\w+):\s*\["(#[0-9a-fA-F]{6})",\s*"(#[0-9a-fA-F]{6})"\]/g,
+            ),
+        ];
+        expect(entries).toHaveLength(PALETTE_IDS.length);
+        const palettesCss = read("src/styles/palettes.css");
+        const studio = readStudioCssTokens();
+        for (const [, id, lightBg, darkBg] of entries) {
+            const expectedLight =
+                id === "studio"
+                    ? studio.light["--bg-canvas"]
+                    : parseCssVars(
+                          palettesCss
+                              .split(
+                                  `[data-palette="${id}"][data-theme="light"]`,
+                              )[1]
+                              ?.split("}")[0] ?? "",
+                      )["--bg-canvas"];
+            const expectedDark =
+                id === "studio"
+                    ? studio.dark["--bg-canvas"]
+                    : parseCssVars(
+                          palettesCss
+                              .split(
+                                  `[data-palette="${id}"][data-theme="dark"]`,
+                              )[1]
+                              ?.split("}")[0] ?? "",
+                      )["--bg-canvas"];
+            expect(lightBg, `${id} light boot bg`).toBe(expectedLight);
+            expect(darkBg, `${id} dark boot bg`).toBe(expectedDark);
+        }
     });
 
-    it("196 种 UI×纸色组合均满足 --page-accent/--page-warn ≥4.5:1、暗纸 --gutter ≥1.12 与 onedark 闪动 ≥4.5:1", () => {
+    it("全部 UI×纸色组合（8×2×14=224）满足 --page-accent/--page-warn ≥4.5:1、暗纸 --gutter ≥1.12 与 onedark 闪动 ≥4.5:1", () => {
         const mixHex = (a: string, b: string, pct: number) => {
             const ra = parseHex(a);
             const rb = parseHex(b);
@@ -420,7 +502,8 @@ describe("Wave 3A: CSS 与静态资源卫生契约", () => {
                 }
             }
         }
-        expect(combos).toBe(196);
+        expect(combos).toBe(PALETTE_IDS.length * 2 * PAPER_THEME_IDS.length);
+        expect(combos).toBe(224);
     });
 
     it("文档面样式消除 UI 令牌泄漏并补齐纸色选区/查找/边框/导读契约", () => {
@@ -435,7 +518,7 @@ describe("Wave 3A: CSS 与静态资源卫生契约", () => {
 
         const citeCss = read("src/styles/cite.css");
         expect(citeCss).toMatch(
-            /\.reader-pop\s*\{[^}]*background:\s*var\(--panel\)/,
+            /\.reader-pop\s*\{[^}]*background:\s*var\(--bg-surface\)/,
         );
         expect(usages).toMatch(
             /\.cite-ref\s*\{[^}]*color:\s*var\(--page-accent\)/,
@@ -445,7 +528,7 @@ describe("Wave 3A: CSS 与静态资源卫生契约", () => {
         );
         expect(panes.match(/\.katex-error\s*\{/g)).toHaveLength(1);
         expect(panes).toContain("var(--page-sel-bg)");
-        expect(inspect).not.toContain("var(--cinnabar");
+        expect(inspect).not.toContain("var(--accent");
         expect(inspect).toContain("var(--page-accent)");
         expect(selsys).toMatch(/\.sb\.cur\s*\{[^}]*var\(--page-accent\)/);
         expect(selsys).toMatch(/\.sb\.sel\s*\{[^}]*var\(--page-warn\)/);
@@ -456,7 +539,7 @@ describe("Wave 3A: CSS 与静态资源卫生契约", () => {
             /\.guide-empty\s+\.tb-btn:hover:not\(:disabled\)\s*\{[^}]*var\(--page-accent\)/,
         );
         expect(appearance).toMatch(
-            /\.paper-dialog\s*\{[^}]*border:\s*1px solid var\(--line-strong\)/,
+            /\.paper-dialog\s*\{[^}]*border:\s*1px solid var\(--border-strong\)/,
         );
         expect(pdfjs).toContain("var(--page-line)");
         expect(pdfjs).toContain("var(--page-sel-bg)");

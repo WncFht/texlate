@@ -13,7 +13,7 @@
     overflow: auto;
     scrollbar-gutter: stable;
     touch-action: pan-x pan-y;
-    /* 页周衬底=纸面压暗色（--gutter），不是下沉 chrome 面 --paper-2：
+    /* 页周衬底=纸面压暗色（--gutter），不是下沉 chrome 面 --bg-subtle：
        暗板下后者比纸亮会出「亮框裱暗纸」，null 主题下它是暖米色、
        与原生白纸色相不同源 */
     background: var(--gutter);

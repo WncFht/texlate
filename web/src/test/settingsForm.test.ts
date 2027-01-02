@@ -262,7 +262,7 @@ it("所有纸色卡片与阅读器共用偏好，自动预览随明暗切换且�
         const area = document.querySelector(".appearance")!;
         expect(area.querySelector("a")).toBeNull();
         expect(area.querySelectorAll(".interface-options input")).toHaveLength(
-            7,
+            8,
         );
         expect(area.querySelectorAll(".paper-preview")).toHaveLength(14);
         const bg = (key: string) =>
@@ -272,13 +272,13 @@ it("所有纸色卡片与阅读器共用偏好，自动预览随明暗切换且�
                 )!
                 .style.getPropertyValue("--page-bg-color");
         const root = document.documentElement;
-        root.style.setProperty("--paper", "#faf4ed");
-        root.style.setProperty("--ink", "#464261");
+        root.style.setProperty("--bg-canvas", "#faf4ed");
+        root.style.setProperty("--fg", "#464261");
         applyInterfaceTheme(root);
         expect(bg("auto")).toBe("#faf4ed");
         uiTheme.set("dark");
-        root.style.setProperty("--paper", "#191724");
-        root.style.setProperty("--ink", "#e0def4");
+        root.style.setProperty("--bg-canvas", "#191724");
+        root.style.setProperty("--fg", "#e0def4");
         applyInterfaceTheme(root);
         expect(bg("auto")).toBe("#191724");
         expect(bg("none")).toBe("#ffffff");
@@ -296,8 +296,8 @@ it("所有纸色卡片与阅读器共用偏好，自动预览随明暗切换且�
             )!.value,
         ).toBe("onedark");
     } finally {
-        document.documentElement.style.removeProperty("--paper");
-        document.documentElement.style.removeProperty("--ink");
+        document.documentElement.style.removeProperty("--bg-canvas");
+        document.documentElement.style.removeProperty("--fg");
         uiTheme.set(old.theme);
         uiPalette.set(old.palette);
         paperTheme.set(old.paper);

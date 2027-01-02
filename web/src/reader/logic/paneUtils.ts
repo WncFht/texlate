@@ -45,7 +45,7 @@ export function outlineColor(
                 : Math.pow((s + 0.055) / 1.055, 2.4);
         };
         const lum = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
-        // 暗色面板（--panel L≈0.016）上过暗的 PDF 书签色（如默认黑/深蓝）回退至 var(--ink) 保证 ≥4.5:1。
+        // 暗色面板（--bg-surface）上过暗的 PDF 书签色（如默认黑/深蓝）回退至 var(--fg) 保证 ≥4.5:1。
         if (lum < 0.25) return undefined;
     }
     return `rgb(${r}, ${g}, ${b})`;

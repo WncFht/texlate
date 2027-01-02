@@ -1,0 +1,253 @@
+/* 其余 7 套平等色板（默认 Studio 定义在 tokens.css）。
+   出处与许可见 web/PALETTES.txt；所有色板严格满足表面单调、WCAG AA 及强调色区分度。 */
+
+[data-palette]:not([data-palette="studio"]) {
+    --bg-cta: var(--accent);
+    --bg-cta-hover: var(--accent-hover);
+    --fg-on-cta: var(--fg-on-accent);
+    --font-heading: var(--font-ui);
+    --tracking-heading: -0.02em;
+}
+
+[data-palette="classic"] {
+    --font-heading: var(--font-serif);
+    --tracking-heading: 0.03em;
+}
+
+/* 经典暖纸 */
+[data-palette="classic"][data-theme="light"] {
+    --bg-canvas: #f5f1e8;
+    --bg-surface: #fdfbf5;
+    --bg-subtle: #ede7d9;
+    --fg: #211b12;
+    --fg-muted: #615748;
+    --fg-subtle: #746a57;
+    --border: #ddd3c0;
+    --border-strong: #c9bda4;
+    --accent: #b23a1f;
+    --accent-hover: #8c2d17;
+    --fg-on-accent: #ffffff;
+    --success: #2f6f4f;
+    --warning: #7d5f00;
+    --danger: #8c2d17;
+}
+[data-palette="classic"][data-theme="dark"] {
+    --bg-canvas: #17140f;
+    --bg-surface: #26211a;
+    --bg-subtle: #120f0b;
+    --fg: #e6ddcb;
+    --fg-muted: #a89b85;
+    --fg-subtle: #948b79;
+    --border: #3b342a;
+    --border-strong: #4d4436;
+    --accent: #df6a50;
+    --accent-hover: #ec8468;
+    --fg-on-accent: #170f08;
+    --success: #63a884;
+    --warning: #e0bc4d;
+    --danger: #ec8468;
+}
+
+/* GitHub Primer */
+[data-palette="primer"][data-theme="light"] {
+    --bg-canvas: #f6f8fa;
+    --bg-surface: #ffffff;
+    --bg-subtle: #eff2f5;
+    --fg: #1f2328;
+    --fg-muted: #59636e;
+    --fg-subtle: #59636e;
+    --border: #d1d9e0;
+    --border-strong: #818b98;
+    --accent: #0969da;
+    --accent-hover: #0550ae;
+    --fg-on-accent: #ffffff;
+    --success: #1a7f37;
+    --warning: #9a6700;
+    --danger: #d1242f;
+}
+[data-palette="primer"][data-theme="dark"] {
+    --bg-canvas: #0d1117;
+    --bg-surface: #151b23;
+    --bg-subtle: #010409;
+    --fg: #f0f6fc;
+    --fg-muted: #9198a1;
+    --fg-subtle: #9198a1;
+    --border: #3d444d;
+    --border-strong: #656c76;
+    --accent: #4493f8;
+    --accent-hover: #79c0ff;
+    --fg-on-accent: #0d1117;
+    --success: #3fb950;
+    --warning: #d29922;
+    --danger: #f85149;
+}
+
+/* Radix Grass */
+[data-palette="radix"][data-theme="light"] {
+    --bg-canvas: #f7f9f8;
+    --bg-surface: #fbfdfc;
+    --bg-subtle: #eef1f0;
+    --fg: #1a211e;
+    --fg-muted: #5f6563;
+    --fg-subtle: #5f6563;
+    --border: #d7dad9;
+    --border-strong: #b8bcba;
+    --accent: #2a7e3b;
+    --accent-hover: #203c25;
+    --fg-on-accent: #fbfdfc;
+    --success: #1d3b31;
+    --warning: #855200;
+    --danger: #ce2c31;
+}
+[data-palette="radix"][data-theme="dark"] {
+    --bg-canvas: #101211;
+    --bg-surface: #171918;
+    --bg-subtle: #090b0a;
+    --fg: #eceeed;
+    --fg-muted: #adb5b2;
+    --fg-subtle: #98a09d;
+    --border: #373b39;
+    --border-strong: #5b625f;
+    --accent: #71d083;
+    --accent-hover: #c2f0c2;
+    --fg-on-accent: #101211;
+    --success: #1fd8a4;
+    --warning: #ffca16;
+    --danger: #ff9592;
+}
+
+/* Flexoki */
+[data-palette="flexoki"][data-theme="light"] {
+    --bg-canvas: #f2f0e5;
+    --bg-surface: #fffcf0;
+    --bg-subtle: #e6e4d9;
+    --fg: #100f0f;
+    --fg-muted: #575653;
+    --fg-subtle: #575653;
+    --border: #dad8ce;
+    --border-strong: #b7b5ac;
+    --accent: #1c6c66;
+    --accent-hover: #164f4a;
+    --fg-on-accent: #fffcf0;
+    --success: #536907;
+    --warning: #9d4310;
+    --danger: #af3029;
+}
+[data-palette="flexoki"][data-theme="dark"] {
+    --bg-canvas: #100f0f;
+    --bg-surface: #1c1b1a;
+    --bg-subtle: #090908;
+    --fg: #e6e4d9;
+    --fg-muted: #b7b5ac;
+    --fg-subtle: #9f9d96;
+    --border: #343331;
+    --border-strong: #575653;
+    --accent: #3aa99f;
+    --accent-hover: #5abdac;
+    --fg-on-accent: #100f0f;
+    --success: #879a39;
+    --warning: #dfb431;
+    --danger: #e8705f;
+}
+
+/* Catppuccin */
+[data-palette="cat"][data-theme="light"] {
+    --bg-canvas: #eff1f5;
+    --bg-surface: #ffffff;
+    --bg-subtle: #e6e9ef;
+    --fg: #4c4f69;
+    --fg-muted: #5c5f77;
+    --fg-subtle: #5c5f77;
+    --border: #ccd0da;
+    --border-strong: #acb0be;
+    --accent: #8839ef;
+    --accent-hover: #7225d6;
+    --fg-on-accent: #eff1f5;
+    --success: #2b6f39;
+    --warning: #8f5200;
+    --danger: #d20f39;
+}
+[data-palette="cat"][data-theme="dark"] {
+    --bg-canvas: #181825;
+    --bg-surface: #1e1e2e;
+    --bg-subtle: #11111b;
+    --fg: #cdd6f4;
+    --fg-muted: #bac2de;
+    --fg-subtle: #a6adc8;
+    --border: #45475a;
+    --border-strong: #585b70;
+    --accent: #cba6f7;
+    --accent-hover: #f5c2e7;
+    --fg-on-accent: #181825;
+    --success: #a6e3a1;
+    --warning: #f9e2af;
+    --danger: #f38ba8;
+}
+
+/* Rosé Pine */
+[data-palette="rose"][data-theme="light"] {
+    --bg-canvas: #faf4ed;
+    --bg-surface: #fffaf3;
+    --bg-subtle: #f2e9e1;
+    --fg: #464261;
+    --fg-muted: #575279;
+    --fg-subtle: #68627a;
+    --border: #dfdad9;
+    --border-strong: #cecacd;
+    --accent: #286983;
+    --accent-hover: #1f5368;
+    --fg-on-accent: #fffaf3;
+    --success: #2f6f62;
+    --warning: #8f5700;
+    --danger: #b43c5e;
+}
+[data-palette="rose"][data-theme="dark"] {
+    --bg-canvas: #191724;
+    --bg-surface: #1f1d2e;
+    --bg-subtle: #12101a;
+    --fg: #e0def4;
+    --fg-muted: #c4c1de;
+    --fg-subtle: #9893b2;
+    --border: #403d52;
+    --border-strong: #524f67;
+    --accent: #ebbcba;
+    --accent-hover: #c4a7e7;
+    --fg-on-accent: #191724;
+    --success: #9ccfd8;
+    --warning: #f6c177;
+    --danger: #eb6f92;
+}
+
+/* One Dark Pro / Atom One */
+[data-palette="onedark"][data-theme="light"] {
+    --bg-canvas: #fafafa;
+    --bg-surface: #ffffff;
+    --bg-subtle: #eaeaeb;
+    --fg: #383a42;
+    --fg-muted: #5c606b;
+    --fg-subtle: #636773;
+    --border: #dbdbdc;
+    --border-strong: #b6b7bc;
+    --accent: #3a6ddc;
+    --accent-hover: #3461c4;
+    --fg-on-accent: #ffffff;
+    --success: #3d7b3c;
+    --warning: #9a6a01;
+    --danger: #c44a3f;
+}
+[data-palette="onedark"][data-theme="dark"] {
+    --bg-canvas: #282c34;
+    --bg-surface: #2f343f;
+    --bg-subtle: #21252b;
+    --fg: #abb2bf;
+    --fg-muted: #9da5b4;
+    --fg-subtle: #9aa0ae;
+    --border: #3e4451;
+    --border-strong: #5c6370;
+    --accent: #61afef;
+    --accent-hover: #7dbdf2;
+    --fg-on-accent: #1d2128;
+    --success: #98c379;
+    --warning: #e5c07b;
+    --danger: #ea838a;
+}

@@ -31,7 +31,10 @@ export type IconName =
     | "list"
     | "paperclip"
     | "search"
-    | "external";
+    | "external"
+    | "sun"
+    | "moon"
+    | "upload";
 
 export interface IconProps {
     name: IconName;
@@ -223,6 +226,30 @@ const renderPaths = (name: IconName): JSX.Element => {
                     <path d="M15 3h6v6" />
                     <path d="M10 14 21 3" />
                     <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                </>
+            );
+        case "sun":
+            return (
+                <>
+                    <circle cx="12" cy="12" r="4" />
+                    <line x1="12" y1="2" x2="12" y2="4" />
+                    <line x1="12" y1="20" x2="12" y2="22" />
+                    <line x1="4.93" y1="4.93" x2="6.34" y2="6.34" />
+                    <line x1="17.66" y1="17.66" x2="19.07" y2="19.07" />
+                    <line x1="2" y1="12" x2="4" y2="12" />
+                    <line x1="20" y1="12" x2="22" y2="12" />
+                    <line x1="4.93" y1="19.07" x2="6.34" y2="17.66" />
+                    <line x1="17.66" y1="6.34" x2="19.07" y2="4.93" />
+                </>
+            );
+        case "moon":
+            return <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z" />;
+        case "upload":
+            return (
+                <>
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="17 8 12 3 7 8" />
+                    <line x1="12" y1="3" x2="12" y2="15" />
                 </>
             );
     }

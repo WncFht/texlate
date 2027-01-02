@@ -1,5 +1,5 @@
 // ToastHost —— toast store 的最小宿主：App.tsx 顶层挂一处。
-// 视觉沿用 .pane-toast 的 pill 口径（toast.css 落 fixed 视口底中 + For 栈）；
+// 视觉沿用 .pane-toast 的 pill 口径（primitives.css 落 fixed 视口底中 + For 栈）；
 // role 分档沿用既有约定：err→alert，其余→status（Home/Settings form-msg
 // 同口径）。action 双形：href 渲 <a>（hash 路由直跳），否则渲钮走 act()。
 

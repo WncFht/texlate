@@ -2,22 +2,22 @@
 
 .task-opts {
     margin-top: 12px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 8px;
-    background: var(--panel);
+    background: var(--bg-surface);
 }
 
 .task-opts summary {
     padding: 8px 14px;
     font-size: 13px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     cursor: pointer;
     user-select: none;
     border-radius: 8px;
 }
 
 .task-opts summary:hover {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .opts-grid {
@@ -25,7 +25,7 @@
     grid-template-columns: 1fr 1fr;
     gap: 12px 14px;
     padding: 4px 14px 14px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .opts-grid label,
@@ -35,7 +35,7 @@
     gap: 5px;
     font-size: 12px;
     font-weight: 600;
-    color: var(--ink);
+    color: var(--fg);
     padding-top: 8px;
 }
 
@@ -43,7 +43,7 @@
 .opts-grid .opt-cell em {
     font-style: normal;
     font-weight: 400;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     margin-left: 6px;
 }
 
@@ -62,10 +62,10 @@
     padding: 8px 10px;
     font-size: 13px;
     font-family: inherit;
-    background: var(--paper);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
-    color: var(--ink);
+    color: var(--fg);
     outline: none;
 }
 
@@ -77,7 +77,7 @@
 
 .opts-grid input:focus,
 .opts-grid textarea:focus {
-    border-color: var(--cinnabar);
+    border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--ring);
 }
 
@@ -89,14 +89,14 @@
 .opts-adv summary {
     padding: 9px 0;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     cursor: pointer;
     user-select: none;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .opts-adv summary:hover {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .opts-adv .opts-grid {

@@ -6,7 +6,7 @@
     font-size: 13px;
     font-weight: 400;
     font-variant-numeric: tabular-nums;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     margin-left: 8px;
 }
 
@@ -17,8 +17,8 @@
     align-items: center;
     margin-bottom: 8px;
     padding-right: 12px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     transition:
         border-color 0.14s ease,
@@ -26,7 +26,7 @@
 }
 
 .task-wrap:hover {
-    border-color: var(--line-strong);
+    border-color: var(--border-strong);
     box-shadow: var(--shadow);
 }
 
@@ -50,7 +50,7 @@
 
 /* 同 id 重复任务的模型徽标 */
 .task-model {
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     font-size: 11px;
 }
 
@@ -61,9 +61,9 @@
     font-size: 11px;
     font-family: var(--font-mono);
     line-height: 17px;
-    color: var(--ink-3);
-    background: var(--paper-2);
-    border: 1px solid var(--line);
+    color: var(--fg-subtle);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
     border-radius: 4px;
 }
 
@@ -75,9 +75,9 @@
     place-items: center;
     font-size: 12px;
     line-height: 1;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     background: transparent;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
     /* 破坏性操作收敛存在感：平时淡出，行 hover/聚焦才回来 */
     opacity: 0.48;
@@ -106,8 +106,8 @@
 /* 本行删除在飞：保持可见表明「是我在删」 */
 .task-del.busy:disabled {
     opacity: 0.8;
-    color: var(--ochre-deep);
-    border-color: var(--ochre);
+    color: var(--warning);
+    border-color: var(--warning);
 }
 
 .library-search {
@@ -120,7 +120,7 @@
     left: 11px;
     top: 50%;
     transform: translateY(-50%);
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .task-id {
@@ -132,21 +132,21 @@
     margin-left: 10px;
     padding: 3px 10px;
     font-size: 13px;
-    color: var(--ink);
+    color: var(--fg);
     text-decoration: none;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 5px;
-    background: var(--panel);
+    background: var(--bg-surface);
 }
 
 .task-empty-cta:hover,
 .task-empty-cta:focus-visible {
-    border-color: var(--ink-2);
-    background: var(--paper-2);
+    border-color: var(--fg-muted);
+    background: var(--bg-subtle);
 }
 
 .task-partial {
-    color: var(--ochre-deep);
+    color: var(--warning);
     font-weight: 500;
 }
 
@@ -169,14 +169,14 @@
     min-width: 0;
     padding: 8px 12px 8px 34px;
     font-size: 13px;
-    color: var(--ink);
-    background: var(--panel);
-    border: 1px solid var(--line);
+    color: var(--fg);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 6px;
 }
 
 .task-search:focus-visible {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
     border-color: transparent;
 }
@@ -185,14 +185,14 @@
     display: inline-flex;
     gap: 4px;
     padding: 2px;
-    background: var(--paper-2);
+    background: var(--bg-subtle);
     border-radius: 7px;
 }
 
 .task-chip {
     padding: 3px 10px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     background: transparent;
     border: 0;
     border-radius: 5px;
@@ -203,8 +203,8 @@
 }
 
 .task-chip.on {
-    background: var(--panel);
-    color: var(--ink);
+    background: var(--bg-surface);
+    color: var(--fg);
     box-shadow: var(--shadow-sm);
 }
 
@@ -213,21 +213,21 @@
     margin-left: 5px;
     font-size: 11px;
     font-variant-numeric: tabular-nums;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .task-clean {
     padding: 5px 12px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     background: transparent;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
 }
 
 .task-clean:hover:not(:disabled) {
-    color: var(--cinnabar-deep);
-    border-color: var(--cinnabar);
+    color: var(--accent-hover);
+    border-color: var(--accent);
 }
 
 .task-clean:disabled {
@@ -249,7 +249,7 @@
 .menu-hint {
     margin-left: 8px;
     font-size: 11px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .retry-item:disabled {
@@ -271,8 +271,8 @@
 .purge-box {
     width: min(400px, calc(100vw - 48px));
     padding: 18px 20px;
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 10px;
     box-shadow: var(--shadow-modal);
 }
@@ -286,7 +286,7 @@
     margin-top: 8px;
     font-size: 13px;
     line-height: 1.6;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .purge-opts {
@@ -301,7 +301,7 @@
     align-items: center;
     gap: 8px;
     font-size: 13px;
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .purge-opt input {
@@ -330,10 +330,10 @@
     place-items: center;
     font-size: 13px;
     line-height: 1;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     text-decoration: none;
     background: transparent;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
     opacity: 0.48;
     transition:
@@ -349,8 +349,8 @@
 }
 
 .task-act:hover:not(:disabled) {
-    color: var(--ink);
-    border-color: var(--ink-3);
+    color: var(--fg);
+    border-color: var(--fg-subtle);
 }
 
 .task-act:disabled {
@@ -364,7 +364,7 @@
     align-items: center;
     gap: 12px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     overflow: hidden;
 }
 
@@ -384,15 +384,15 @@
     padding: 0 6px;
     font-size: 11px;
     line-height: 18px;
-    color: var(--ink-3);
-    border: 1px solid var(--line);
+    color: var(--fg-subtle);
+    border: 1px solid var(--border);
     border-radius: 4px;
 }
 
 .task-kind.k-doc {
-    color: var(--pine);
-    border-color: var(--pine);
-    background: color-mix(in srgb, var(--pine) 8%, transparent);
+    color: var(--success);
+    border-color: var(--success);
+    background: color-mix(in srgb, var(--success) 8%, transparent);
 }
 
 /* 行内产物下载：折叠钮在行尾，直链清单作整宽抽屉落到行下横排 */
@@ -404,9 +404,9 @@
     place-items: center;
     font-size: 12px;
     line-height: 1;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     background: transparent;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
     opacity: 0.48;
     transition:
@@ -423,19 +423,19 @@
 }
 
 .task-dlt:hover {
-    color: var(--ink);
-    border-color: var(--ink-3);
+    color: var(--fg);
+    border-color: var(--fg-subtle);
 }
 
 .task-dlt[aria-expanded="true"] {
-    color: var(--cinnabar);
-    border-color: var(--cinnabar);
-    background: color-mix(in srgb, var(--cinnabar) 8%, transparent);
+    color: var(--accent);
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .task-dl-empty {
     font-size: 11px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     padding: 2px 4px;
 }
 
@@ -447,7 +447,7 @@
     gap: 6px;
     margin-right: -12px;
     padding: 8px 14px 10px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .task-dl {
@@ -456,12 +456,12 @@
     gap: 4px;
     padding: 2px 8px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     text-decoration: none;
     white-space: nowrap;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 6px;
-    background: var(--panel);
+    background: var(--bg-surface);
     transition:
         color 0.14s ease,
         border-color 0.14s ease,
@@ -471,12 +471,12 @@
 .task-dl::before {
     content: "↓";
     font-size: 11px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .task-dl:hover {
-    color: var(--ink);
-    border-color: var(--line-strong);
+    color: var(--fg);
+    border-color: var(--border-strong);
     box-shadow: var(--shadow);
 }
 
@@ -495,13 +495,13 @@
     font-size: 12px;
     padding: 1px 9px;
     border-radius: 999px;
-    background: var(--paper-2);
-    color: var(--ink-2);
+    background: var(--bg-subtle);
+    color: var(--fg-muted);
 }
 
 .task-status.st-done {
-    background: color-mix(in srgb, var(--pine) 14%, transparent);
-    color: var(--pine);
+    background: color-mix(in srgb, var(--success) 14%, transparent);
+    color: var(--success);
 }
 
 .task-status.st-fault,
@@ -516,14 +516,14 @@
 .task-status.st-fetching,
 .task-status.st-queued,
 .task-status.st-needs_auth {
-    background: color-mix(in srgb, var(--ochre) 14%, transparent);
-    color: var(--ochre-deep);
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    color: var(--warning);
 }
 
 .task-bar {
     grid-column: 1 / -1;
     height: 3px;
-    background: var(--paper-2);
+    background: var(--bg-subtle);
     border-radius: 2px;
     overflow: hidden;
 }
@@ -531,7 +531,7 @@
 .task-bar i {
     display: block;
     height: 100%;
-    background: var(--ochre);
+    background: var(--warning);
     /* 无 width 过渡——SSE 高频进度帧下过渡每帧重启动画反而更顿 */
 }
 
@@ -648,7 +648,7 @@
 }
 
 .task-another {
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12px;
     white-space: nowrap;
     padding: 5px 4px;
@@ -666,7 +666,7 @@
 }
 
 .task-another:hover {
-    color: var(--ink);
+    color: var(--fg);
     text-decoration: underline;
     text-underline-offset: 3px;
 }
@@ -680,9 +680,9 @@
     padding: 3px 8px;
     font-size: 12px;
     font-variant-numeric: tabular-nums;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     background: transparent;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 5px;
     white-space: nowrap;
     transition:
@@ -694,9 +694,9 @@
 .task-editions-btn:hover,
 .task-editions-btn:focus-visible,
 .task-editions-btn[aria-expanded="true"] {
-    color: var(--ink);
-    border-color: var(--line-strong);
-    background: var(--paper-2);
+    color: var(--fg);
+    border-color: var(--border-strong);
+    background: var(--bg-subtle);
 }
 
 .editions-menu {
@@ -713,11 +713,11 @@
 
 .edition-menu-row:hover,
 .edition-menu-row:focus-within {
-    background: var(--paper-2);
+    background: var(--bg-subtle);
 }
 
 .edition-menu-row.active .edition-menu-link {
-    color: var(--ink);
+    color: var(--fg);
     font-weight: 500;
 }
 
@@ -734,7 +734,7 @@
     flex: none;
     width: 10px;
     text-align: center;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .edition-menu-label {
@@ -750,7 +750,7 @@
     display: grid;
     place-items: center;
     padding: 0;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     background: transparent;
     border: 0;
     border-radius: 4px;
@@ -772,10 +772,10 @@
 .edition-menu-sep {
     height: 1px;
     margin: 4px 6px;
-    background: var(--line);
+    background: var(--border);
 }
 
 .edition-menu-fresh {
     text-decoration: none;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }

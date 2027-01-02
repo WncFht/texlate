@@ -37,7 +37,7 @@
 
 .home-title a,
 .picker-label a {
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
     text-decoration: none;
     font-weight: 400;
 }
@@ -48,8 +48,8 @@
 }
 
 .arxiv-form {
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 14px;
     padding: clamp(16px, 3vw, 26px);
     box-shadow: var(--shadow);
@@ -79,9 +79,9 @@
     width: 100%;
     padding: 8px 10px;
     font: inherit;
-    color: var(--ink);
-    background: var(--paper);
-    border: 1px solid var(--line);
+    color: var(--fg);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border);
     border-radius: 6px;
     text-overflow: ellipsis;
 }
@@ -96,16 +96,16 @@
 }
 
 .home-pickers select:hover {
-    border-color: var(--line-strong);
+    border-color: var(--border-strong);
 }
 
 .home-pickers :is(input, select):focus-visible {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
 .home-files {
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
     margin-top: 20px;
     padding-top: 18px;
     align-items: center;
@@ -118,7 +118,7 @@
 }
 
 .upload-formats {
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12px;
     overflow-wrap: anywhere;
 }
@@ -135,31 +135,31 @@
     gap: 8px;
     margin-top: 10px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .home-ver-select {
     padding: 3px 8px;
     font: inherit;
     font-variant-numeric: tabular-nums;
-    color: var(--ink);
-    background: var(--paper);
-    border: 1px solid var(--line);
+    color: var(--fg);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border);
     border-radius: 5px;
 }
 
 .home-ver-select:hover {
-    border-color: var(--line-strong);
+    border-color: var(--border-strong);
 }
 
 .home-ver-select:focus-visible {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
 
 .home-versions h2 {
     margin: 0;
-    color: var(--pine);
+    color: var(--success);
     font-size: 13px;
 }
 
@@ -171,34 +171,34 @@
 .version-list {
     max-height: 16rem;
     overflow: auto;
-    border-block: 1px solid var(--line);
+    border-block: 1px solid var(--border);
 }
 
 .version-list a {
     text-decoration: none;
     align-items: center;
     padding: 8px 6px;
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .version-list a:hover,
 .version-list a:focus-visible {
-    background: var(--paper-2);
+    background: var(--bg-subtle);
     outline-offset: -2px;
 }
 
 .version-list a + a {
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .version-list small {
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12px;
     display: block;
 }
 
 .version-list a > span:last-child {
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
     flex: none;
 }
 
@@ -209,18 +209,18 @@
     align-items: center;
     cursor: pointer;
     margin-top: 10px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .home-versions input {
     margin: 0;
-    accent-color: var(--cinnabar);
+    accent-color: var(--accent);
     height: 16px;
     width: 16px;
 }
 
 .home-versions strong {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 @media (max-width: 620px) {
@@ -252,42 +252,42 @@
     padding: 12px 16px;
     font-size: 16px;
     font-family: var(--font-ui);
-    color: var(--ink);
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    color: var(--fg);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
     outline: none;
 }
 
 .arxiv-input:focus {
-    border-color: var(--cinnabar);
+    border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--ring);
 }
 
 .arxiv-input[aria-invalid="true"] {
-    border-color: var(--cinnabar);
+    border-color: var(--accent);
 }
 
 /* 整页拖放：文件悬在 Home 上时表单区给虚线落点提示 */
 .home.drop-on .arxiv-form {
-    outline: 2px dashed var(--cinnabar);
+    outline: 2px dashed var(--accent);
     outline-offset: 8px;
     border-radius: 8px;
 }
 
 .drop-hint {
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .home.drop-on .drop-hint {
-    color: var(--cinnabar);
+    color: var(--accent);
 }
 
 .btn-primary {
     padding: 10px 22px;
-    background: var(--cinnabar);
-    color: var(--on-accent);
-    border: 1px solid var(--cinnabar-deep);
+    background: var(--accent);
+    color: var(--fg-on-accent);
+    border: 1px solid var(--accent-hover);
     border-radius: 6px;
     font-size: 14px;
     font-weight: 600;
@@ -295,7 +295,7 @@
 }
 
 .btn-primary:hover {
-    background: var(--cinnabar-deep);
+    background: var(--accent-hover);
 }
 
 .btn-primary:disabled {
@@ -306,16 +306,16 @@
 .btn-ghost {
     padding: 10px 16px;
     background: transparent;
-    color: var(--ink-2);
-    border: 1px solid var(--line-strong);
+    color: var(--fg-muted);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
     font-size: 14px;
     white-space: nowrap;
 }
 
 .btn-ghost:hover:not(:disabled) {
-    color: var(--ink);
-    border-color: var(--ink-3);
+    color: var(--fg);
+    border-color: var(--fg-subtle);
 }
 
 .btn-ghost:disabled {
@@ -333,7 +333,7 @@
 .up-bar {
     flex: 1;
     height: 5px;
-    background: var(--paper-2);
+    background: var(--bg-subtle);
     border-radius: 3px;
     overflow: hidden;
 }
@@ -341,7 +341,7 @@
 .up-bar i {
     display: block;
     height: 100%;
-    background: var(--cinnabar);
+    background: var(--accent);
     transition: width 0.2s ease;
 }
 
@@ -361,7 +361,7 @@
 
 .up-label {
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     white-space: nowrap;
     max-width: 60%;
     overflow: hidden;
@@ -377,13 +377,13 @@
 
 /* 非阻断警示（如 PUT 回执 ignored 字段）——与 form-error 同层级不同色 */
 .form-warn {
-    color: var(--ochre-deep);
+    color: var(--warning);
     font-size: 13px;
     margin-top: 10px;
 }
 
 .form-msg {
-    color: var(--pine);
+    color: var(--success);
     font-size: 13px;
     align-self: center;
 }
@@ -417,7 +417,7 @@
     margin: 10px 0 0;
     text-align: center;
     font-size: 12px;
-    color: var(--ochre-deep);
+    color: var(--warning);
 }
 
 .home-nokey a {
@@ -429,7 +429,7 @@
     margin-left: 8px;
     font-size: 11px;
     font-weight: 400;
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
     font-variant-numeric: tabular-nums;
 }
 
@@ -443,7 +443,7 @@
     align-items: center;
     gap: 7px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     margin-top: 14px;
 }
 
@@ -451,7 +451,7 @@
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--pine);
+    background: var(--success);
 }
 
 .health.bad .dot {
@@ -460,7 +460,7 @@
 
 /* .health.checking —— 三态健康指示的中间态(修加载期闪红) */
 .health.checking .dot {
-    background: var(--ink-3);
+    background: var(--fg-subtle);
     animation: hpulse 1.2s ease-in-out infinite;
 }
 
@@ -474,16 +474,16 @@
     padding: 7px 12px;
     font-size: 13px;
     font-family: var(--font-mono);
-    background: var(--paper);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-canvas);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
-    color: var(--ink);
+    color: var(--fg);
     outline: none;
     min-width: 220px;
 }
 
 .auth-key-input:focus {
-    border-color: var(--cinnabar);
+    border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--ring);
 }
 
@@ -509,8 +509,8 @@
     margin: 0;
     padding: 4px;
     list-style: none;
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-strong);
     border-radius: 8px;
     box-shadow: var(--shadow-pop);
     max-height: 320px;
@@ -524,7 +524,7 @@
 }
 
 .ax-suggest li + li {
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
 }
 
 .ax-suggest-item {
@@ -538,14 +538,14 @@
     background: transparent;
     border: none;
     border-radius: 6px;
-    color: var(--ink);
+    color: var(--fg);
     cursor: pointer;
 }
 
 /* 键盘 active（.on）与悬停同高亮——两套导航视觉一致 */
 .ax-suggest-item:hover,
 .ax-suggest-item.on {
-    background: var(--paper-2);
+    background: var(--bg-subtle);
 }
 
 .ax-suggest-title {
@@ -561,7 +561,7 @@
 
 .ax-suggest-snippet {
     font-size: 12px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -577,7 +577,7 @@
 .ax-suggest-empty {
     padding: 10px;
     font-size: 12px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 /* ---------- 进行中提示行（入口页 → #/tasks 的导航线索） ---------- */
@@ -589,14 +589,14 @@
     max-width: 720px;
     margin: 26px auto 0;
     padding-top: 14px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
     font-size: 13px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     text-decoration: none;
 }
 
 .home-active:hover {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .home-active-first {
@@ -605,17 +605,17 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     font-variant-numeric: tabular-nums;
 }
 
 .home-active-more {
     flex: none;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .home-active:hover .home-active-more {
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
 }
 
 .health {

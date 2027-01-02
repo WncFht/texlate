@@ -1,5 +1,5 @@
 /* copy-latex：公式源卡（.latex-card）+ 近似徽标（.latex-approx）
-   浮层皮肤与 cite.css 同源（--panel/--ink/--line-strong/--shadow-pop 卡片外观
+   浮层皮肤与 cite.css 同源（--bg-surface/--fg/--border-strong/--shadow-pop 卡片外观
    变量组）；定位骨架尺寸由 LatexCard.tsx 内联写入（left/top/width）。 */
 
 .latex-card {
@@ -19,8 +19,8 @@
 .latex-src {
     margin: 0;
     padding: 8px 10px;
-    background: var(--paper-2);
-    border: 1px solid var(--line);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
     border-radius: 6px;
     font-family: var(--font-mono);
     font-size: 12px;
@@ -40,7 +40,7 @@
 
 .latex-card .muted,
 .latex-card .latex-count {
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12px;
 }
 
@@ -48,15 +48,15 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--border);
     padding-top: 8px;
     flex-wrap: wrap;
 }
 
 .latex-copy {
     padding: 4px 12px;
-    background: var(--ink);
-    color: var(--paper);
+    background: var(--fg);
+    color: var(--bg-canvas);
     border: 0;
     border-radius: 999px;
     font-size: 12px;
@@ -64,15 +64,15 @@
 }
 
 .latex-copy:hover {
-    background: var(--cinnabar-deep);
+    background: var(--accent-hover);
 }
 
 /* approx 徽标：赭石边空心——区别于主按钮的实体色 */
 .latex-approx {
     padding: 1px 8px;
-    border: 1px solid var(--ochre);
+    border: 1px solid var(--warning);
     border-radius: 999px;
-    color: var(--ochre-deep);
+    color: var(--warning);
     font-size: 11px;
 }
 
@@ -81,13 +81,13 @@
     align-items: center;
     gap: 5px;
     font-size: 12px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     cursor: pointer;
     user-select: none;
 }
 
 .latex-delim input {
-    accent-color: var(--cinnabar);
+    accent-color: var(--accent);
 }
 
 /* 展示公式悬停淡框（DOM / HTML 侧；与 DISPLAY_MATH_SEL 同口径；PDF 侧复用 .sa-math 叠加框） */
@@ -113,11 +113,11 @@
     position: fixed;
     z-index: calc(var(--z-card) - 1);
     padding: 3px 7px;
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
-    background: color-mix(in srgb, var(--panel) 92%, transparent);
+    background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
     backdrop-filter: blur(6px);
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-family: var(--font-mono);
     font-size: 11px;
     line-height: 1.2;
@@ -132,13 +132,13 @@
 
 .math-tex-btn:hover,
 .math-tex-btn:focus-visible {
-    color: var(--ink);
-    border-color: var(--ink-2);
-    background: var(--panel);
+    color: var(--fg);
+    border-color: var(--fg-muted);
+    background: var(--bg-surface);
     outline: none;
 }
 
 .math-tex-btn[data-copied="true"] {
-    color: var(--pine);
-    border-color: var(--pine);
+    color: var(--success);
+    border-color: var(--success);
 }

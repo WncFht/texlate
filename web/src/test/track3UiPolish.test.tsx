@@ -360,14 +360,14 @@ describe("Track 3: CSS 响应式与防裁切契约", () => {
         expect(tasklist).toContain("flex-wrap: wrap");
 
         const progress = readCss("progress.css");
-        expect(progress).toContain("@media (max-width: 680px)");
+        expect(progress).toContain("@media (max-width: 640px)");
 
         const discover = readCss("discover.css");
         expect(discover).toMatch(
             /@media \(max-width: 640px\)\s*\{[^}]*\.disc-search/s,
         );
 
-        const select = readCss("select.css");
-        expect(select).toContain("gap: 4px");
+        const primitives = readCss("primitives.css");
+        expect(primitives).toContain("gap: 4px");
     });
 });

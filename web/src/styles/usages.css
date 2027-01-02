@@ -16,18 +16,18 @@
     gap: 8px;
     flex: none;
     padding: 9px 12px 8px;
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
 }
 .usage-card-label {
     font-weight: 600;
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .usage-card-count {
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     font-size: 12px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -63,11 +63,11 @@
 }
 .usage-card-item:hover,
 .usage-card-item:focus-visible {
-    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
     outline: none;
 }
 .usage-card-item:focus-visible {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--accent);
     outline-offset: -2px;
 }
 .usage-card-sents {
@@ -88,26 +88,26 @@
     -webkit-line-clamp: 3;
 }
 .usage-card-sent-zh {
-    color: var(--ink-2);
+    color: var(--fg-muted);
     font-size: 12px;
     -webkit-line-clamp: 2;
 }
 .usage-hit {
-    background: color-mix(in srgb, var(--cinnabar) 11%, var(--panel));
-    color: color-mix(in srgb, var(--cinnabar-deep) 78%, var(--ink));
+    background: color-mix(in srgb, var(--accent) 11%, var(--bg-surface));
+    color: color-mix(in srgb, var(--accent-hover) 78%, var(--fg));
     font-weight: 500;
     border-radius: 2px;
     padding: 0 2px;
 }
 .usage-card-page {
     flex: none;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     font-size: 11.5px;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
 .usage-card-empty {
-    color: var(--ink-2);
+    color: var(--fg-muted);
     padding: 12px;
     font-size: 12.5px;
 }
@@ -116,7 +116,7 @@
     flex: none;
     background: none;
     border: 0;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     cursor: pointer;
     padding: 1px 4px;
     border-radius: 4px;
@@ -126,12 +126,12 @@
 }
 .usage-card-jump:hover,
 .usage-card-jump:focus-visible {
-    color: var(--cinnabar-deep);
-    background: color-mix(in srgb, var(--ink) 6%, transparent);
+    color: var(--accent-hover);
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
     outline: none;
 }
 .usage-card-jump:focus-visible {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--accent);
     outline-offset: -1px;
 }
 
@@ -139,7 +139,7 @@
 .cite-card-usages {
     background: none;
     border: 0;
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
     cursor: pointer;
     padding: 0;
     font: inherit;

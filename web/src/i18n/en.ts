@@ -8,6 +8,7 @@ export const t = {
         tasks: "Library",
         discover: "Discover",
         settings: "Settings",
+        toggleTheme: "Toggle color theme",
     },
     home: {
         heading: "Translate a paper",
@@ -502,6 +503,7 @@ export const t = {
         ignoredWarn: "Backend ignored unrecognized fields: {names}",
         appearance: "Interface theme",
         palettes: "Interface palette",
+        studio: "Studio",
         classic: "Classic",
         paletteHint: "Saved in this browser",
 

@@ -1,16 +1,15 @@
-/* TeXlate Shell 样式入口 —— 仅含外壳 / Home / Tasks / Discover / Settings / Toast。
-   Reader 专属样式已拆至 reader-bundle.css，随 pages/Reader.tsx 路由懒加载。 */
+/* TeXlate Shell 样式入口 —— 按 @layer 分层确保权重单向递增。
+   Reader 专属样式已拆至 reader-bundle.css，随 pages/Reader.tsx 懒加载。 */
 
-@import "./base.css"; /* 设计 token / --z-* 层级 / 暗色主题 / 焦点环 / 顶导航 / 共用控件 / 原生 Dialog */
-@import "./collections.css";
-@import "./home.css"; /* Home：hero / 表单 / 上传进度 / 健康指示 */
-@import "./retrymenu.css"; /* 任务行 ↻ 重试迷你菜单 / 维护菜单 */
-@import "./tasklist.css"; /* 任务列表：行 / 工具行 / 快捷臂 / 行内下载 */
-@import "./discover.css"; /* 发现页：alphaXiv 榜单网格 / 快搜结果行 */
-@import "./settings.css"; /* Settings 表单 / 渠道管理 */
-@import "./select.css"; /* .tx-select 弹层皮肤（base-select 渐进增强） */
-@import "./taskopts.css"; /* Home 任务选项 details 折叠区 */
-@import "./states.css"; /* 路由懒加载 veil / 空态 / 骨架行 */
-@import "./responsive.css"; /* Shell 响应式 */
-@import "./motion.css"; /* 减少动态效果 */
-@import "./toast.css"; /* app 级 toast 栈（ToastHost + toastStore） */
+@layer tokens, palettes, base, primitives, layout, pages;
+
+@import "./tokens.css" layer(tokens);
+@import "./palettes.css" layer(palettes);
+@import "./base.css" layer(base);
+@import "./primitives.css" layer(primitives);
+@import "./shell.css" layer(layout);
+@import "./home.css" layer(pages);
+@import "./taskopts.css" layer(pages);
+@import "./tasklist.css" layer(pages);
+@import "./discover.css" layer(pages);
+@import "./settings.css" layer(pages);

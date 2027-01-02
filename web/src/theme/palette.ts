@@ -95,21 +95,14 @@ function activeUiAccents(): { accent: string; warn: string } {
     const uiDark =
         typeof document !== "undefined" &&
         document.documentElement.dataset.theme === "dark";
-    const fallbackAccent = uiDark ? "#df6a50" : "#b23a1f";
-    const fallbackWarn = uiDark ? "#cfa226" : "#a67c00";
+    const fallbackAccent = uiDark ? "#7aa2f7" : "#2d55b8";
+    const fallbackWarn = uiDark ? "#dfb050" : "#9a6700";
     if (typeof document === "undefined") {
         return { accent: fallbackAccent, warn: fallbackWarn };
     }
     const cs = getComputedStyle(document.documentElement);
-    const accent = readCssColor(cs, "--cinnabar") ?? fallbackAccent;
-    const ochre = readCssColor(cs, "--ochre") ?? fallbackWarn;
-    const uiInk = readCssColor(cs, "--ink");
-    const swatch3 = readCssColor(cs, "--swatch-3");
-    // Rosé Pine Dawn / Catppuccin Latte 的 --ochre 与 --ink 同色，改取 --swatch-3 避免碰撞正文色。
-    const warn =
-        uiInk && swatch3 && contrastRatio(ochre, uiInk) < 1.05
-            ? swatch3
-            : ochre;
+    const accent = readCssColor(cs, "--accent") ?? fallbackAccent;
+    const warn = readCssColor(cs, "--warning") ?? fallbackWarn;
     return { accent, warn };
 }
 
@@ -160,7 +153,7 @@ export function readerPalette(theme: PaperSlot | null) {
             "--gutter": theme
                 ? (theme.gutter ??
                   (dark ? mixHex(bg, fg, 92) : mixHex(bg, "#000000", 92)))
-                : "var(--native-gutter)",
+                : "var(--gutter-native)",
         },
     };
 }

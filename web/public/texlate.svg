@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <style>
+    .bg { fill: #18191d; }
+    .p1 { fill: #edeff3; }
+    .p2 { fill: #2d55b8; }
+    .ln { stroke: #18191d; stroke-width: 1.5; stroke-linecap: round; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #191c22; }
+      .p1 { fill: #edeff3; }
+      .p2 { fill: #7aa2f7; }
+      .ln { stroke: #121418; }
+    }
+  </style>
+  <rect class="bg" width="32" height="32" rx="7"/>
+  <rect class="p1" x="6" y="7" width="9" height="18" rx="2"/>
+  <rect class="p2" x="17" y="7" width="9" height="18" rx="2"/>
+  <line class="ln" x1="8.5" y1="12" x2="12.5" y2="12"/>
+  <line class="ln" x1="8.5" y1="16" x2="12.5" y2="16"/>
+  <line class="ln" x1="8.5" y1="20" x2="11.5" y2="20"/>
+  <line class="ln" x1="19.5" y1="12" x2="23.5" y2="12"/>
+  <line class="ln" x1="19.5" y1="16" x2="23.5" y2="16"/>
+  <line class="ln" x1="19.5" y1="20" x2="22.5" y2="20"/>
+</svg>

@@ -21,8 +21,8 @@ main.page.discover {
     flex: none;
     display: flex;
     align-items: center;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 6px;
 }
 
@@ -30,14 +30,14 @@ main.page.discover {
     padding: 5px 10px;
     font-size: 13px;
     line-height: 1;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     background: none;
     border: none;
     cursor: pointer;
 }
 
 .ax-den-btn:hover:not(:disabled) {
-    color: var(--ink);
+    color: var(--fg);
 }
 
 .ax-den-btn:disabled {
@@ -46,7 +46,7 @@ main.page.discover {
 }
 
 .ax-den-btn:focus-visible {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--accent);
     outline-offset: -2px;
     border-radius: 5px;
 }
@@ -56,7 +56,7 @@ main.page.discover {
     text-align: center;
     font-size: 12px;
     font-variant-numeric: tabular-nums;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .disc-search {
@@ -64,14 +64,14 @@ main.page.discover {
     min-width: 200px;
     padding: 6px 10px;
     font-size: 13px;
-    color: var(--ink);
-    background: var(--panel);
-    border: 1px solid var(--line);
+    color: var(--fg);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 6px;
 }
 
 .disc-search:focus-visible {
-    outline: 2px solid var(--cinnabar);
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
     border-color: transparent;
 }
@@ -82,7 +82,7 @@ main.page.discover {
     font-size: 12px;
     font-weight: 400;
     letter-spacing: 0;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     margin-left: 8px;
 }
 
@@ -153,8 +153,8 @@ main.page.discover {
     display: flex;
     flex-direction: column;
     min-width: 0;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 10px;
     overflow: hidden;
     transition:
@@ -163,7 +163,7 @@ main.page.discover {
 }
 
 .ax-card:hover {
-    border-color: var(--line-strong);
+    border-color: var(--border-strong);
     box-shadow: var(--shadow);
 }
 
@@ -194,7 +194,7 @@ main.page.discover {
     object-fit: cover;
     object-position: top;
     display: block;
-    background: var(--paper-2);
+    background: var(--bg-subtle);
     opacity: 0;
     transition: opacity 0.3s ease;
 }
@@ -208,14 +208,14 @@ main.page.discover {
     padding: 12px;
     background: linear-gradient(
         135deg,
-        var(--paper-2),
-        color-mix(in srgb, var(--paper-2) 60%, var(--panel))
+        var(--bg-subtle),
+        color-mix(in srgb, var(--bg-subtle) 60%, var(--bg-surface))
     );
-    border-bottom: 1px solid var(--line);
+    border-bottom: 1px solid var(--border);
     font-family: var(--font-mono);
     font-size: 12px;
     letter-spacing: 0.03em;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .ax-card-head {
@@ -232,7 +232,7 @@ main.page.discover {
     font-family: var(--font-serif);
     font-size: 13px;
     font-variant-numeric: tabular-nums;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
 }
 
 .ax-card-title {
@@ -249,7 +249,7 @@ main.page.discover {
 
 .ax-card-desc {
     font-size: 12.5px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
     line-height: 1.55;
     margin: 6px 0 0;
     padding: 0 12px;
@@ -300,13 +300,13 @@ main.page.discover {
 
 .ax-link {
     font-size: 12px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     text-decoration: none;
     white-space: nowrap;
 }
 
 .ax-link:hover {
-    color: var(--ink);
+    color: var(--fg);
     text-decoration: underline;
 }
 
@@ -317,9 +317,9 @@ main.page.discover {
     display: block;
     background: linear-gradient(
         100deg,
-        var(--panel) 40%,
-        var(--paper-2) 50%,
-        var(--panel) 60%
+        var(--bg-surface) 40%,
+        var(--bg-subtle) 50%,
+        var(--bg-surface) 60%
     );
     background-size: 200% 100%;
     animation: skel-sweep 1.4s ease-in-out infinite;
@@ -411,8 +411,8 @@ main.page.discover {
     align-items: center;
     gap: 12px;
     padding: 10px 14px;
-    background: var(--panel);
-    border: 1px solid var(--line);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
     border-radius: 8px;
     transition:
         border-color 0.14s ease,
@@ -420,7 +420,7 @@ main.page.discover {
 }
 
 .disc-hit:hover {
-    border-color: var(--line-strong);
+    border-color: var(--border-strong);
     box-shadow: var(--shadow);
 }
 
@@ -441,13 +441,13 @@ main.page.discover {
 }
 
 a.disc-hit-title:hover {
-    color: var(--cinnabar-deep);
+    color: var(--accent-hover);
     text-decoration: underline;
 }
 
 .disc-hit-snippet {
     font-size: 12px;
-    color: var(--ink-3);
+    color: var(--fg-subtle);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -456,15 +456,15 @@ a.disc-hit-title:hover {
 .disc-local-label {
     font-size: 13px;
     margin-top: 8px;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 .disc-local {
-    color: var(--ink);
+    color: var(--fg);
     text-decoration: none;
     font-family: var(--font-serif);
 }
 .disc-local-read {
     flex: none;
-    color: var(--pine);
+    color: var(--success);
     font: 500 13px var(--font-ui);
 }

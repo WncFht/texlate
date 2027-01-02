@@ -810,7 +810,7 @@ describe("缩放步进、HelpOverlay 句游标按键与阅读器 CSS 契约", ()
         expect(text).not.toContain("HTML/DOM");
     });
 
-    it("浮层抬升统一 var(--panel)+var(--shadow-pop)，分栏握把、横幅限高与窄屏等分生效", () => {
+    it("浮层抬升统一 var(--bg-surface)+var(--shadow-pop)，分栏握把、横幅限高与窄屏等分生效", () => {
         const readCss = (name: string) =>
             fs.readFileSync(
                 path.resolve(process.cwd(), "src/styles", name),
@@ -818,10 +818,10 @@ describe("缩放步进、HelpOverlay 句游标按键与阅读器 CSS 契约", ()
             );
         const cite = readCss("cite.css");
         expect(cite).toMatch(
-            /\.reader-pop\s*\{[^}]*background:\s*var\(--panel\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
+            /\.reader-pop\s*\{[^}]*background:\s*var\(--bg-surface\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
         );
         expect(cite).toMatch(
-            /\.nav-chip\s*\{[^}]*background:\s*var\(--panel\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
+            /\.nav-chip\s*\{[^}]*background:\s*var\(--bg-surface\);[^}]*box-shadow:\s*var\(--shadow-pop\);/s,
         );
         expect(cite).not.toContain("@media (max-width: 1200px)");
         expect(cite).toMatch(

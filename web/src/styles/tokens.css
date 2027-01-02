@@ -1,0 +1,172 @@
+/* TeXlate 纯语义设计令牌 —— 默认色板 Studio（素墨 CTA + 研靛强调）。
+   本文件保持顶层扁平（不包 @layer），供 jsdom 单元测试直接注入；
+   运行时由 app.css 通过 layer(tokens) 引入。 */
+
+:root,
+[data-palette="studio"][data-theme="light"] {
+    /* 表面层级 */
+    --bg-canvas: #f9fafb;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f0f2f5;
+
+    /* 文本层级 */
+    --fg: #16181d;
+    --fg-muted: #4d5360;
+    --fg-subtle: #646b7a;
+
+    /* 边框 */
+    --border: #e4e7ec;
+    --border-strong: #cbd0da;
+
+    /* 研靛强调色 */
+    --accent: #2d55b8;
+    --accent-hover: #214296;
+    --fg-on-accent: #ffffff;
+
+    /* 素墨主按钮（仅 Studio 使用独立中性 CTA；其余色板在 palettes.css 映射到强调色） */
+    --bg-cta: #18191d;
+    --bg-cta-hover: #2c2f36;
+    --fg-on-cta: #ffffff;
+
+    /* 状态语义色 */
+    --success: #1d6b52;
+    --warning: #9a6700;
+    --danger: #c0322b;
+
+    /* 原色白纸 PDF 的阅读衬底 */
+    --gutter-native: #e8eaef;
+
+    /* 阴影 */
+    --shadow-sm: 0 1px 2px rgb(16 24 40 / 5%);
+    --shadow: 0 1px 3px rgb(16 24 40 / 6%), 0 6px 18px rgb(16 24 40 / 5%);
+    --shadow-pop: 0 10px 30px rgb(16 24 40 / 12%), 0 1px 3px rgb(16 24 40 / 6%);
+    --shadow-modal:
+        0 20px 50px rgb(16 24 40 / 18%), 0 2px 6px rgb(16 24 40 / 8%);
+
+    /* 字体与标题字距 */
+    --font-ui:
+        -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC",
+        "Source Han Sans SC", "Noto Sans CJK SC", system-ui, sans-serif;
+    --font-heading: var(--font-ui);
+    --tracking-heading: -0.02em;
+    --font-serif:
+        "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC",
+        "Songti SC", "STSong", "SimSun", Georgia, serif;
+    --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+    /* 圆角标尺 */
+    --r-sm: 6px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --r-xl: 14px;
+    --r-pill: 999px;
+
+    /* 控件高度与外壳宽 */
+    --ctrl-sm: 30px;
+    --ctrl-md: 34px;
+    --ctrl-lg: 44px;
+    --shell-max: 1120px;
+
+    /* 统一 z-index 层级表（全站单源） */
+    --z-sticky: 10;
+    --z-menu: 20;
+    --z-card: 30;
+    --z-float: 35;
+    --z-modal: 40;
+    --z-drawer: 45;
+    --z-modal-top: 50;
+    --z-toast: 60;
+    --z-overlay: 90;
+
+    /* 动效曲线与时长 */
+    --dur-fast: 120ms;
+    --dur-base: 160ms;
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+html[data-theme="dark"],
+[data-palette="studio"][data-theme="dark"] {
+    --bg-canvas: #121418;
+    --bg-surface: #191c22;
+    --bg-subtle: #0d0f13;
+
+    --fg: #edeff3;
+    --fg-muted: #a6acb8;
+    --fg-subtle: #8c93a3;
+
+    --border: #262a33;
+    --border-strong: #393f4d;
+
+    --accent: #7aa2f7;
+    --accent-hover: #9bb9fa;
+    --fg-on-accent: #0f131a;
+
+    --bg-cta: #edeff3;
+    --bg-cta-hover: #ffffff;
+    --fg-on-cta: #121418;
+
+    --success: #68c4a0;
+    --warning: #dfb050;
+    --danger: #f28379;
+
+    /* 暗界面下白纸衬底随下沉面压暗，避免中性浅灰刺眼 */
+    --gutter-native: var(--bg-subtle);
+
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 32%);
+    --shadow: 0 1px 3px rgb(0 0 0 / 35%), 0 6px 18px rgb(0 0 0 / 28%);
+    --shadow-pop: 0 10px 30px rgb(0 0 0 / 55%);
+    --shadow-modal: 0 20px 50px rgb(0 0 0 / 65%);
+}
+
+/* 派生交互态与柔色底：同时挂在 [data-palette] 上确保色板预览卡按自身色值重算 */
+:root,
+[data-palette] {
+    --bg-hover: color-mix(in srgb, var(--fg) 5%, transparent);
+    --bg-active: color-mix(in srgb, var(--fg) 9%, transparent);
+    --ring: color-mix(in srgb, var(--accent) 16%, transparent);
+    --accent-soft: color-mix(in srgb, var(--accent) 11%, var(--bg-surface));
+    --success-soft: color-mix(in srgb, var(--success) 11%, var(--bg-surface));
+    --warning-soft: color-mix(in srgb, var(--warning) 12%, var(--bg-surface));
+    --danger-soft: color-mix(in srgb, var(--danger) 11%, var(--bg-surface));
+}
+
+html[data-theme="dark"],
+[data-palette][data-theme="dark"] {
+    --bg-hover: color-mix(in srgb, var(--fg) 7%, transparent);
+    --bg-active: color-mix(in srgb, var(--fg) 12%, transparent);
+    --ring: color-mix(in srgb, var(--accent) 22%, transparent);
+    --accent-soft: color-mix(in srgb, var(--accent) 13%, var(--bg-surface));
+    --success-soft: color-mix(in srgb, var(--success) 13%, var(--bg-surface));
+    --warning-soft: color-mix(in srgb, var(--warning) 13%, var(--bg-surface));
+    --danger-soft: color-mix(in srgb, var(--danger) 13%, var(--bg-surface));
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --dur-fast: 0ms;
+        --dur-base: 0ms;
+    }
+
+    /* 加载圈只减速不停转，避免用户误判为页面卡死 */
+    .spinner,
+    .fx-spin {
+        animation-duration: 2.4s;
+    }
+
+    .task-bar i,
+    .tp-bar i,
+    .up-bar i,
+    .health.checking .dot,
+    .task-del,
+    .skel-rows i::after,
+    .skel-card::after,
+    .ax-skel .sk-img,
+    .ax-skel .sk-line,
+    .disc-hit.skel,
+    .reader-skel-bar .rsk-pill,
+    .reader-skel-pane {
+        transition: none;
+        animation: none;
+    }
+}

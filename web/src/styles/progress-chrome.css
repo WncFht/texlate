@@ -8,8 +8,8 @@
     margin: 0 0 12px;
     border-radius: 999px;
     font-size: 12px;
-    background: color-mix(in srgb, var(--ochre) 12%, transparent);
-    color: var(--ochre-deep);
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
+    color: var(--warning);
 }
 
 .tp-eta {
@@ -28,9 +28,9 @@
 .fx-panel {
     margin-top: 14px;
     padding: 8px 14px;
-    border: 1px solid var(--line);
+    border: 1px solid var(--border);
     border-radius: 8px;
-    background: var(--panel);
+    background: var(--bg-surface);
     font-size: 13px;
 }
 
@@ -47,8 +47,8 @@
     flex: none;
     width: 10px;
     height: 10px;
-    border: 2px solid var(--line-strong);
-    border-top-color: var(--cinnabar);
+    border: 2px solid var(--border-strong);
+    border-top-color: var(--accent);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
 }
@@ -58,7 +58,7 @@
     margin: 0;
     padding: 0;
     font-variant-numeric: tabular-nums;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .fx-rounds li {
@@ -77,15 +77,15 @@
     padding: 1px 8px;
     font-size: 12px;
     font-family: var(--font-mono);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--border-strong);
     border-radius: 6px;
-    background: var(--paper-2);
-    color: var(--ink);
+    background: var(--bg-subtle);
+    color: var(--fg);
 }
 
 .fx-floor {
     font-size: 12px;
-    color: var(--ochre-deep);
+    color: var(--warning);
 }
 
 .fx-note {
@@ -94,7 +94,7 @@
 }
 
 .log-line.hit {
-    background: color-mix(in srgb, var(--ochre) 30%, transparent);
+    background: color-mix(in srgb, var(--warning) 30%, transparent);
     border-radius: 2px;
 }
 
@@ -112,7 +112,7 @@
 
 .stage-secs .ss-label {
     font-weight: 600;
-    color: var(--ink-2);
+    color: var(--fg-muted);
 }
 
 .stage-secs .ss-item {

@@ -26,12 +26,12 @@
 
 .ch-drawer .ch-model-hint {
     font-size: 13px;
-    color: var(--ochre-deep);
+    color: var(--warning);
     margin-bottom: 10px;
 }
 
 .ch-drawer .ch-cell-in[aria-invalid="true"] {
-    border-color: var(--cinnabar);
+    border-color: var(--accent);
 }
 
 .ch-fetch-models .ch-pick-item code {
@@ -55,7 +55,7 @@
         align-items: center;
         gap: 8px;
         padding: 12px 4px;
-        border-bottom: 1px solid var(--line);
+        border-bottom: 1px solid var(--border);
     }
 
     .ch-drawer .ch-mtable th,
@@ -93,12 +93,12 @@
     .ch-mtable td[data-label]::before {
         content: attr(data-label);
         font-size: 12px;
-        color: var(--ink-2);
+        color: var(--fg-muted);
     }
 
     .ch-drawer .ch-cell-in {
         min-width: 0;
-        border-color: var(--line-strong);
+        border-color: var(--border-strong);
         text-align: left;
     }
 
