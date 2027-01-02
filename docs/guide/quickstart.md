@@ -22,11 +22,11 @@ uv tool install texlate
 
 > 边界说明：`hjfy-pdflatex` 负责原生中文重编译，但仍依赖基础 TeX Live 宏包（如 `article.cls`、`amsmath.sty`）与中文字体；并非只装单文件即可编译任意论文。
 
-| 平台          | 最小 TeX Live 与辅助工具命令                                                                                                                                                                              | 说明                                              |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| macOS         | `brew install --cask basictex && brew install poppler ghostscript && sudo /Library/TeX/texbin/tlmgr install ctex fandol amsmath`                                                                          | 装后运行 `texlate doctor --fix` 自动安装/升级引擎 |
-| Ubuntu/Debian | `sudo apt install -y texlive-latex-base texlive-latex-recommended texlive-fonts-recommended texlive-science texlive-pictures texlive-xetex texlive-lang-chinese fonts-noto-cjk ghostscript poppler-utils` | 覆盖绝大多数 arXiv 论文宏包与中文字体             |
-| Windows       | 首推 Docker Desktop（上方方式一）；次推 WSL2 + Ubuntu 命令                                                                                                                                                | 原生 Windows 暂无 `hjfy-pdflatex` 预编译包        |
+| 平台          | 最小 TeX Live 与辅助工具命令                                                                                                                                                                              | 说明                                                                                                      |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| macOS         | `brew install --cask basictex && brew install poppler ghostscript && sudo /Library/TeX/texbin/tlmgr install ctex fandol amsmath`                                                                          | 装后运行 `texlate doctor --fix` 自动安装/升级引擎                                                         |
+| Ubuntu/Debian | `sudo apt install -y texlive-latex-base texlive-latex-recommended texlive-fonts-recommended texlive-science texlive-pictures texlive-xetex texlive-lang-chinese fonts-noto-cjk ghostscript poppler-utils` | 覆盖绝大多数 arXiv 论文宏包与中文字体                                                                     |
+| Windows       | 首推 Docker Desktop（上方方式一）；次推 WSL2 + Ubuntu 命令                                                                                                                                                | 原生 Windows 暂无 `hjfy-pdflatex` 预编译包，适配跟踪见 [#55](https://github.com/WncFht/texlate/issues/55) |
 
 PDF 文件上传降级通路（可选）单独安装：`uv tool install babeldoc`。
 

@@ -1,6 +1,7 @@
 # 语料规范 —— arXiv LaTeX 源码评测底材
 
 > spec/ 层唯一事实源：与 `bench/` 磁盘现状对齐。评测器侧（用这些底材怎么测）见 `spec/benchmark.md`；取源渠道裁决与单次调研证据以 `research/` 档案为准。
+> **现状提示（2027-01）**：`bench/corpus/` 已收敛为 `{dev,core,holdout}.jsonl` 三份冻结清单，`bench/py/specs/corpus*` 与 `bench/nominations/` 已退役，当前水化与读取见 [benchmark.md](benchmark.md) 与 [bench/README.md](../../bench/README.md)。下文仅保留历史分层与语料规范口径。
 > **trizone 口径（2026-09-23 起）**：清单/数据分离——`bench/corpus/` 只存 tracked manifest 与台账（数据树 gitignored），物化载荷统一在 `$TEXLATE_BENCH_ROOT/lake/corpus/`（可重建湖，设计 `spec/bench-trizone.md`）；付费产物归 vault（§8）。旧 `corpus_v2/corpus_m1k/corpus_daily/zh-store` 分库根已随 Wave-F 清点退役，manifest 全折进 `bench/corpus/` 单根。
 
 ## 1. 定位与设计原则

@@ -4,16 +4,16 @@
 
 ## 脚本一览
 
-| 脚本                                     | 用途                                                                             |
-| ---------------------------------------- | -------------------------------------------------------------------------------- |
-| [`runner.py`](runner.py)                 | 共享清单加载、`$TEXLATE_BENCH_ROOT` 只读路径解析、有界并发、`--resume`、`LLMCache` |
-| [`compile_eval.py`](compile_eval.py)     | 统一的 `hjfy-pdflatex` / `xelatex` 编译评测，支持同批可选 `--fixloop` 救回统计   |
+| 脚本                                     | 用途                                                                                  |
+| ---------------------------------------- | ------------------------------------------------------------------------------------- |
+| [`runner.py`](runner.py)                 | 共享清单加载、`$TEXLATE_BENCH_ROOT` 只读路径解析、有界并发、`--resume`、`LLMCache`    |
+| [`compile_eval.py`](compile_eval.py)     | 统一的 `hjfy-pdflatex` / `xelatex` 编译评测，支持同批可选 `--fixloop` 救回统计        |
 | [`e2e_eval.py`](e2e_eval.py)             | 单入口直调 `texlate.pipeline.tex.run_tex_pipeline`（`mock\|sabotage\|perturb\|real`） |
-| [`report.py`](report.py)                 | 对扁平 `results.jsonl` 输出 `summary`、`diff` 与 `triage` 表格                   |
-| [`qual_judge.py`](qual_judge.py)         | 盲测 A/B 对偶翻译评审（`mock\|real`），含顺序对调、缺陷标签与 `--worst N` 导出    |
-| [`hydrate_corpus.py`](hydrate_corpus.py) | 复用 `texlate.arxiv` 顺序拉取并解压清单中缺失的论文源码                          |
-| [`bench_sentmap.py`](bench_sentmap.py)   | 可复现的句级双语定位（`sentmap.json`）性能与重叠度测量                           |
-| [`arms/`](arms/)                         | 只读双臂对照辅助脚本（`ph_survival.py`、`arm_driver.py`、`arm_usage.py`）        |
+| [`report.py`](report.py)                 | 对扁平 `results.jsonl` 输出 `summary`、`diff` 与 `triage` 表格                        |
+| [`qual_judge.py`](qual_judge.py)         | 盲测 A/B 对偶翻译评审（`mock\|real`），含顺序对调、缺陷标签与 `--worst N` 导出        |
+| [`hydrate_corpus.py`](hydrate_corpus.py) | 复用 `texlate.arxiv` 顺序拉取并解压清单中缺失的论文源码                               |
+| [`bench_sentmap.py`](bench_sentmap.py)   | 可复现的句级双语定位（`sentmap.json`）性能与重叠度测量                                |
+| [`arms/`](arms/)                         | 只读双臂对照辅助脚本（`ph_survival.py`、`arm_driver.py`、`arm_usage.py`）             |
 
 ## 冻结清单
 

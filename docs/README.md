@@ -26,7 +26,7 @@ TeXlate 将 arXiv LaTeX 源码翻译并重编译成中文 PDF，提供双语阅�
 | [服务端](spec/server.md)                                                                       | 任务、凭据、渠道、上传与留存   |
 | [阅读器](spec/reader.md) · [对齐](spec/reader-alignment.md) · [解码器](spec/seqpos-decoder.md) | 导航、引用、源码复制与双语定位 |
 | [语料](spec/corpus.md) · [评测](spec/benchmark.md)                                             | 样本、分层、指标与评测器       |
-| [评测账本与资产](spec/bench-trizone.md) · [版面质检](spec/layoutqc.md)                         | 持久性、付费边界、判分与归因   |
+| [评测账本与资产](spec/bench-trizone.md) · [版面质检](spec/layoutqc.md)（已退役）               | 历史口径，仅作研究与决策追溯   |
 | [术语与冻结名](spec/glossary.md)                                                               | 数据键、协议名称与同名对象     |
 
 ## 开发

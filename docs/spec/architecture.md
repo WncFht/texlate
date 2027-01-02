@@ -32,7 +32,7 @@ arxiv / upload → latex.gullet + segmenter
 | L3   | `server/`   | FastAPI 路由、Pydantic schema、SQLite `store/`、任务执行器 `runner/`、事件总线与产物授权；[服务契约](server.md)              |
 | 前端 | `web/`      | SolidJS + 直接 `pdfjs-dist` 双语阅读器，消费 REST/SSE 与定位数据；[阅读器契约](reader.md)                                    |
 | 插件 | `zotero/`   | Zotero 7 插件，通过生成的 OpenAPI 契约调用服务端 REST API，不内置独立翻译管线                                                |
-| 评测 | `bench/`    | 轻量无核评测脚本（编译/端到端/汇总/盲评/语料拉取），数据驻仓外；[评测契约](benchmark.md)                                    |
+| 评测 | `bench/`    | 轻量无核评测脚本（编译/端到端/汇总/盲评/语料拉取），数据驻仓外；[评测契约](benchmark.md)                                     |
 
 核心领域模型（如 `ChunkIn`）定义在 L0 `core/models.py`，跨层共享的环境变量、日志脱敏与 TeX 扫描原语统一收口在 `core/`。各子包统一静态导出公开接口，不再使用 PEP 562 惰性门面；编码风格与测试替换约定见[代码约定](../dev/conventions.md)。
 

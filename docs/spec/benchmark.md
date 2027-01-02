@@ -4,26 +4,26 @@
 
 ## 评测脚本
 
-| 脚本                      | 覆盖面                                                                                   |
-| ------------------------- | ---------------------------------------------------------------------------------------- |
-| `bench/hydrate_corpus.py` | 复用 `texlate.arxiv` 顺序补齐 manifest 缺失论文（限速 + 日预算）                         |
-| `bench/compile_eval.py`   | `hjfy-pdflatex` / `xelatex` 编译基线、中文注入条件与同批可选 `--fixloop` 救回评测        |
-| `bench/e2e_eval.py`       | 单入口调用 `texlate.pipeline.tex.run_tex_pipeline`（`mock\|sabotage\|perturb\|real`）    |
-| `bench/report.py`         | 扁平 `results.jsonl` 的 `summary` / `diff` / `triage` 聚合与回归对比                     |
-| `bench/qual_judge.py`     | 盲测 A/B 对偶质量评审（顺序对调去位置偏置、短缺陷标签、`--worst N` 导出人工复查）       |
-| `bench/bench_sentmap.py`  | 句级双语定位（`sentmap.json`）可复现性能与重叠度测量                                     |
-| `bench/arms/`             | 只读双臂对比辅助脚本（如占位符存活率 `ph_survival.py`）                                  |
+| 脚本                      | 覆盖面                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------- |
+| `bench/hydrate_corpus.py` | 复用 `texlate.arxiv` 顺序补齐 manifest 缺失论文（限速 + 日预算）                      |
+| `bench/compile_eval.py`   | `hjfy-pdflatex` / `xelatex` 编译基线、中文注入条件与同批可选 `--fixloop` 救回评测     |
+| `bench/e2e_eval.py`       | 单入口调用 `texlate.pipeline.tex.run_tex_pipeline`（`mock\|sabotage\|perturb\|real`） |
+| `bench/report.py`         | 扁平 `results.jsonl` 的 `summary` / `diff` / `triage` 聚合与回归对比                  |
+| `bench/qual_judge.py`     | 盲测 A/B 对偶质量评审（顺序对调去位置偏置、短缺陷标签、`--worst N` 导出人工复查）     |
+| `bench/bench_sentmap.py`  | 句级双语定位（`sentmap.json`）可复现性能与重叠度测量                                  |
+| `bench/arms/`             | 只读双臂对比辅助脚本（如占位符存活率 `ph_survival.py`）                               |
 
 共享辅助位于 `bench/runner.py`：manifest 读取、`$TEXLATE_BENCH_ROOT/extracted/` 只读路径解析、有界线程并发、原子追加 `results.jsonl`、`--resume`，以及本地 SQLite `LLMCache`（预算上限、401 快速熔断、模型降级守卫）。
 
 ## 验证分层
 
-| 层           | 最小可见问题与入口               | 时机                     |
-| ------------ | -------------------------------- | ------------------------ |
-| L0 单元/断言 | pytest、fixtures 与合成输入      | 提交与 CI                |
-| L1 机制覆盖  | 合成破坏臂与对齐脚本             | 解析、归一化或机制变更后 |
-| L2 子集回归  | `dev.jsonl` 或 `--ids` 子集运行  | 定向修复与阶段变更后     |
-| L3 全量集成  | `core.jsonl` / `holdout.jsonl`   | 需要总体证据时           |
+| 层           | 最小可见问题与入口              | 时机                     |
+| ------------ | ------------------------------- | ------------------------ |
+| L0 单元/断言 | pytest、fixtures 与合成输入     | 提交与 CI                |
+| L1 机制覆盖  | 合成破坏臂与对齐脚本            | 解析、归一化或机制变更后 |
+| L2 子集回归  | `dev.jsonl` 或 `--ids` 子集运行 | 定向修复与阶段变更后     |
+| L3 全量集成  | `core.jsonl` / `holdout.jsonl`  | 需要总体证据时           |
 
 问题应沉淀到能观察它的最低成本层；低层通过只证明该层语义，不能代替真实编译、翻译或浏览器验证。`bench/TIERS.md` 只保留本节入口。
 

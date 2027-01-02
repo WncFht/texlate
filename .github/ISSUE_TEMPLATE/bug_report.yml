@@ -36,7 +36,7 @@ body:
       label: 环境
       description: "`texlate version` 输出、OS、引擎（hjfy-pdflatex/xelatex 及版本）、安装方式（uv tool / docker / 源码）"
       placeholder: |
-        texlate 0.1.0
+        texlate 0.1.1
         Arch Linux / macOS 15 / Windows 11
         hjfy-pdflatex 0.1.4
     validations:

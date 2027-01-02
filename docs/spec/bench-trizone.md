@@ -1,5 +1,7 @@
 # 评测账本与资产契约
 
+> **已退役（2027-01）**：原 trizone 内核（`bench/py/kernel/`）、`scripts/systemd/` 备份与巡检已随评测瘦身删除；当前评测只读写冻结 manifest 与扁平 `results.jsonl`，见 [benchmark.md](benchmark.md) 与 [运行评测](../dev/bench.md)。本文仅保留历史设计口径供 `research/` 与已实施记录引用。
+
 数据根由 `TEXLATE_BENCH_ROOT` 指定，默认 `~/.local/share/texlate-bench`，必须在 Git checkout 外。各区可由 `TEXLATE_{LEDGER,RUNS,VAULT,LAKE}_ROOT` 分卷。具体路径由 `kernel/paths.py` 定义，操作见[运行评测](../dev/bench.md)，理由见[存储决策](../../.agents/notes/implemented/architecture/2026-09-21-评测账本与资产.md)。
 
 ## 1. 分区与所有权
